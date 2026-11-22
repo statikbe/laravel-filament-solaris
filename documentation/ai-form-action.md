@@ -555,8 +555,9 @@ use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
 
 Return a `FieldAnnotation` (`color` and `text` required, `icon` and `tooltip` optional) or
 `null` for no annotation on that field. Like `fieldMetadataBadge()`, the closure also receives
-Filament's usual injections (`$record`, `$livewire`, …). It runs after the form values were
-written, so a closure that returns anything else throws with the values already in the form. A
+Filament's usual injections (`$record`, `$livewire`, …). A closure that returns anything else
+throws an `InvalidArgumentException`, which aborts the request: the browser receives none of
+the generated values. A
 closure-defined `fieldMetadata()` has no case to derive an annotation from, so it shows nothing
 unless you use this override.
 

@@ -96,7 +96,10 @@ public array $solarisFieldAnnotations = [];
 
 Locked for the same reason as `solarisPreviewData` (spec 45): server-only writes. Keyed by
 the field's **absolute** state path (e.g. `data.summary`, `data.items.{uuid}.name`). The
-entry stores the annotation *and the value as written* (after transform + sanitize).
+entry stores the annotation *and the field's state as read back after the write* — i.e. after
+transform + sanitize **and** Filament's state casts (an int option key becomes `"2"`, a numeric
+input `5.0`), so the render check compares like with like. *(Corrected 2026-11-22 after the
+final review: storing the pre-cast value hid every annotation on cast fields.)*
 
 **Written by the action** in both write paths:
 
