@@ -10,6 +10,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\FormsComponent;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
@@ -78,14 +79,16 @@ class AnnotationFormComponent extends FormsComponent
                     ->hint(new HtmlString('<b>x</b>')),
                 Repeater::make('items')
                     ->schema([
-                        TextInput::make('name')
-                            ->suffixAction(
-                                AiFormAction::make('annotateItem')
-                                    ->targetField('name')
-                                    ->prompt('Improve the name.')
-                                    ->fieldMetadata(EvidenceMetadata::make())
-                                    ->annotateFields(),
-                            ),
+                        Grid::make()->schema([
+                            TextInput::make('name')
+                                ->suffixAction(
+                                    AiFormAction::make('annotateItem')
+                                        ->targetField('name')
+                                        ->prompt('Improve the name.')
+                                        ->fieldMetadata(EvidenceMetadata::make())
+                                        ->annotateFields(),
+                                ),
+                        ]),
                         Repeater::make('tags')
                             ->schema([
                                 TextInput::make('label')

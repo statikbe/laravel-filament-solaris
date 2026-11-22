@@ -63,6 +63,7 @@ final class FieldAnnotationDecorator
      * `getChildSchemas()`, which caches a nested repeater's items resolved in
      * template context (none), and every item cloned from the template then
      * inherits that empty cache. Key-less `getChildSchema()` does not cache.
+     * Only each template component's `default` child schema is walked.
      *
      * @param  Closure(Field): ?FieldAnnotation  $lookup
      */
