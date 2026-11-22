@@ -1,6 +1,7 @@
 # 47 — Field annotations: per-field metadata as form hints
 
-> **Status:** Design approved (2026-11-22).
+> **Status:** Implemented (2026-11-22).
+> **Deviation:** the template walk uses `getComponents()` / key-less `getChildSchema()` (not `getFlatFields()`), because `getFlatFields()` caches empty repeater items on templates and crashed nested repeaters.
 > **Date:** 2026-11-22.
 > **Context:** Step 4 of [42](42-field-metadata-and-selection.md) §8 (§4.3, "Form field").
 > Builds on [45](45-field-metadata-core.md) (the `FieldMetadata` mechanism) and

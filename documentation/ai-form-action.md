@@ -522,6 +522,56 @@ metadata's own `badge()`. Notes:
   the badge component itself is null. Use the injections of the closure instead (`$metadata`,
   `$fieldName`, `$value`, plus the action's usual ones such as `$record`).
 
+### Field annotations
+
+Without a preview the user sees nothing of the metadata, and with one the badges vanish when the
+modal closes. `->annotateFields()` shows each field's metadata in the form itself, as a hint
+under the field:
+
+```php
+AiFormAction::make('analyze')
+    ->targetFields(['summary', 'category'])
+    ->prompt('Analyze the article.')
+    ->fieldMetadata(EvidenceMetadata::make(reasoning: true))
+    ->annotateFields()
+```
+
+The evidence and confidence presets annotate each field from the badge's case: the case's color,
+label and icon, with the `reasoning` as tooltip. Annotations are applied after a direct write
+and on preview Accept, including fields inside repeaters, builder blocks and nested repeaters.
+Target fields need no changes. It requires `fieldMetadata()` (it throws without), and the host
+needs the `InteractsWithSolarisPreview` trait even if the action has no preview.
+
+To change the annotation for one action, whatever the metadata:
+
+```php
+->annotateFields(fn (array $metadata, string $fieldName, mixed $value) =>
+    new FieldAnnotation(color: 'success', text: 'From source', icon: Heroicon::ShieldCheck,
+        tooltip: $metadata['reasoning'] ?? null))
+```
+
+Return a `FieldAnnotation` (`color`, `text`, `icon`, `tooltip`, all optional) or `null` for no
+annotation on that field. A closure-defined `fieldMetadata()` has no case to derive an
+annotation from, so it shows nothing unless you use this override.
+
+If the field already has a hint of its own, the two merge:
+
+| Slot | Result |
+|---|---|
+| Text | `"{your hint} · {ours}"` |
+| Color, icon, tooltip | yours when you set it, otherwise ours |
+
+The rule applies per slot: if you set `hintIcon()` without a tooltip, our tooltip attaches to
+your icon.
+
+Lifetime:
+
+- The annotation shows while the field's value is unchanged. It disappears when the user edits
+  the field and returns if they undo back to the generated value.
+- A new run replaces the annotations of all its target fields, so a field left unticked in the
+  preview loses the annotation of an earlier run.
+- Annotations are never persisted. To keep the metadata, save it from `afterFieldsWritten()`.
+
 ### Which fields start ticked
 
 With `->withSelectablePreview()`, the preview ticks fields from their metadata: a field starts
