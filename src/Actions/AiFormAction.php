@@ -11,6 +11,7 @@ use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\MetadataBadgeRenderer;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
@@ -31,6 +32,8 @@ class AiFormAction extends SolarisAction
     protected ?Closure $fieldMetadataBadge = null;
 
     protected ?Closure $afterFieldsWritten = null;
+
+    protected bool|Closure $annotateFields = false;
 
     /**
      * {@inheritDoc}
@@ -203,6 +206,28 @@ class AiFormAction extends SolarisAction
         return $this;
     }
 
+    /**
+     * Annotate every written field with its metadata's annotation: a hint
+     * beside the field that stays until the field is edited. Needs
+     * fieldMetadata() and the InteractsWithSolarisPreview host trait.
+     *
+     * A closure overrides the metadata's own annotation(): it receives
+     * `$metadata` (that field's metadata), `$fieldName` and `$value` (the
+     * written value) and returns a FieldAnnotation, or null for none.
+     * `false` turns annotations off (the default).
+     */
+    public function annotateFields(bool|Closure $annotate = true): static
+    {
+        $this->annotateFields = $annotate;
+
+        return $this;
+    }
+
+    public function shouldAnnotateFields(): bool
+    {
+        return $this->annotateFields !== false;
+    }
+
     public function getFieldMetadata(): ?FieldMetadata
     {
         if (! $this->fieldMetadata instanceof Closure) {
@@ -291,6 +316,73 @@ class AiFormAction extends SolarisAction
     }
 
     /**
+     * Store the annotation of every written field on the host, keyed by the
+     * field's absolute state path. Replaces this action's earlier entries for
+     * all its target fields, so a failed, deselected or unannotated field
+     * keeps no stale entry; other fields' entries are untouched.
+     *
+     * @param  array<string, mixed>  $values
+     * @param  array<string, array<string, mixed>>  $metadata
+     *
+     * @throws InvalidArgumentException when an annotateFields() closure returns a non-FieldAnnotation
+     */
+    protected function storeFieldAnnotations(Component $schemaComponent, array $values, array $metadata): void
+    {
+        if (! $this->shouldAnnotateFields()) {
+            return;
+        }
+
+        $livewire = $this->getLivewire();
+        $annotations = $livewire->solarisFieldAnnotations;
+        $schemaName = $schemaComponent->getRootContainer()->getKey();
+        $fieldMetadata = $this->annotateFields instanceof Closure ? null : $this->getFieldMetadata();
+
+        foreach ($this->getTargetFields() as $fieldName) {
+            $path = $schemaComponent->resolveRelativeStatePath($fieldName);
+
+            unset($annotations[$path]);
+
+            if (! array_key_exists($fieldName, $values)) {
+                continue;
+            }
+
+            $annotation = $this->annotateFields instanceof Closure
+                ? $this->evaluate($this->annotateFields, [
+                    'metadata' => $metadata[$fieldName] ?? [],
+                    'fieldName' => $fieldName,
+                    'value' => $values[$fieldName],
+                ])
+                : $fieldMetadata?->annotation($metadata[$fieldName] ?? []);
+
+            if ($annotation === null) {
+                continue;
+            }
+
+            if (! $annotation instanceof FieldAnnotation) {
+                throw new InvalidArgumentException(sprintf(
+                    'annotateFields() must return a %s or null for field "%s"; got %s.',
+                    FieldAnnotation::class,
+                    $fieldName,
+                    get_debug_type($annotation),
+                ));
+            }
+
+            $annotations[$path] = [
+                'schema' => $schemaName,
+                'annotation' => $annotation->toArray(),
+                'value' => $values[$fieldName],
+            ];
+        }
+
+        $livewire->solarisFieldAnnotations = $annotations;
+    }
+
+    protected function requiresHostTrait(): bool
+    {
+        return $this->shouldAnnotateFields();
+    }
+
+    /**
      * Validate the action configuration before execution.
      *
      * @throws \RuntimeException
@@ -306,7 +398,12 @@ class AiFormAction extends SolarisAction
         }
 
         // Fail before any AI call (and on the fake path) on a reserved key.
-        $this->getFieldMetadata()?->resolveKeys(new JsonSchemaTypeFactory);
+        $fieldMetadata = $this->getFieldMetadata();
+        $fieldMetadata?->resolveKeys(new JsonSchemaTypeFactory);
+
+        if ($this->shouldAnnotateFields() && $fieldMetadata === null) {
+            throw new InvalidArgumentException('AiFormAction ->annotateFields() needs ->fieldMetadata(): annotations are built from each field\'s metadata.');
+        }
 
         $selectable = $this->getSelectablePreviewFields();
 

@@ -1,0 +1,143 @@
+<?php
+
+namespace Statikbe\FilamentSolaris\Tests\Fixtures;
+
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Forms\FormsComponent;
+use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Statikbe\FilamentSolaris\Actions\AiFormAction;
+use Statikbe\FilamentSolaris\Concerns\InteractsWithSolarisPreview;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
+use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
+
+/**
+ * Host for field-annotation tests (spec 47): consumer hints on some fields,
+ * none on others, and a repeater whose item field carries its own action.
+ */
+class AnnotationFormComponent extends FormsComponent
+{
+    use InteractsWithSolarisPreview;
+
+    /** @var array<string, mixed> */
+    public array $data = [];
+
+    /** @var array<int, array{metadata: array<string, mixed>, fieldName: string, value: mixed}> */
+    public static array $annotationCalls = [];
+
+    public function mount(): void
+    {
+        $this->form->fill([
+            'title' => '',
+            'body' => '',
+            'summary' => '',
+            'category' => null,
+            'is_featured' => false,
+            'items' => [
+                ['name' => 'First'],
+                ['name' => 'Second'],
+            ],
+        ]);
+    }
+
+    public function form(Schema $form): Schema
+    {
+        return $form
+            ->schema([
+                TextInput::make('title'),
+                Textarea::make('body'),
+                Textarea::make('summary')
+                    ->hint('Consumer hint'),
+                Select::make('category')
+                    ->options([
+                        'tech' => 'Technology',
+                        'science' => 'Science',
+                    ]),
+                Toggle::make('is_featured')
+                    ->hintColor('danger')
+                    ->hintIcon('heroicon-o-star', tooltip: 'Theirs'),
+                Repeater::make('items')
+                    ->schema([
+                        TextInput::make('name')
+                            ->suffixAction(
+                                AiFormAction::make('annotateItem')
+                                    ->targetField('name')
+                                    ->prompt('Improve the name.')
+                                    ->fieldMetadata(EvidenceMetadata::make())
+                                    ->annotateFields(),
+                            ),
+                    ]),
+            ])
+            ->statePath('data');
+    }
+
+    public function annotateDirectAction(): AiFormAction
+    {
+        return AiFormAction::make('annotateDirect')
+            ->sourceFields(['title', 'body'])
+            ->targetFields(['summary', 'category'])
+            ->prompt('Classify.')
+            ->fieldMetadata(EvidenceMetadata::make())
+            ->annotateFields();
+    }
+
+    public function annotatePreviewAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotatePreview')
+            ->withSelectablePreview();
+    }
+
+    public function annotateOverrideAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateOverride')
+            ->annotateFields(function (array $metadata, string $fieldName, mixed $value): FieldAnnotation {
+                static::$annotationCalls[] = compact('metadata', 'fieldName', 'value');
+
+                return new FieldAnnotation(color: 'success', text: 'From source', icon: Heroicon::ShieldCheck);
+            });
+    }
+
+    public function annotateNullAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateNull')
+            ->annotateFields(fn () => null);
+    }
+
+    public function annotateInvalidAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateInvalid')
+            ->annotateFields(fn () => 'nope');
+    }
+
+    public function annotateNoMetadataAction(): AiFormAction
+    {
+        return AiFormAction::make('annotateNoMetadata')
+            ->sourceFields(['title', 'body'])
+            ->targetFields(['summary', 'category'])
+            ->prompt('Classify.')
+            ->annotateFields();
+    }
+
+    public function annotateClosureKeysAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateClosureKeys')
+            ->fieldMetadata(fn (JsonSchemaTypeFactory $s) => [
+                'evidence' => $s->string()->enum(['verbatim', 'derived'])->required(),
+            ]);
+    }
+
+    public function render(): string
+    {
+        return '<div>{{ $this->form }}</div>';
+    }
+}

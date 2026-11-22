@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
 use Laravel\Ai\Contracts\Tool;
@@ -669,6 +670,8 @@ trait HasPromptPipeline
             $set($fieldName, $formValue);
         }
 
+        $this->storeFieldAnnotations($schemaComponent, $values, $metadata);
+
         if ($values !== []) {
             $this->callAfterFieldsWritten($values, $metadata);
         }
@@ -767,6 +770,15 @@ trait HasPromptPipeline
      * @param  array<string, array<string, mixed>>  $metadata
      */
     protected function callAfterFieldsWritten(array $values, array $metadata): void {}
+
+    /**
+     * Hook after fields were written: store their annotations on the host.
+     * AiFormAction overrides this; other users of the pipeline store none.
+     *
+     * @param  array<string, mixed>  $values
+     * @param  array<string, array<string, mixed>>  $metadata
+     */
+    protected function storeFieldAnnotations(Component $schemaComponent, array $values, array $metadata): void {}
 
     /**
      * Store preview data on the Livewire component for display in the preview modal.

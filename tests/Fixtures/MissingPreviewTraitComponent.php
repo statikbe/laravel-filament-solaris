@@ -7,6 +7,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\FormsComponent;
 use Filament\Schemas\Schema;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
+use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 
 /**
  * Deliberately omits the `InteractsWithSolarisPreview` trait so the
@@ -56,6 +57,19 @@ class MissingPreviewTraitComponent extends FormsComponent
             ->targetField('summary')
             ->prompt('Summarise the body.')
             ->conversational();
+    }
+
+    /**
+     * Annotating needs the trait even without a preview.
+     */
+    public function annotateSummaryAction(): AiFormAction
+    {
+        return AiFormAction::make('annotateSummary')
+            ->sourceFields(['title', 'body'])
+            ->targetField('summary')
+            ->prompt('Summarise the body.')
+            ->fieldMetadata(EvidenceMetadata::make())
+            ->annotateFields();
     }
 
     public function render(): string

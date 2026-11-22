@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Concerns;
 
 use Livewire\Attributes\Locked;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
 
 /**
  * Wires a Livewire component for Solaris's preview / conversational modal.
@@ -44,6 +45,22 @@ trait InteractsWithSolarisPreview
      * @var array<int, string>|null
      */
     public ?array $solarisPreviewSelected = null;
+
+    /**
+     * Annotations of fields an `->annotateFields()` action wrote, keyed by
+     * the field's absolute state path. Each entry holds the root schema's
+     * key, the annotation ({@see FieldAnnotation::toArray()}) and the value
+     * as written, so the annotation can be dropped once the field is edited.
+     *
+     * Locked: only the server writes it. Lives in Livewire state only —
+     * never persisted.
+     *
+     * @internal Read by the trait to annotate the written fields.
+     *
+     * @var array<string, array{schema: ?string, annotation: array<string, mixed>, value: mixed}>
+     */
+    #[Locked]
+    public array $solarisFieldAnnotations = [];
 
     /**
      * Files attached to the next conversational refinement turn.

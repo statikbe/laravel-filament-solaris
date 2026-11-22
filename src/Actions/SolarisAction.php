@@ -138,7 +138,8 @@ abstract class SolarisAction extends Action
      * trait on the owning Livewire component — the trait provides the
      * `solarisPreviewData` property + the `acceptSolarisPreview()` /
      * `refineSolaris()` Livewire methods that the preview modal and
-     * conversational chat UI dispatch to.
+     * conversational chat UI dispatch to. An action that annotates fields
+     * (see {@see requiresHostTrait()}) needs it too, for the stored annotations.
      *
      * Called by each concrete action's execute path **before** any AI side
      * effect, so misconfiguration fails loud at the first action invocation
@@ -148,7 +149,9 @@ abstract class SolarisAction extends Action
      */
     protected function validatePreviewConfiguration(): void
     {
-        if (! $this->shouldPreview()) {
+        $previewing = $this->shouldPreview();
+
+        if (! $previewing && ! $this->requiresHostTrait()) {
             return;
         }
 
@@ -158,11 +161,28 @@ abstract class SolarisAction extends Action
             return;
         }
 
+        if (! $previewing) {
+            throw new \RuntimeException(sprintf(
+                'Solaris action "%s" has annotateFields() enabled, but its Livewire component (%s) is missing the InteractsWithSolarisPreview trait. Add `use \\Statikbe\\FilamentSolaris\\Concerns\\InteractsWithSolarisPreview;` to the component class — the trait holds the `solarisFieldAnnotations` the annotations are stored in.',
+                $this->getName(),
+                $livewire::class,
+            ));
+        }
+
         throw new \RuntimeException(sprintf(
             'Solaris action "%s" has withPreview() (or conversational()) enabled, but its Livewire component (%s) is missing the InteractsWithSolarisPreview trait. Add `use \\Statikbe\\FilamentSolaris\\Concerns\\InteractsWithSolarisPreview;` to the component class — the trait provides the `solarisPreviewData` property and the `acceptSolarisPreview()` / `refineSolaris()` methods the preview modal dispatches to.',
             $this->getName(),
             $livewire::class,
         ));
+    }
+
+    /**
+     * Whether the action needs the {@see InteractsWithSolarisPreview} host
+     * trait even without a preview. AiFormAction does when annotating fields.
+     */
+    protected function requiresHostTrait(): bool
+    {
+        return false;
     }
 
     /**
