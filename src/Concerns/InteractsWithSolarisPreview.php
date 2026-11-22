@@ -84,6 +84,10 @@ trait InteractsWithSolarisPreview
      * show for one render only. An annotation shows while the field's state
      * still equals the value written; editing the field hides it.
      *
+     * Public only because Livewire calls trait-scoped hooks from outside. A
+     * client could call it directly, but it only decorates this request's
+     * schema and changes no state.
+     *
      * @internal Livewire trait-scoped `rendering` hook (doesn't shadow a host's own `rendering()`).
      */
     public function renderingInteractsWithSolarisPreview(): void
