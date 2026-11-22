@@ -4,7 +4,9 @@ namespace Statikbe\FilamentSolaris\Tests\Fixtures;
 
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Builder\Block;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -46,6 +48,10 @@ class AnnotationFormComponent extends FormsComponent
             'is_featured' => false,
             'tagline' => '',
             'headline' => '',
+            'priority' => null,
+            'word_count' => null,
+            'topics' => [],
+            'content' => null,
             'items' => [
                 ['name' => 'First', 'tags' => [['label' => 'Tag A'], ['label' => 'Tag B']]],
                 ['name' => 'Second', 'tags' => []],
@@ -77,6 +83,13 @@ class AnnotationFormComponent extends FormsComponent
                     ->hint(fn (Get $get): string => 'Len '.strlen((string) $get('title'))),
                 TextInput::make('headline')
                     ->hint(new HtmlString('<b>x</b>')),
+                Select::make('priority')
+                    ->options([1 => 'Low', 2 => 'High']),
+                TextInput::make('word_count')
+                    ->numeric(),
+                CheckboxList::make('topics')
+                    ->options([1 => 'Tech', 2 => 'Science']),
+                RichEditor::make('content'),
                 Repeater::make('items')
                     ->schema([
                         Grid::make()->schema([
@@ -138,6 +151,17 @@ class AnnotationFormComponent extends FormsComponent
         return $this->annotateDirectAction()
             ->name('annotateRender')
             ->targetFields(['summary', 'category', 'is_featured', 'tagline']);
+    }
+
+    /**
+     * Targets fields whose Filament state casts change the written value
+     * (int-keyed options, numeric input, rich content).
+     */
+    public function annotateCastAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateCast')
+            ->targetFields(['priority', 'word_count', 'topics', 'content']);
     }
 
     public function annotatePreviewAction(): AiFormAction

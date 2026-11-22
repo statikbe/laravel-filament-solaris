@@ -367,10 +367,13 @@ class AiFormAction extends SolarisAction
                 ));
             }
 
+            // Store the state as Livewire holds it after `$set` ran Filament's
+            // state casts (int option key -> "2", "5" -> 5.0, ...), so the
+            // render check compares like with like.
             $annotations[$path] = [
                 'schema' => $schemaName,
                 'annotation' => $annotation->toArray(),
-                'value' => $values[$fieldName],
+                'value' => data_get($livewire, $path),
             ];
         }
 

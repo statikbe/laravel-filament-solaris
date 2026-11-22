@@ -51,8 +51,9 @@ trait InteractsWithSolarisPreview
     /**
      * Annotations of fields an `->annotateFields()` action wrote, keyed by
      * the field's absolute state path. Each entry holds the root schema's
-     * key, the annotation ({@see FieldAnnotation::toArray()}) and the value
-     * as written, so the annotation can be dropped once the field is edited.
+     * key, the annotation ({@see FieldAnnotation::toArray()}) and the field's
+     * state right after the write (after Filament's state casts), so the
+     * annotation can be dropped once the field is edited.
      *
      * Locked: only the server writes it. Lives in Livewire state only —
      * never persisted.
