@@ -49,6 +49,17 @@ abstract class FieldMetadata
     }
 
     /**
+     * The annotation shown beside the field once written to the form (spec 47),
+     * built from that field's metadata; null for none.
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    public function annotation(array $metadata): ?FieldAnnotation
+    {
+        return null;
+    }
+
+    /**
      * Whether the field starts ticked in the preview selection.
      *
      * @param  array<string, mixed>  $metadata

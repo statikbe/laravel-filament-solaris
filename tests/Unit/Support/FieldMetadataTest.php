@@ -110,3 +110,5 @@ it('ClosureFieldMetadata evaluates its keys closure', function () {
     expect(array_keys($metadata->keys(new JsonSchemaTypeFactory)))->toBe(['evidence'])
         ->and($metadata->instructions())->toBeNull();
 });
+
+it('has no annotation by default', fn () => expect(ClosureFieldMetadata::make(fn () => [])->annotation(['x' => 1]))->toBeNull());

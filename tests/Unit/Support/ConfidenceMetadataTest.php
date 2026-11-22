@@ -129,3 +129,5 @@ it('badges and seeds from the bucketed level', function () {
     expect($preset->badge([]))->toBeNull()
         ->and($preset->startsSelected([]))->toBeTrue();
 });
+
+it('annotates from the bucketed level', fn () => expect(ConfidenceMetadata::make()->annotation(['confidence' => 0.95])->text)->toBe(ConfidenceLevel::High->getLabel()));

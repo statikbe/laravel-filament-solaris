@@ -7,6 +7,8 @@ use Statikbe\FilamentSolaris\Contracts\MetadataVocabulary;
 use Statikbe\FilamentSolaris\Enums\Evidence;
 use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
+use Statikbe\FilamentSolaris\Tests\Fixtures\AnnotationBareQuality;
+use Statikbe\FilamentSolaris\Tests\Fixtures\AnnotationIconQuality;
 
 enum EvidenceTestIntQuality: int implements MetadataVocabulary
 {
@@ -144,4 +146,33 @@ it('falls back to the case name when the enum label is null', function () {
     $badge = (new EvidenceMetadata(EvidenceTestNullLabel::class))->badge(['evidence' => 'odd']);
 
     expect($badge->getContent())->toBe('Odd');
+});
+
+it('annotates from the same case as the badge', function () {
+    $a = EvidenceMetadata::make(reasoning: true)->annotation(['evidence' => 'verbatim', 'reasoning' => 'Quoted in para 2']);
+
+    expect($a->text)->toBe(Evidence::Verbatim->getLabel())
+        ->and($a->color)->toBe(Evidence::Verbatim->getColor())
+        ->and($a->tooltip)->toBe('Quoted in para 2')
+        ->and($a->icon)->toBeNull();
+});
+
+it('returns no annotation for an unknown case', fn () => expect(EvidenceMetadata::make()->annotation(['evidence' => 'nope']))->toBeNull());
+
+it('has no tooltip without reasoning', fn () => expect(EvidenceMetadata::make()->annotation(['evidence' => 'derived'])->tooltip)->toBeNull());
+
+it('takes the annotation icon from a HasIcon vocabulary', function () {
+    $a = EvidenceMetadata::make(AnnotationIconQuality::class)->annotation(['evidence' => 'good']);
+
+    expect($a->icon)->toBe('heroicon-o-check')
+        ->and($a->text)->toBe('Good one')
+        ->and($a->color)->toBe('info');
+});
+
+it('annotates a bare vocabulary with the case name and gray', function () {
+    $a = EvidenceMetadata::make(AnnotationBareQuality::class)->annotation(['evidence' => 'plain']);
+
+    expect($a->text)->toBe('Plain')
+        ->and($a->color)->toBe('gray')
+        ->and($a->icon)->toBeNull();
 });

@@ -2,15 +2,18 @@
 
 namespace Statikbe\FilamentSolaris\Support\Metadata\Presets;
 
+use BackedEnum;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Text;
 use Filament\Support\Contracts\HasColor;
+use Filament\Support\Contracts\HasIcon;
 use Filament\Support\Contracts\HasLabel;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use InvalidArgumentException;
 use ReflectionEnum;
 use Statikbe\FilamentSolaris\Contracts\MetadataVocabulary;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 
 /**
@@ -38,7 +41,7 @@ abstract class VocabularyMetadata extends FieldMetadata
      * The vocabulary case the model chose, or null when absent or unknown.
      *
      * @param  array<string, mixed>  $metadata
-     * @return (MetadataVocabulary&\BackedEnum)|null
+     * @return (MetadataVocabulary&BackedEnum)|null
      */
     abstract public function case(array $metadata): ?MetadataVocabulary;
 
@@ -50,9 +53,28 @@ abstract class VocabularyMetadata extends FieldMetadata
             return null;
         }
 
-        return Text::make(($case instanceof HasLabel ? $case->getLabel() : null) ?? $case->name)
+        return Text::make($this->caseLabel($case))
             ->badge()
-            ->color($case instanceof HasColor ? $case->getColor() : 'gray');
+            ->color($this->caseColor($case));
+    }
+
+    public function annotation(array $metadata): ?FieldAnnotation
+    {
+        $case = $this->case($metadata);
+
+        if ($case === null) {
+            return null;
+        }
+
+        $icon = $case instanceof HasIcon ? $case->getIcon() : null;
+        $reasoning = $metadata['reasoning'] ?? null;
+
+        return new FieldAnnotation(
+            color: $this->caseColor($case),
+            text: $this->caseLabel($case),
+            icon: is_string($icon) || $icon instanceof BackedEnum ? $icon : null,
+            tooltip: is_string($reasoning) && $reasoning !== '' ? $reasoning : null,
+        );
     }
 
     public function startsSelected(array $metadata): bool
@@ -60,10 +82,22 @@ abstract class VocabularyMetadata extends FieldMetadata
         return $this->case($metadata)?->startsSelected() ?? true;
     }
 
+    protected function caseLabel(MetadataVocabulary&BackedEnum $case): string
+    {
+        return ($case instanceof HasLabel ? $case->getLabel() : null) ?? $case->name;
+    }
+
+    protected function caseColor(MetadataVocabulary&BackedEnum $case): string
+    {
+        $color = $case instanceof HasColor ? $case->getColor() : null;
+
+        return is_string($color) ? $color : 'gray';
+    }
+
     /**
      * Look a raw value up in the vocabulary, tolerating numeric strings for int-backed enums.
      *
-     * @return (MetadataVocabulary&\BackedEnum)|null
+     * @return (MetadataVocabulary&BackedEnum)|null
      */
     protected function resolveCase(mixed $value): ?MetadataVocabulary
     {
@@ -83,7 +117,7 @@ abstract class VocabularyMetadata extends FieldMetadata
             $value = (string) $value;
         }
 
-        /** @var (MetadataVocabulary&\BackedEnum)|null */
+        /** @var (MetadataVocabulary&BackedEnum)|null */
         return $this->vocabulary::tryFrom($value);
     }
 
