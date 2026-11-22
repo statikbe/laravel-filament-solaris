@@ -2,9 +2,11 @@
 
 namespace Statikbe\FilamentSolaris\Concerns;
 
+use Filament\Forms\Components\Field;
 use Livewire\Attributes\Locked;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotationDecorator;
 
 /**
  * Wires a Livewire component for Solaris's preview / conversational modal.
@@ -73,6 +75,43 @@ trait InteractsWithSolarisPreview
      * @var array<string, mixed>
      */
     public array $solarisRefinementAttachments = [];
+
+    /**
+     * Re-apply stored field annotations as form hints on every render.
+     *
+     * Filament rebuilds schemas per request, so hints set at write time would
+     * show for one render only. An annotation shows while the field's state
+     * still equals the value written; editing the field hides it.
+     *
+     * @internal Livewire trait-scoped `rendering` hook (doesn't shadow a host's own `rendering()`).
+     */
+    public function renderingInteractsWithSolarisPreview(): void
+    {
+        if ($this->solarisFieldAnnotations === []) {
+            return;
+        }
+
+        $schemaNames = array_unique(array_filter(array_column($this->solarisFieldAnnotations, 'schema')));
+
+        foreach ($schemaNames as $schemaName) {
+            $schema = $this->getSchema($schemaName);
+
+            if ($schema === null) {
+                continue;
+            }
+
+            FieldAnnotationDecorator::decorate($schema, function (Field $component) use ($schemaName): ?FieldAnnotation {
+                $statePath = $component->getStatePath();
+                $entry = $this->solarisFieldAnnotations[$statePath] ?? null;
+
+                if ($entry === null || $entry['schema'] !== $schemaName || data_get($this, $statePath) !== $entry['value']) {
+                    return null;
+                }
+
+                return FieldAnnotation::fromArray($entry['annotation']);
+            });
+        }
+    }
 
     /**
      * Accept the preview and apply values to the form.

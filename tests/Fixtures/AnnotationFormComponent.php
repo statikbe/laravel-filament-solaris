@@ -8,6 +8,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\FormsComponent;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
@@ -38,6 +39,7 @@ class AnnotationFormComponent extends FormsComponent
             'summary' => '',
             'category' => null,
             'is_featured' => false,
+            'tagline' => '',
             'items' => [
                 ['name' => 'First'],
                 ['name' => 'Second'],
@@ -61,6 +63,8 @@ class AnnotationFormComponent extends FormsComponent
                 Toggle::make('is_featured')
                     ->hintColor('danger')
                     ->hintIcon('heroicon-o-star', tooltip: 'Theirs'),
+                TextInput::make('tagline')
+                    ->hint(fn (Get $get): string => 'Len '.strlen((string) $get('title'))),
                 Repeater::make('items')
                     ->schema([
                         TextInput::make('name')
@@ -80,7 +84,7 @@ class AnnotationFormComponent extends FormsComponent
     {
         return AiFormAction::make('annotateDirect')
             ->sourceFields(['title', 'body'])
-            ->targetFields(['summary', 'category'])
+            ->targetFields(['summary', 'category', 'is_featured', 'tagline'])
             ->prompt('Classify.')
             ->fieldMetadata(EvidenceMetadata::make())
             ->annotateFields();
@@ -134,6 +138,18 @@ class AnnotationFormComponent extends FormsComponent
             ->fieldMetadata(fn (JsonSchemaTypeFactory $s) => [
                 'evidence' => $s->string()->enum(['verbatim', 'derived'])->required(),
             ]);
+    }
+
+    /**
+     * Server-side write of a raw annotation entry, for render-edge tests.
+     */
+    public function injectAnnotation(string $path, ?string $schema, mixed $value): void
+    {
+        $this->solarisFieldAnnotations[$path] = [
+            'schema' => $schema,
+            'annotation' => (new FieldAnnotation(color: 'success', text: 'Ghost'))->toArray(),
+            'value' => $value,
+        ];
     }
 
     public function render(): string
