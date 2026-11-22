@@ -3,6 +3,7 @@
 use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Field;
 use Filament\Forms\Components\TextInput;
+use Filament\Support\Icons\Heroicon;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
@@ -191,4 +192,40 @@ it('still finds the HasHint properties it reads raw', function () {
     foreach (['hint', 'hintColor', 'hintIcon', 'hintIconTooltip'] as $property) {
         expect(property_exists(TextInput::class, $property))->toBeTrue("HasHint::\${$property} is gone");
     }
+});
+
+it('renders the annotation icon when the consumer set none', function () {
+    AiFormAction::fake([
+        'summary' => ['value' => 'S', 'evidence' => 'verbatim'],
+        'category' => ['value' => 'tech', 'evidence' => 'derived'],
+    ]);
+
+    $lw = Livewire::test(AnnotationFormComponent::class)->callAction('annotateOverride');
+
+    $field = renderedField($lw, 'category');
+
+    expect($field->getHint())->toBe('From source')
+        ->and($field->getHintIcon())->toBe(Heroicon::ShieldCheck);
+
+    // The category's label row: hint text followed by the hint icon.
+    $hintRow = (string) str($lw->html())->after('for="form.category"')->before('fi-fo-field-content-col');
+
+    expect($hintRow)->toContain('From source')
+        ->toContain('fi-sc-icon fi-color fi-color-success');
+});
+
+it('keeps the annotation of a field that is hidden and shown again', function () {
+    AiFormAction::fake(['note' => ['value' => 'N', 'evidence' => 'verbatim']]);
+
+    $lw = Livewire::test(AnnotationFormComponent::class)
+        ->callAction('annotateNote')
+        ->assertSee(Evidence::Verbatim->getLabel())
+        ->set('data.show_note', false)
+        ->assertHasNoErrors()
+        ->assertDontSee(Evidence::Verbatim->getLabel());
+
+    $lw->set('data.show_note', true)
+        ->assertSee(Evidence::Verbatim->getLabel());
+
+    expect(renderedField($lw, 'note')->getHint())->toBe(Evidence::Verbatim->getLabel());
 });

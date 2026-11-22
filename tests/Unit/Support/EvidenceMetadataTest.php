@@ -2,12 +2,14 @@
 
 use Filament\Schemas\Components\Text;
 use Filament\Support\Contracts\HasLabel;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Statikbe\FilamentSolaris\Contracts\MetadataVocabulary;
 use Statikbe\FilamentSolaris\Enums\Evidence;
 use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AnnotationBareQuality;
+use Statikbe\FilamentSolaris\Tests\Fixtures\AnnotationEnumIconQuality;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AnnotationIconQuality;
 
 enum EvidenceTestIntQuality: int implements MetadataVocabulary
@@ -167,6 +169,13 @@ it('takes the annotation icon from a HasIcon vocabulary', function () {
     expect($a->icon)->toBe('heroicon-o-check')
         ->and($a->text)->toBe('Good one')
         ->and($a->color)->toBe('info');
+});
+
+it('keeps a BackedEnum icon from a HasIcon vocabulary', function () {
+    $a = EvidenceMetadata::make(AnnotationEnumIconQuality::class)->annotation(['evidence' => 'checked']);
+
+    expect($a->icon)->toBe(Heroicon::ShieldCheck)
+        ->and($a->text)->toBe('Checked');
 });
 
 it('annotates a bare vocabulary with the case name and gray', function () {

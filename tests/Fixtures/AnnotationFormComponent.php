@@ -52,6 +52,8 @@ class AnnotationFormComponent extends FormsComponent
             'word_count' => null,
             'topics' => [],
             'content' => null,
+            'show_note' => true,
+            'note' => '',
             'items' => [
                 ['name' => 'First', 'tags' => [['label' => 'Tag A'], ['label' => 'Tag B']]],
                 ['name' => 'Second', 'tags' => []],
@@ -90,6 +92,9 @@ class AnnotationFormComponent extends FormsComponent
                 CheckboxList::make('topics')
                     ->options([1 => 'Tech', 2 => 'Science']),
                 RichEditor::make('content'),
+                Toggle::make('show_note'),
+                TextInput::make('note')
+                    ->visible(fn (Get $get): bool => (bool) $get('show_note')),
                 Repeater::make('items')
                     ->schema([
                         Grid::make()->schema([
@@ -162,6 +167,13 @@ class AnnotationFormComponent extends FormsComponent
         return $this->annotateDirectAction()
             ->name('annotateCast')
             ->targetFields(['priority', 'word_count', 'topics', 'content']);
+    }
+
+    public function annotateNoteAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateNote')
+            ->targetFields(['note']);
     }
 
     public function annotatePreviewAction(): AiFormAction
