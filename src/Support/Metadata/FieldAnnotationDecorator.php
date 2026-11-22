@@ -6,6 +6,7 @@ use Closure;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Repeater;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\HtmlString;
@@ -33,17 +34,52 @@ final class FieldAnnotationDecorator
     public static function decorate(Schema $schema, Closure $lookup): void
     {
         foreach ($schema->getFlatFields(withHidden: true) as $field) {
-            if ($field instanceof Repeater) {
-                self::decorate($field->getChildSchema(), $lookup);
-            }
-
-            if ($field instanceof Builder) {
-                foreach ($field->getBlocks() as $block) {
-                    self::decorate($block->getChildSchema(), $lookup);
-                }
-            }
-
+            self::decorateItemTemplates($field, $lookup);
             self::decorateField($field, $lookup);
+        }
+    }
+
+    /**
+     * Decorates the template child schema(s) a repeater / builder clones its
+     * items from, so items cloned later in the request carry the hint closures.
+     *
+     * @param  Closure(Field): ?FieldAnnotation  $lookup
+     */
+    private static function decorateItemTemplates(Component $component, Closure $lookup): void
+    {
+        if ($component instanceof Repeater) {
+            self::decorateTemplate($component->getChildSchema(), $lookup);
+        }
+
+        if ($component instanceof Builder) {
+            foreach ($component->getBlocks() as $block) {
+                self::decorateTemplate($block->getChildSchema(), $lookup);
+            }
+        }
+    }
+
+    /**
+     * Walks a template schema without `getFlatFields()`: that calls
+     * `getChildSchemas()`, which caches a nested repeater's items resolved in
+     * template context (none), and every item cloned from the template then
+     * inherits that empty cache. Key-less `getChildSchema()` does not cache.
+     *
+     * @param  Closure(Field): ?FieldAnnotation  $lookup
+     */
+    private static function decorateTemplate(?Schema $schema, Closure $lookup): void
+    {
+        foreach ($schema?->getComponents(withActions: false, withHidden: true) ?? [] as $component) {
+            if ($component instanceof Field) {
+                self::decorateField($component, $lookup);
+            }
+
+            if ($component instanceof Repeater || $component instanceof Builder) {
+                self::decorateItemTemplates($component, $lookup);
+
+                continue;
+            }
+
+            self::decorateTemplate($component->getChildSchema(), $lookup);
         }
     }
 

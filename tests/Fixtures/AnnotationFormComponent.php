@@ -2,6 +2,8 @@
 
 namespace Statikbe\FilamentSolaris\Tests\Fixtures;
 
+use Filament\Forms\Components\Builder;
+use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -20,7 +22,8 @@ use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 
 /**
  * Host for field-annotation tests (spec 47): consumer hints on some fields,
- * none on others, and a repeater whose item field carries its own action.
+ * none on others, a repeater (with a nested repeater) and a builder whose
+ * item fields carry their own actions.
  */
 class AnnotationFormComponent extends FormsComponent
 {
@@ -43,8 +46,12 @@ class AnnotationFormComponent extends FormsComponent
             'tagline' => '',
             'headline' => '',
             'items' => [
-                ['name' => 'First'],
-                ['name' => 'Second'],
+                ['name' => 'First', 'tags' => [['label' => 'Tag A'], ['label' => 'Tag B']]],
+                ['name' => 'Second', 'tags' => []],
+            ],
+            'blocks' => [
+                ['type' => 'text', 'data' => ['heading' => 'Intro']],
+                ['type' => 'text', 'data' => ['heading' => 'Outro']],
             ],
         ]);
     }
@@ -79,6 +86,31 @@ class AnnotationFormComponent extends FormsComponent
                                     ->fieldMetadata(EvidenceMetadata::make())
                                     ->annotateFields(),
                             ),
+                        Repeater::make('tags')
+                            ->schema([
+                                TextInput::make('label')
+                                    ->suffixAction(
+                                        AiFormAction::make('annotateTag')
+                                            ->targetField('label')
+                                            ->prompt('Improve the label.')
+                                            ->fieldMetadata(EvidenceMetadata::make())
+                                            ->annotateFields(),
+                                    ),
+                            ]),
+                    ]),
+                Builder::make('blocks')
+                    ->blocks([
+                        Block::make('text')
+                            ->schema([
+                                TextInput::make('heading')
+                                    ->suffixAction(
+                                        AiFormAction::make('annotateBlock')
+                                            ->targetField('heading')
+                                            ->prompt('Improve the heading.')
+                                            ->fieldMetadata(EvidenceMetadata::make())
+                                            ->annotateFields(),
+                                    ),
+                            ]),
                     ]),
             ])
             ->statePath('data');
