@@ -545,7 +545,9 @@ value changed.
 
 The `fieldMetadata()` closure may return keys (the closure's parameter must be type-hinted
 `JsonSchemaTypeFactory`; the name does not matter, injection is by type), a
-`FieldMetadata`, or `null` for no metadata. Anything else throws.
+`FieldMetadata`, or `null` for no metadata. Anything else throws. An untyped `$schema`
+parameter will not work: Filament already injects `$schema` by name as the action's schema
+container, so the closure would receive that instead of the JSON schema factory.
 
 > **Return the same answer throughout one run.** The closure is evaluated several times per
 > run: for the prompt and schema, when rendering the preview and on refinement (Accept uses the metadata stored in the preview). It is
