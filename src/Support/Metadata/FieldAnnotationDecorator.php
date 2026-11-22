@@ -100,11 +100,14 @@ final class FieldAnnotationDecorator
             }
         }
 
-        return (fn (): array => [
-            'hint' => $this->hint,
-            'color' => $this->hintColor,
-            'icon' => $this->hintIcon,
-            'tooltip' => $this->hintIconTooltip,
-        ])->call($field);
+        return (function (): array {
+            /** @var Field $this */
+            return [
+                'hint' => $this->hint,
+                'color' => $this->hintColor,
+                'icon' => $this->hintIcon,
+                'tooltip' => $this->hintIconTooltip,
+            ];
+        })->call($field);
     }
 }

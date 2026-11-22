@@ -29,7 +29,7 @@ function annotated(): Testable
 
     return Livewire::test(AnnotationFormComponent::class)
         ->fillForm(['title' => 'Hello', 'body' => 'B'])
-        ->callAction('annotateDirect');
+        ->callAction('annotateRender');
 }
 
 /**
@@ -134,6 +134,15 @@ it('keeps a closure consumer hint evaluating', function () {
     $lw->set('data.tagline', 'edited')
         ->assertSee('Len 2')
         ->assertDontSee('Len 2 · ', escape: false);
+});
+
+it('keeps an Htmlable consumer hint raw and escapes the appended text', function () {
+    AiFormAction::fake(['headline' => ['value' => 'H', 'evidence' => 'verbatim']]);
+
+    Livewire::test(AnnotationFormComponent::class)
+        ->callAction('annotateHtmlable')
+        ->assertSee('<b>x</b> · &lt;i&gt;ours&lt;/i&gt;', escape: false)
+        ->assertDontSee('<i>ours</i>', escape: false);
 });
 
 it('ignores an entry whose field is no longer in the schema', function () {

@@ -12,6 +12,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\HtmlString;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Concerns\InteractsWithSolarisPreview;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
@@ -40,6 +41,7 @@ class AnnotationFormComponent extends FormsComponent
             'category' => null,
             'is_featured' => false,
             'tagline' => '',
+            'headline' => '',
             'items' => [
                 ['name' => 'First'],
                 ['name' => 'Second'],
@@ -65,6 +67,8 @@ class AnnotationFormComponent extends FormsComponent
                     ->hintIcon('heroicon-o-star', tooltip: 'Theirs'),
                 TextInput::make('tagline')
                     ->hint(fn (Get $get): string => 'Len '.strlen((string) $get('title'))),
+                TextInput::make('headline')
+                    ->hint(new HtmlString('<b>x</b>')),
                 Repeater::make('items')
                     ->schema([
                         TextInput::make('name')
@@ -84,10 +88,21 @@ class AnnotationFormComponent extends FormsComponent
     {
         return AiFormAction::make('annotateDirect')
             ->sourceFields(['title', 'body'])
-            ->targetFields(['summary', 'category', 'is_featured', 'tagline'])
+            ->targetFields(['summary', 'category'])
             ->prompt('Classify.')
             ->fieldMetadata(EvidenceMetadata::make())
             ->annotateFields();
+    }
+
+    /**
+     * Wider target set for the rendering tests: adds a Toggle with consumer
+     * colour/icon/tooltip and a field with a closure consumer hint.
+     */
+    public function annotateRenderAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateRender')
+            ->targetFields(['summary', 'category', 'is_featured', 'tagline']);
     }
 
     public function annotatePreviewAction(): AiFormAction
@@ -106,6 +121,14 @@ class AnnotationFormComponent extends FormsComponent
 
                 return new FieldAnnotation(color: 'success', text: 'From source', icon: Heroicon::ShieldCheck);
             });
+    }
+
+    public function annotateHtmlableAction(): AiFormAction
+    {
+        return $this->annotateDirectAction()
+            ->name('annotateHtmlable')
+            ->targetFields(['headline'])
+            ->annotateFields(fn (): FieldAnnotation => new FieldAnnotation(color: 'info', text: '<i>ours</i>'));
     }
 
     public function annotateNullAction(): AiFormAction
