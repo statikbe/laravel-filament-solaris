@@ -12,7 +12,7 @@
 | | |
 |---|---|
 | Suite | 896 Pest tests on branch `feature/field-annotations`, PHPStan level 5 |
-| Numbered specs | 47 in `specs/` |
+| Numbered specs | 48 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
 | Unpushed | `main` is ahead of `origin/main`: two docs commits (e647c7d, 1b83973) plus spec 47, merged 2026-11-22 |
 
@@ -30,7 +30,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 |---|---|---|
 | `AiGenerator` owns single + batch, inline + queued (specs 36–38) | ✅ merged | The action is a thin translator; `ProcessChunkJob` shares `RecordWriter` / `RecordsSchemaBuilder` with the inline path |
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
-| Route `AiFormAction`'s AI call through the service | ⏭️ **next** — spec 42 steps 1–4 are done ([spec 47](47-field-annotations.md) merged 2026-11-22) | `HasPromptPipeline` still builds its own `SolarisAgent` — the last split-brain in the engine. Non-conversational routing first. The `AgentDefinition` split it was waiting on was reversed (spec 41 §3.2), so no new shape to target. No numbered spec yet |
+| Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | 📝 design approved 2026-11-23, plan next | `HasPromptPipeline` still builds its own `SolarisAgent` — the last split-brain in the engine. Non-conversational routing first. The `AgentDefinition` split it was waiting on was reversed (spec 41 §3.2), so no new shape to target. No numbered spec yet |
 | Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
 | Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing | Approach A + staged-write-on-approve settled; run reuse, guidance distillation and the attachment round-trip still open |
 | Handler terminal, agent reuse, per-row attachments ([spec 41](41-handler-terminal-and-agent-reuse.md)) | ✅ decided | Decisions taken 2026-09-24 (§6); decision 3 (definition/run split) reversed 2026-10-14. Step 1 of its §7 sequencing is now spec 43 |
