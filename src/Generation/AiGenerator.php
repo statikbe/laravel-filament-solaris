@@ -13,6 +13,7 @@ use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
@@ -20,6 +21,7 @@ use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\Usage;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use RuntimeException;
+use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
@@ -88,6 +90,8 @@ class AiGenerator
     protected bool $hasUser = false;
 
     protected ?Authenticatable $user = null;
+
+    protected bool $conversational = false;
 
     // ── Batch (records loop) config ──────────────────────────────
 
@@ -237,6 +241,17 @@ class AiGenerator
     public function forLivewire(?object $livewire): static
     {
         $this->livewire = $livewire;
+
+        return $this;
+    }
+
+    /**
+     * Run the single call through the conversational agent (adds a `_message`
+     * field and persists the conversation for the user). Single calls only.
+     */
+    public function conversational(bool $conversational = true): static
+    {
+        $this->conversational = $conversational;
 
         return $this;
     }
@@ -455,6 +470,8 @@ class AiGenerator
 
     public function runInline(): GenerationResult|BatchSummary
     {
+        $this->guardConversationalBatch();
+
         if ($this->writeTerminal !== null) {
             return $this->runBatch();
         }
@@ -470,6 +487,8 @@ class AiGenerator
      */
     public function runQueued(): SolarisBatchRun
     {
+        $this->guardConversationalBatch();
+
         if ($this->writeTerminal === null) {
             throw new RuntimeException('AiGenerator ->runQueued() requires a write terminal (->createRecords()/->updateRecords()); a closure/handler cannot be queued.');
         }
@@ -786,6 +805,13 @@ class AiGenerator
         );
     }
 
+    protected function guardConversationalBatch(): void
+    {
+        if ($this->conversational && ($this->writeTerminal !== null || $this->sourceRecords !== null)) {
+            throw new InvalidArgumentException('conversational() is only supported on a single call, not on a batch run.');
+        }
+    }
+
     protected function runSingleStructuredCall(): GenerationResult
     {
         $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
@@ -812,7 +838,16 @@ class AiGenerator
             );
         }
 
-        $agent = (new SolarisAgent)->configure($prompt, [], $this->schemaResolver);
+        $agent = $this->conversational ? new ConversationalSolarisAgent : new SolarisAgent;
+        $agent->configure($prompt, [], $this->schemaResolver);
+
+        if ($agent instanceof ConversationalSolarisAgent) {
+            $user = $this->hasUser ? $this->user : auth()->user();
+
+            if ($user !== null) {
+                $agent->forUser($user);
+            }
+        }
 
         if ($this->tools !== null) {
             $agent->withTools($this->tools);
