@@ -18,6 +18,24 @@
 
 ---
 
+## Roadmap to 1.0
+
+Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
+
+1. **Terminal + config redesign** — per-row collection in `BatchProcessor`, the terminal set
+   (write / handler / fan-out), mode-scoped config objects ([spec 41](41-handler-terminal-and-agent-reuse.md)
+   §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook.
+2. **Release 0.5.**
+3. **[Spec 39](39-conversational-preview-exploration.md)** — shared conversational + preview, staging store.
+4. **Guidance re-run seam** (spec 41 §7 step 7) and **presets parity on the generate side**
+   (spec 35 Part A); then the deferred headless batch/queued docs and a service-native
+   `AiGenerator::fake()`, once the API is stable.
+5. **Release 1.0.**
+
+Track B (consumer-driven) and Track C (backlog) are picked up alongside, as needed.
+
+---
+
 ## Track A — the AiGenerator arc
 
 Umbrella: [`36-ai-generator-service.md`](36-ai-generator-service.md). Extract the AI
