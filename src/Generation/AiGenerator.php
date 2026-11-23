@@ -12,9 +12,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
+use Laravel\Ai\Responses\Data\Meta;
+use Laravel\Ai\Responses\Data\Usage;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
@@ -133,6 +136,9 @@ class AiGenerator
 
     /** @var ?Closure(array<int, array<string, mixed>|Model>): BatchResponse */
     protected ?Closure $responseGeneratorOverride = null;
+
+    /** @var (Closure(string, array<int, File>): array<string, mixed>)|null */
+    protected ?Closure $singleResponseGeneratorOverride = null;
 
     public function __construct()
     {
@@ -427,6 +433,20 @@ class AiGenerator
     public function responseGenerator(Closure $generator): static
     {
         $this->responseGeneratorOverride = $generator;
+
+        return $this;
+    }
+
+    /**
+     * Override the single structured call: receives the rendered prompt and the
+     * attachments, returns the structured data. The internal seam the Filament
+     * action's fake plugs into; undocumented, headless callers leave it unset.
+     *
+     * @param  Closure(string, array<int, File>): array<string, mixed>  $generator
+     */
+    public function singleResponseGenerator(Closure $generator): static
+    {
+        $this->singleResponseGeneratorOverride = $generator;
 
         return $this;
     }
@@ -770,6 +790,28 @@ class AiGenerator
     {
         $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
 
+        SolarisPromptLogger::logPrompt($prompt, $this->schemaResolver);
+
+        if ($this->singleResponseGeneratorOverride !== null) {
+            $data = ($this->singleResponseGeneratorOverride)($prompt, $this->attachments);
+            $response = new StructuredAgentResponse(
+                'fake-'.Str::uuid(),
+                $data,
+                (string) json_encode($data),
+                new Usage,
+                new Meta,
+            );
+
+            SolarisPromptLogger::logResponse($data);
+
+            return new GenerationResult(
+                data: $data,
+                usage: $response->usage,
+                conversationId: null,
+                response: $response,
+            );
+        }
+
         $agent = (new SolarisAgent)->configure($prompt, [], $this->schemaResolver);
 
         if ($this->tools !== null) {
@@ -778,7 +820,11 @@ class AiGenerator
 
         $this->options->applyTo($agent);
 
+        SolarisPromptLogger::logAgentSchema($agent);
+
         $response = $this->callAgent($agent, $prompt);
+
+        SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
 
         return new GenerationResult(
             data: $response->toArray(),

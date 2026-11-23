@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Support;
 
+use Closure;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Facades\Log;
@@ -23,15 +24,26 @@ class SolarisPromptLogger
      */
     public static function log(string $prompt, array $factories): void
     {
+        static::logPrompt($prompt, FactorySchema::resolver($factories));
+    }
+
+    /**
+     * Log the composed prompt and the schema a resolver closure produces, when
+     * prompt logging is enabled. A null resolver logs an empty schema.
+     *
+     * @param  (Closure(JsonSchemaTypeFactory): array<string, Type>)|null  $schemaResolver
+     */
+    public static function logPrompt(string $prompt, ?Closure $schemaResolver): void
+    {
         if (! FilamentSolaris::config()->isPromptLoggingEnabled()) {
             return;
         }
 
-        $schema = new JsonSchemaTypeFactory;
-        $responseSchema = collect($factories)
-            ->map(fn (ComponentFactory $factory): Type => $factory->responseSchema($schema))
-            ->map(fn (Type $type): array => $type->toArray())
-            ->all();
+        $responseSchema = $schemaResolver === null
+            ? []
+            : collect($schemaResolver(new JsonSchemaTypeFactory))
+                ->map(fn (Type $type): array => $type->toArray())
+                ->all();
 
         static::logger()->debug('Filament Solaris — Prompt', [
             'prompt' => $prompt,
