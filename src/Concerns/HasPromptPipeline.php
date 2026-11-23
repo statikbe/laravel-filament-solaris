@@ -412,8 +412,8 @@ trait HasPromptPipeline
         $fakeActive = AiFormActionFake::isActive();
 
         try {
-            /** @var GenerationResult $result */
-            $result = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput)->runInline();
+            $result = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput, $fakeActive)->runInline();
+            assert($result instanceof GenerationResult);
         } catch (AiException $e) {
             // The generator (or the fake closure) already fired SolarisResponseFailed.
             if ($fakeActive) {
@@ -446,7 +446,7 @@ trait HasPromptPipeline
      * @param  array<string, mixed>  $sourceData
      * @param  array<string, mixed>  $userInput
      */
-    protected function buildPipelineGenerator(string $prompt, array $factories, array $sourceData, array $userInput): AiGenerator
+    protected function buildPipelineGenerator(string $prompt, array $factories, array $sourceData, array $userInput, bool $fakeActive): AiGenerator
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         $timeout = $this->resolveTimeout();
@@ -470,7 +470,7 @@ trait HasPromptPipeline
             $generator->tools($this->evaluate($this->pipelineTools));
         }
 
-        if (AiFormActionFake::isActive()) {
+        if ($fakeActive) {
             $generator->singleResponseGenerator(
                 $this->makeFakeSingleResponseGenerator($sourceData, $provider, $model, $timeout, $options),
             );

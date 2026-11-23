@@ -29,7 +29,7 @@ afterEach(function () {
     DictationFieldActionFake::reset();
 });
 
-function callDirect(): void
+function routingCallDirect(): void
 {
     Livewire::test(PreviewFormComponent::class)
         ->fillForm(['title' => 'T', 'body' => 'B'])
@@ -41,7 +41,7 @@ function callDirect(): void
  *
  * @return ArrayObject<int, array{string, array<string, mixed>}>
  */
-function capturePromptLog(): ArrayObject
+function routingCapturePromptLog(): ArrayObject
 {
     config()->set('filament-solaris.prompt_logging.enabled', true);
     config()->set('filament-solaris.prompt_logging.channel', null);
@@ -72,7 +72,7 @@ it('fires SolarisResponseReceived exactly once on the real path', function () {
     Event::fake([SolarisResponseReceived::class, SolarisResponseFailed::class]);
     SolarisAgent::fake([['summary' => 'Real S']]);
 
-    callDirect();
+    routingCallDirect();
 
     Event::assertDispatchedTimes(SolarisResponseReceived::class, 1);
     Event::assertNotDispatched(SolarisResponseFailed::class);
@@ -82,7 +82,7 @@ it('fires SolarisResponseReceived exactly once under the fake', function () {
     Event::fake([SolarisResponseReceived::class, SolarisResponseFailed::class]);
     AiFormAction::fake(['summary' => 'Fake S']);
 
-    callDirect();
+    routingCallDirect();
 
     Event::assertDispatchedTimes(SolarisResponseReceived::class, 1);
     Event::assertNotDispatched(SolarisResponseFailed::class);
@@ -121,7 +121,7 @@ it('notifies once and fires one failure event when the real provider throws', fu
     Livewire::test(PreviewFormComponent::class)
         ->fillForm(['title' => 'T', 'body' => 'B'])
         ->callAction('generateDirect')
-        ->assertNotified()
+        ->assertNotified(filament_solaris_trans('notifications.error'))
         ->assertFormSet(['summary' => '']);
 
     Event::assertDispatchedTimes(SolarisResponseFailed::class, 1);
@@ -205,10 +205,10 @@ it('records and writes a dictation prompt-builder run under the fake', function 
 });
 
 it('logs the prompt once, through the generator, on the real path', function () {
-    $lines = capturePromptLog();
+    $lines = routingCapturePromptLog();
     SolarisAgent::fake([['summary' => 'Real S']]);
 
-    callDirect();
+    routingCallDirect();
 
     $messages = array_map(fn (array $line): string => $line[0], $lines->getArrayCopy());
 
@@ -220,10 +220,10 @@ it('logs the prompt once, through the generator, on the real path', function () 
 });
 
 it('logs the prompt and response under the fake too', function () {
-    $lines = capturePromptLog();
+    $lines = routingCapturePromptLog();
     AiFormAction::fake(['summary' => 'Fake S']);
 
-    callDirect();
+    routingCallDirect();
 
     $messages = array_map(fn (array $line): string => $line[0], $lines->getArrayCopy());
 
