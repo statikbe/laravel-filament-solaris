@@ -11,10 +11,10 @@
 
 | | |
 |---|---|
-| Suite | 921 Pest tests on branch `feature/aiformaction-routing`, PHPStan level 5 |
+| Suite | 922 Pest tests, PHPStan level 5 |
 | Numbered specs | 48 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | `main` is ahead of `origin/main` (two docs commits plus spec 47, merged 2026-11-22). Spec 48 work sits on the unmerged branch `feature/aiformaction-routing` |
+| Unpushed | `main` is ahead of `origin/main`: two docs commits, spec 47 (merged 2026-11-22) and spec 48 (merged 2026-11-23) |
 
 ---
 
@@ -30,7 +30,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 |---|---|---|
 | `AiGenerator` owns single + batch, inline + queued (specs 36–38) | ✅ merged | The action is a thin translator; `ProcessChunkJob` shares `RecordWriter` / `RecordsSchemaBuilder` with the inline path |
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
-| Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ implemented on branch `feature/aiformaction-routing` (not merged) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` is unchanged |
+| Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ merged (2026-11-23, not pushed) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` is unchanged |
 | Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
 | Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing | Approach A + staged-write-on-approve settled; run reuse, guidance distillation and the attachment round-trip still open |
 | Handler terminal, agent reuse, per-row attachments ([spec 41](41-handler-terminal-and-agent-reuse.md)) | ✅ decided | Decisions taken 2026-09-24 (§6); decision 3 (definition/run split) reversed 2026-10-14. Step 1 of its §7 sequencing is now spec 43 |
