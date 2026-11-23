@@ -1,6 +1,10 @@
 # 48 — Route `AiFormAction`'s AI call through `AiGenerator`
 
-> **Status:** Design approved (2026-11-23).
+> **Status:** Implemented (2026-11-23).
+> **Deviations from the design:**
+> - `createAgent()` was removed along with `runFakePipeline()`; `configureAgent()`, `applyGenerationOptions()` and `resolveAiCallParams()` stay because `refine()` still uses them.
+> - Under the fake, the `warnIfSourceFieldsEmpty()` guard is still skipped (three existing tests rely on it).
+> - Under the fake, tools closures are evaluated and prompt logging runs.
 > **Date:** 2026-11-23.
 > **Context:** Step 2 of the combined order in [41](41-handler-terminal-and-agent-reuse.md) §7,
 > after [42](42-field-metadata-and-selection.md) steps 1–4 ([44](44-per-field-selection.md),

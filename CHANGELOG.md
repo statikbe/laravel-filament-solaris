@@ -33,6 +33,14 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 - `AiFormAction::afterFieldsWritten()`: a callback with the written `$values` and their `$metadata`, on the direct path and on preview Accept.
 - Reusable `AiGenerator` subclasses: override the new `setUp()` hook to configure a generator once and use it from any call site. See [AiGenerator](documentation/ai-generator.md).
 
+- `AiFormAction` (and `DictationFieldAction`) now run their AI call through `AiGenerator`. Behaviour is unchanged; the form fake runs through the same path. See [spec 48](specs/48-aiformaction-routing.md).
+- `AiGenerator::conversational()`: single calls can return a `_message` beside the data. Rejected on batch runs with an `InvalidArgumentException`. See [AiGenerator](documentation/ai-generator.md).
+- Single `AiGenerator` calls now log the prompt, agent schema and response through `SolarisPromptLogger` when prompt logging is enabled.
+
+### Removed (breaking for subclasses)
+
+- The protected `HasPromptPipeline::runFakePipeline()` and `HasPromptPipeline::createAgent()` are gone. A subclass of an action that overrides or calls either will break; override `buildPipelineGenerator()` or configure the `AiGenerator` instead.
+
 ### Fixed
 
 - Preview Accept writes only the action's target fields. The preview data round-trips through the browser, so before this a tampered request could set any form field.

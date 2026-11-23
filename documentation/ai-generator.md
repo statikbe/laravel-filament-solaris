@@ -18,6 +18,27 @@ $result->data['title'];
 
 A failed call throws `Laravel\Ai\Exceptions\AiException`.
 
+When [prompt logging](configuration.md) is enabled (`prompt_logging.enabled`), single calls log
+the prompt, the agent's schema and the response, like the Filament actions do.
+
+## Conversational calls
+
+`conversational()` makes the call conversational: the model also returns a `_message` (a short
+note to the user) beside the structured data, and the conversation is attached to the user
+when one is known (`forUser()`).
+
+```php
+$result = AiGenerator::make()
+    ->prompt('Draft a reply to this ticket: '.$ticket->body)
+    ->schema(fn ($s) => ['reply' => $s->string()])
+    ->conversational()
+    ->forUser($user)
+    ->runInline();
+```
+
+Conversational mode only applies to a single call. Combining it with a batch run (source
+records, `batchSize()`) throws an `InvalidArgumentException`.
+
 > Full reference for the batch and queued surface (`forModel()`, `sourceRecords()`,
 > `createRecords()`, `runQueued()`, …) is still to come. Until then, the fluent methods
 > mirror [AiGenerateAction](ai-generate-action.md).

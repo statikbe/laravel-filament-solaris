@@ -11,10 +11,10 @@
 
 | | |
 |---|---|
-| Suite | 896 Pest tests on branch `feature/field-annotations`, PHPStan level 5 |
+| Suite | 921 Pest tests on branch `feature/aiformaction-routing`, PHPStan level 5 |
 | Numbered specs | 48 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | `main` is ahead of `origin/main`: two docs commits (e647c7d, 1b83973) plus spec 47, merged 2026-11-22 |
+| Unpushed | `main` is ahead of `origin/main` (two docs commits plus spec 47, merged 2026-11-22). Spec 48 work sits on the unmerged branch `feature/aiformaction-routing` |
 
 ---
 
@@ -30,7 +30,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 |---|---|---|
 | `AiGenerator` owns single + batch, inline + queued (specs 36–38) | ✅ merged | The action is a thin translator; `ProcessChunkJob` shares `RecordWriter` / `RecordsSchemaBuilder` with the inline path |
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
-| Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | 📝 design approved 2026-11-23, plan next | `HasPromptPipeline` still builds its own `SolarisAgent` — the last split-brain in the engine. Non-conversational routing first. The `AgentDefinition` split it was waiting on was reversed (spec 41 §3.2), so no new shape to target. No numbered spec yet |
+| Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ implemented on branch `feature/aiformaction-routing` (not merged) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` is unchanged |
 | Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
 | Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing | Approach A + staged-write-on-approve settled; run reuse, guidance distillation and the attachment round-trip still open |
 | Handler terminal, agent reuse, per-row attachments ([spec 41](41-handler-terminal-and-agent-reuse.md)) | ✅ decided | Decisions taken 2026-09-24 (§6); decision 3 (definition/run split) reversed 2026-10-14. Step 1 of its §7 sequencing is now spec 43 |
@@ -46,21 +46,19 @@ generation is callable from a controller, a listener, a command or a queue worke
 
 Found while sequencing [spec 42](42-field-metadata-and-selection.md) §7, 2026-09-18:
 
-- **The form fake would be silently bypassed.** `AiGenerator::responseGenerator()` is typed
+- ~~**The form fake would be silently bypassed.** `AiGenerator::responseGenerator()` is typed
   as a *batch* seam (`Closure(array): BatchResponse`) and is only consulted by
   `InlineRunner`; the form path records its own calls inside `HasPromptPipeline`. Routing
   `AiFormAction` through `runSingleStructuredCall()` would leave `AiActionFake` seeing
   nothing. **This is the one that has to be solved before routing, not after** — it is how
-  every form-action test asserts.
-- **The service cannot accept factories.** `runSingleStructuredCall()` hardcodes
+  every form-action test asserts.~~ Resolved in [spec 48](48-aiformaction-routing.md) (see its "Correction to `status.md`": this bullet was framed backwards).
+- ~~**The service cannot accept factories.** `runSingleStructuredCall()` hardcodes
   `configure($prompt, [], $schemaResolver)`. Spec 39 names "factory-schema support on the
   service" as in-scope but leaves the shape undecided (service setter vs. action-side
   closure conversion). Spec 42 §7 resolves to build that conversion first, standalone —
-  done in spec 45 as `FactorySchema::resolver()`; the service still has to accept it.
-- **`runPipeline()` serves both arms**, so routing only the non-conversational one forks it
-  into two call paths — temporarily *more* split-brain, not less.
-- Smaller deltas: the service throws where `executeAiCall()` returns `null`, and it skips
-  `SolarisPromptLogger::log()` / `logAgentSchema()` / `logResponse()`.
+  done in spec 45 as `FactorySchema::resolver()`; the service still has to accept it.~~ Resolved in [spec 48](48-aiformaction-routing.md).
+- **`runPipeline()` serves both arms**: the fork was avoided by `AiGenerator::conversational()`, so both arms take one path.
+- Smaller deltas (throw-vs-null, prompt logging): resolved in spec 48.
 - **Docs contradict each other on ordering:** spec 39 §"recommendation" puts the preset
   parity port *before* routing; the table above puts it after. (Spec 41 §6.7 is now resolved:
   its reuse step — now spec 43 — goes before routing; handler + fan-out after.)
