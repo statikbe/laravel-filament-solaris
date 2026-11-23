@@ -1,6 +1,6 @@
 # 49 — `forModel()` and `sanitize()` on single calls; guard batch-only setters
 
-> **Status:** Design approved (2026-11-23).
+> **Status:** Implemented (2026-11-23).
 > **Date:** 2026-11-23.
 > **Context:** Open question since the spec 43 review; noted again in [48](48-aiformaction-routing.md)
 > (non-goals). Umbrella: [36](36-ai-generator-service.md). Sanitizers: [40](40-sanitizers.md).
@@ -141,3 +141,8 @@ user — never a batch-only setter and never `forModel()` (it turns its own `for
   `$response`; the batch-only setters list and that they throw without a write terminal.
 - CHANGELOG *Unreleased* — note the new exceptions as a behaviour change for headless callers.
 - `specs/status.md`: close the open `runInline()` question with a pointer here.
+
+## Implementation notes
+
+- **Deviation (a):** on the batch path `->schema()` is silently ignored when `forModel()` is set. Pinned unchanged here; to be resolved with spec 41 §4.6 (mode-scoped configuration objects).
+- **Finding (b):** strings nested in arrays are not sanitized. This is pre-existing in `SanitizerExecutor` / `RecordWriter` and now also applies to single calls.

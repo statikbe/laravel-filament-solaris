@@ -39,6 +39,36 @@ $result = AiGenerator::make()
 Conversational mode only applies to a single call. Combining it with a batch run (source
 records, `batchSize()`) throws an `InvalidArgumentException`.
 
+## Schemas from a model and sanitizers
+
+A single call can derive its schema from an Eloquent model with `forModel()`, narrowed by
+`only()`, `except()`, `columnHints()` and `columnEnums()` — the same schema a batch run uses.
+
+```php
+$result = AiGenerator::make()
+    ->prompt('Draft a category for: '.$brief)
+    ->forModel(Category::class)
+    ->except(['slug'])
+    ->columnHints(['description' => 'One short sentence.'])
+    ->sanitize(new StripTagsSanitizer)
+    ->runInline();
+```
+
+`forModel()` and `->schema()` both define the response schema; setting both on a single call
+throws an `InvalidArgumentException`. Use one.
+
+`sanitize()` and `sanitizeField()` clean the generated string values. `$result->data` holds the
+sanitized values; `$result->response` is the raw laravel/ai response, untouched. Only top-level
+string values are sanitized: strings nested inside arrays are left as they are.
+
+## Batch-only setters
+
+`sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`, `userInput()`,
+`trackBatchRuns()`, `onCompletion()` and `withFailureReport()` only apply to a batch run.
+On a single call (no `createRecords()` / `updateRecords()`) they throw an
+`InvalidArgumentException` naming the offending setters, instead of being silently ignored.
+This also applies when a setter is called with its default value, such as `->count(1)`.
+
 > Full reference for the batch and queued surface (`forModel()`, `sourceRecords()`,
 > `createRecords()`, `runQueued()`, …) is still to come. Until then, the fluent methods
 > mirror [AiGenerateAction](ai-generate-action.md).
