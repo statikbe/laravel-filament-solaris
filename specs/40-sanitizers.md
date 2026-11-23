@@ -156,6 +156,11 @@ safety net. Not part of this spec; keeps `Sanitizer` pure and shared.
 - Ship: StripTags, Trim, Composite, HtmlPurifier (optional-dep).
 - Opt-in; no default sanitizer applied.
 - Non-string guard is a single call-site check in `SanitizerExecutor::execute()`.
+- **Strings nested inside arrays are not sanitized** (e.g. a `tags` array containing
+  `<script>`). Recursing into arrays was tried before and became too complicated, so it was
+  left out deliberately. *(Recorded 2026-11-23, Sten, when spec 49 extended sanitizing to
+  single `AiGenerator` calls, where custom schemas with arrays of strings are more common.)*
+  Documented in `documentation/ai-generator.md`; revisit only if a consumer needs it.
 - Queued: class sanitizers serialize; closure + queued → guard error.
 - Column-length is a separate future feature.
 
