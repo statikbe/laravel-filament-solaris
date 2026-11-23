@@ -14,7 +14,7 @@
 | Suite | 950 Pest tests, PHPStan level 5 |
 | Numbered specs | 49 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | `main` is ahead of `origin/main`: two docs commits, spec 47 (merged 2026-11-22) and spec 48 (merged 2026-11-23) |
+| Unpushed | `main` is ahead of `origin/main`: docs commits, spec 47 (merged 2026-11-22), specs 48 and 49 (merged 2026-11-23) |
 
 ---
 
@@ -39,7 +39,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Metadata presets, badges, seeded selection — spec 42 step 3 ([spec 46](46-metadata-presets.md)) | ✅ merged | `EvidenceMetadata` / `ConfidenceMetadata` on a `VocabularyMetadata` base (`MetadataVocabulary` / `ConfidenceBand` enum contracts, shipped `Evidence` / `ConfidenceLevel`), `->fieldMetadataBadge()`, badges in the preview, selection seeded from metadata (`startsSelected()`), closures on `fieldMetadata()` / `fieldMetadataInstructions()`. Deviation: no `minimum`/`maximum` on the confidence schema — scores clamped to 0..1. Deferred minors: test enums in the global namespace, `ReflectionEnum` rebuilt per call, near-tautological footer test, strict `!==` on round-tripped floats, `$userInput` in the instructions closure untested, `getPreviewBadges()` public |
 | Field annotations — spec 42 step 4 ([spec 47](47-field-annotations.md)) | ✅ merged (2026-11-22, not pushed) | `->annotateFields(bool\|Closure)` on `AiFormAction`: metadata shown as form `hint()`s after direct write and preview Accept. Stored in locked `$solarisFieldAnnotations` on the host trait (+ the field's post-cast state); re-applied each render on *template* fields via a self-lookup closure (repeater items are clones); clears when the field is edited; merges with the consumer's hint; never persisted |
 | Reusable generators — `setUp()` hook + reuse docs ([spec 43](43-reusable-generators.md)) | ✅ merged | Replaces the reversed split. No breaking change |
-| Single-call `forModel()` / `sanitize()` + batch-only guard ([spec 49](49-single-call-formodel-sanitize.md)) | ✅ implemented on branch feature/single-call-formodel-sanitize (not merged) | Closes the open "`runInline()` without a write terminal silently ignores `forModel()`/`sanitize()`" question (found in the spec 43 review). Guard is a stopgap for spec 41 §4.6 (mode-scoped config objects) |
+| Single-call `forModel()` / `sanitize()` + batch-only guard ([spec 49](49-single-call-formodel-sanitize.md)) | ✅ merged (2026-11-23, not pushed) | Closes the open "`runInline()` without a write terminal silently ignores `forModel()`/`sanitize()`" question (found in the spec 43 review). Guard is a stopgap for spec 41 §4.6 (mode-scoped config objects) |
 | Headless docs for the batch + queued surface | deferred | Deferred twice (pieces 2 and 3). `documentation/ai-generator.md` exists (spec 43) but still defers the batch + queued reference |
 | Service-native `AiGenerator::fake()` | deferred | Option 2 from spec 37. Today the fake plugs in through the `responseGenerator()` seam |
 
