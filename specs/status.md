@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| Suite | 948 Pest tests, PHPStan level 5 |
+| Suite | 950 Pest tests, PHPStan level 5 |
 | Numbered specs | 49 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
 | Unpushed | `main` is ahead of `origin/main`: two docs commits, spec 47 (merged 2026-11-22) and spec 48 (merged 2026-11-23) |

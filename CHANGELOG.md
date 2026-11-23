@@ -50,7 +50,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Changed (behaviour, headless callers)
 
-- A single `AiGenerator` call (no `createRecords()` / `updateRecords()`) now throws an `InvalidArgumentException` when a batch-only setter was called (`sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`, `userInput()`, `trackBatchRuns()`, `onCompletion()`, `withFailureReport()`), and when both `forModel()` and `->schema()` are set. Both were silently ignored before.
+- A single `AiGenerator` call (no `createRecords()` / `updateRecords()`) now throws an `InvalidArgumentException` when a batch-only setter was called (`sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`, `userInput()`, `trackBatchRuns()`, `onCompletion()`, `withFailureReport()`), and when both `forModel()` and `->schema()` are set. Both were silently ignored before. Switching a batch feature off (`trackBatchRuns(false)`, `withFailureReport(false)`) does not throw.
 
 ### Removed (breaking for subclasses)
 

@@ -38,6 +38,8 @@ AiGenerateAction::make('build-taxonomy')
 
 Use `->forModel()` to derive the output schema automatically from an Eloquent model's database columns. The action introspects the table, honours `$fillable`/`$guarded`, and maps column types to JSON schema types. In `forModel` mode the `->handleUsing()` closure receives a `BatchResponse $data` — read the generated rows from `$data->records` and any AI-reported failures from `$data->failed`. (For the common "just persist them" case, prefer the `->createRecords()` terminal below, which writes for you.)
 
+> **Handler output is raw.** `->sanitize()` / `->sanitizeField()` apply on the write-back paths (`->createRecords()` / `->updateRecords()`) only. A `->handleUsing()` closure always receives the model's output untouched — so it can keep the original answer (e.g. as an audit record) — and must sanitize whatever it renders or stores as HTML itself.
+
 ```php
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Support\BatchResponse;

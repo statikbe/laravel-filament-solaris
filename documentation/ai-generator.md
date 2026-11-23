@@ -59,7 +59,9 @@ throws an `InvalidArgumentException`. Use one.
 
 `sanitize()` and `sanitizeField()` clean the generated string values. `$result->data` holds the
 sanitized values; `$result->response` is the raw laravel/ai response, untouched. Only top-level
-string values are sanitized: strings nested inside arrays are left as they are.
+string values are sanitized: strings nested inside arrays are left as they are. On a
+`conversational()` call the model's `_message` is a top-level string too, so it is sanitized as
+well — it is shown to the user in the preview conversation.
 
 ## Batch-only setters
 
@@ -68,6 +70,8 @@ string values are sanitized: strings nested inside arrays are left as they are.
 On a single call (no `createRecords()` / `updateRecords()`) they throw an
 `InvalidArgumentException` naming the offending setters, instead of being silently ignored.
 This also applies when a setter is called with its default value, such as `->count(1)`.
+Switching a batch feature off (`->trackBatchRuns(false)`, `->withFailureReport(false)`) is
+harmless on a single call and does not throw.
 
 > Full reference for the batch and queued surface (`forModel()`, `sourceRecords()`,
 > `createRecords()`, `runQueued()`, …) is still to come. Until then, the fluent methods
