@@ -102,11 +102,24 @@ it('keeps the batch path unchanged when forModel() and schema() are both set', f
 it('combines conversational() with forModel()', function () {
     ConversationalSolarisAgent::fake([['_message' => 'm', 'name' => 'N', 'slug' => 's']]);
 
+    config()->set('filament-solaris.prompt_logging.enabled', true);
+    config()->set('filament-solaris.prompt_logging.channel', null);
+
+    $messages = [];
+    Log::shouldReceive('channel')->with(null)->andReturnSelf();
+    Log::shouldReceive('debug')->withArgs(function (string $m, array $c) use (&$messages) {
+        $messages[$m] = $c;
+
+        return true;
+    });
+
     $result = AiGenerator::make()->prompt('P')
         ->forModel(SeedCategory::class)
         ->only(['name', 'slug'])
         ->conversational()
         ->runInline();
 
-    expect($result->data)->toMatchArray(['name' => 'N', 'slug' => 's']);
+    expect($result->data)->toMatchArray(['name' => 'N', 'slug' => 's'])
+        ->and(array_keys($messages['Filament Solaris — Prompt']['schema']))->toEqualCanonicalizing(['name', 'slug'])
+        ->and(array_keys($messages['Filament Solaris — Agent Schema']['schema']))->toContain('name', 'slug', '_message');
 });

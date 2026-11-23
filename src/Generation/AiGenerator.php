@@ -866,7 +866,7 @@ class AiGenerator
             SolarisPromptLogger::logResponse($data);
 
             return new GenerationResult(
-                data: $data,
+                data: $this->resolveSanitizers()?->execute($data) ?? $data,
                 usage: $response->usage,
                 conversationId: null,
                 response: $response,
@@ -897,7 +897,7 @@ class AiGenerator
         SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
 
         return new GenerationResult(
-            data: $response->toArray(),
+            data: $this->resolveSanitizers()?->execute($response->toArray()) ?? $response->toArray(),
             usage: $response->usage,
             conversationId: $response->conversationId,
             response: $response,
