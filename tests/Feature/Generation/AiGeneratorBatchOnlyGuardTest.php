@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Schema;
+use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
@@ -29,13 +30,25 @@ it('throws for each batch-only setter on a single call', function (Closure $conf
     'withFailureReport' => [fn ($g) => $g->withFailureReport(false), 'withFailureReport'],
 ]);
 
-it('names every offending setter in one exception', function () {
+it('uses the verbatim message for one setter', function () {
+    SolarisAgent::fake()->preventStrayPrompts();
+
+    expect(fn () => guardTestGenerator()->batchSize(5)->runInline())
+        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->batchSize() only applies with a write terminal (->createRecords() / ->updateRecords()); it is ignored on a single call.');
+});
+
+it('names every offending setter in one verbatim message', function () {
     SolarisAgent::fake()->preventStrayPrompts();
 
     expect(fn () => guardTestGenerator()->count(3)->batchSize(5)->runInline())
-        ->toThrow(InvalidArgumentException::class, '->count()')
-        ->and(fn () => guardTestGenerator()->count(3)->batchSize(5)->runInline())
-        ->toThrow(InvalidArgumentException::class, '->batchSize()');
+        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->count(), ->batchSize() only apply with a write terminal (->createRecords() / ->updateRecords()); they are ignored on a single call.');
+});
+
+it('throws the guard on a conversational single call without calling the AI', function () {
+    ConversationalSolarisAgent::fake()->preventStrayPrompts();
+
+    expect(fn () => guardTestGenerator()->conversational()->count(2)->runInline())
+        ->toThrow(InvalidArgumentException::class, '->count() only applies with a write terminal');
 });
 
 it('trips on a setter called with its default value', function () {

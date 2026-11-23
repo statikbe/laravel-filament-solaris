@@ -866,9 +866,12 @@ class AiGenerator
             return;
         }
 
-        $names = implode(', ', array_map(fn (string $name): string => "->{$name}()", array_unique($this->batchOnlySet)));
+        $names = array_values(array_unique($this->batchOnlySet));
+        $list = implode(', ', array_map(fn (string $name): string => "->{$name}()", $names));
+        $verb = count($names) === 1 ? 'only applies' : 'only apply';
+        $pronoun = count($names) === 1 ? 'it is' : 'they are';
 
-        throw new InvalidArgumentException("AiGenerator: {$names} only apply to a batch run; add ->createRecords() or ->updateRecords(), or remove them for a single call.");
+        throw new InvalidArgumentException("AiGenerator: {$list} {$verb} with a write terminal (->createRecords() / ->updateRecords()); {$pronoun} ignored on a single call.");
     }
 
     protected function runSingleStructuredCall(): GenerationResult
