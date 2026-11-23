@@ -241,6 +241,50 @@ untouched, unnormalised, unsanitised. This is already true (sanitizers apply in
 `RecordWriter`, on the write-back path only). Written down so the handler terminal does
 not regress it.
 
+### 4.6 Mode-scoped configuration objects — open, design with the terminals
+
+*Added 2026-11-23 (Sten's idea, from the spec 49 discussion).*
+
+`AiGenerator`'s fluent surface mixes three kinds of setter:
+
+- **shared** — `prompt()`, `schema()`, `provider()`, `options()`, `attachments()`, `tools()`, and
+  (after spec 49) `forModel()` + column modifiers and `sanitize()`;
+- **batch-only** — `sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`,
+  `trackBatchRuns()`, `onCompletion()`, `withFailureReport()`, the write terminal itself — and
+  this section's terminals add more: `->tries()`, `->collectResults()`, `onQueue` /
+  `onConnection`, `->throttle()`, `->completionMessage()`;
+- **single-call-only** — `conversational()`.
+
+Batch-only setters on a single call are silently ignored today. Spec 49 adds a stopgap guard
+that throws for them.
+
+**Idea:** group the mode-specific setters into configuration objects, e.g.
+`AiGenerator::make()->config(BatchConfig::make()->batchSize(20))`.
+
+**Refinement to weigh (Claude):** attach the config to the call that *selects* the mode, rather
+than a free `->config()`, so the invalid combination cannot be written and no guard is needed:
+
+```php
+AiGenerator::make()->prompt(...)->forModel(Product::class)
+    ->createRecords(Records::make()->count(50)->batchSize(10)->trackRuns()->onCompletion([...]))
+    ->runQueued();
+```
+
+The same shape would carry the handler / fan-out terminals' options (§3.1, §4.1, §4.2).
+
+**Constraints already agreed:**
+
+- **A breaking change is acceptable** (Sten, 2026-11-23): `AiGenerator` shipped in 0.4.0, but
+  only two known consumer projects would need patching.
+- **`AiGenerateAction` likely stays flat** — Filament's idiom is flat fluent setters taking
+  closures; the action translates into the grouped config internally, as it already
+  translates into the generator. To be confirmed in the design.
+- **Design it together with the terminal set** (handler, fan-out, write), not before — the
+  full list of terminals and their options is what the grouping has to fit. When it lands it
+  replaces spec 49's batch-only guard.
+- Naming must not collide with the internal `BatchRunConfig` (the queued runner's serialised
+  run config).
+
 ---
 
 ## 5. What Pacioli says about spec 39's staging
@@ -322,5 +366,6 @@ Follows from §6.7. Each step is expected to become its own numbered implementat
    `AiGenerator`), any order or in parallel.
 2. Step 2 above (`AiFormAction` routing) — consumes spec 42's wrap/unwrap collaborator.
 3. The per-row collection step in `BatchProcessor`, built **once** — then spec 42 step 5
-   (write-back hook) and steps 3–6 above both use it.
+   (write-back hook) and steps 3–6 above both use it. The mode-scoped configuration objects
+   (§4.6) are designed in the same pass as the terminals.
 4. Spec 39's preview, including its staging store (§5).
