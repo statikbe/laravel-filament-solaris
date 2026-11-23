@@ -134,6 +134,9 @@ class AiGenerator
 
     protected bool $tracked = false;
 
+    /** @var array<int, string> Names of batch-only setters called (to reject them on a single call). */
+    protected array $batchOnlySet = [];
+
     /** @var array<int, class-string> */
     protected array $completionHandlers = [];
 
@@ -324,6 +327,7 @@ class AiGenerator
      */
     public function sourceRecords(iterable|Builder $rows): static
     {
+        $this->batchOnlySet[] = 'sourceRecords';
         $this->sourceRecords = $rows instanceof Builder ? $rows->get() : $rows;
 
         return $this;
@@ -335,6 +339,7 @@ class AiGenerator
      */
     public function count(int $count): static
     {
+        $this->batchOnlySet[] = 'count';
         $this->recordCount = $count;
 
         return $this;
@@ -356,6 +361,7 @@ class AiGenerator
 
     public function batchSize(int $size): static
     {
+        $this->batchOnlySet[] = 'batchSize';
         $this->batchSize = $size;
 
         return $this;
@@ -366,6 +372,7 @@ class AiGenerator
      */
     public function promptContextColumns(array $columns): static
     {
+        $this->batchOnlySet[] = 'promptContextColumns';
         $this->promptContextColumns = $columns;
 
         return $this;
@@ -376,6 +383,7 @@ class AiGenerator
      */
     public function userInput(array $userInput): static
     {
+        $this->batchOnlySet[] = 'userInput';
         $this->userInput = $userInput;
 
         return $this;
@@ -417,6 +425,7 @@ class AiGenerator
 
     public function trackBatchRuns(bool $tracked = true): static
     {
+        $this->batchOnlySet[] = 'trackBatchRuns';
         $this->tracked = $tracked;
 
         return $this;
@@ -427,6 +436,7 @@ class AiGenerator
      */
     public function onCompletion(array $handlers): static
     {
+        $this->batchOnlySet[] = 'onCompletion';
         $this->completionHandlers = array_values($handlers);
 
         return $this;
@@ -434,6 +444,7 @@ class AiGenerator
 
     public function withFailureReport(bool $attach = true): static
     {
+        $this->batchOnlySet[] = 'withFailureReport';
         $this->attachFailureReport = $attach;
 
         return $this;
@@ -845,8 +856,25 @@ class AiGenerator
         );
     }
 
+    /**
+     * Batch-only setters have no meaning without a write terminal; failing loudly beats
+     * silently ignoring them (e.g. ->count(5) on a single call).
+     */
+    protected function guardBatchOnlySetters(): void
+    {
+        if ($this->batchOnlySet === []) {
+            return;
+        }
+
+        $names = implode(', ', array_map(fn (string $name): string => "->{$name}()", array_unique($this->batchOnlySet)));
+
+        throw new InvalidArgumentException("AiGenerator: {$names} only apply to a batch run; add ->createRecords() or ->updateRecords(), or remove them for a single call.");
+    }
+
     protected function runSingleStructuredCall(): GenerationResult
     {
+        $this->guardBatchOnlySetters();
+
         $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
 
         $schemaResolver = $this->resolveSingleCallSchemaResolver();
@@ -894,10 +922,12 @@ class AiGenerator
 
         $response = $this->callAgent($agent, $prompt);
 
-        SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
+        $raw = $response->toArray();
+
+        SolarisPromptLogger::logResponse($raw, $response->conversationId);
 
         return new GenerationResult(
-            data: $this->resolveSanitizers()?->execute($response->toArray()) ?? $response->toArray(),
+            data: $this->resolveSanitizers()?->execute($raw) ?? $raw,
             usage: $response->usage,
             conversationId: $response->conversationId,
             response: $response,
