@@ -14,6 +14,8 @@ use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\DictationFieldActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ConversationalFormComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\CustomGeneratorAiFormAction;
+use Statikbe\FilamentSolaris\Tests\Fixtures\CustomGeneratorFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\DictationFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\PreviewFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ProviderFormComponent;
@@ -230,4 +232,19 @@ it('logs the prompt and response under the fake too', function () {
     expect($messages)->toContain('Filament Solaris — Prompt')
         ->and($messages)->toContain('Filament Solaris — Response')
         ->and($messages)->not->toContain('Filament Solaris — Agent Schema');
+});
+
+it('keeps the fake attached when a subclass overrides buildPipelineGenerator() without parent::', function () {
+    CustomGeneratorAiFormAction::$builds = 0;
+    SolarisAgent::fake()->preventStrayPrompts();
+    AiFormAction::fake(['summary' => 'Fake S']);
+
+    Livewire::test(CustomGeneratorFormComponent::class)
+        ->fillForm(['title' => 'T', 'body' => 'B'])
+        ->callAction('generateCustom')
+        ->assertFormSet(['summary' => 'Fake S']);
+
+    expect(CustomGeneratorAiFormAction::$builds)->toBe(1);
+    AiFormAction::assertCalledTimes(1);
+    SolarisAgent::assertNeverPrompted();
 });

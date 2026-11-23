@@ -13,6 +13,7 @@ use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
 use Laravel\Ai\Providers\Tools\ProviderTool;
 use Laravel\Ai\Responses\StructuredAgentResponse;
+use LogicException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
@@ -411,9 +412,24 @@ trait HasPromptPipeline
 
         $fakeActive = AiFormActionFake::isActive();
 
+        $generator = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput);
+
+        // Attached here, not inside buildPipelineGenerator(), so an override
+        // of that method can never drop the fake.
+        if ($fakeActive) {
+            ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
+
+            $generator->singleResponseGenerator($this->makeFakeSingleResponseGenerator(
+                $sourceData,
+                $provider,
+                $model,
+                $this->resolveTimeout(),
+                $this->resolveGenerationOptions(),
+            ));
+        }
+
         try {
-            $result = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput, $fakeActive)->runInline();
-            assert($result instanceof GenerationResult);
+            $result = $generator->runInline();
         } catch (AiException $e) {
             // The generator (or the fake closure) already fired SolarisResponseFailed.
             if ($fakeActive) {
@@ -428,6 +444,10 @@ trait HasPromptPipeline
             return;
         }
 
+        if (! $result instanceof GenerationResult) {
+            throw new LogicException('The pipeline generator must return a GenerationResult from a single call, got '.get_debug_type($result).'.');
+        }
+
         $this->applyResults($result->data, $factories, [
             'sourceData' => $sourceData,
             'userInput' => $userInput,
@@ -439,14 +459,15 @@ trait HasPromptPipeline
 
     /**
      * Build the single-call generator for this pipeline run, configured with
-     * the action's own resolved provider, model, timeout and options. Under
-     * {@see AiFormActionFake} the model call is replaced by the fake closure.
+     * the action's own resolved provider, model, timeout and options. Override
+     * to customise the generator; under {@see AiFormActionFake} the fake is
+     * attached by runPipeline() afterwards, so an override needn't handle it.
      *
      * @param  array<string, ComponentFactory>  $factories
      * @param  array<string, mixed>  $sourceData
      * @param  array<string, mixed>  $userInput
      */
-    protected function buildPipelineGenerator(string $prompt, array $factories, array $sourceData, array $userInput, bool $fakeActive): AiGenerator
+    protected function buildPipelineGenerator(string $prompt, array $factories, array $sourceData, array $userInput): AiGenerator
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         $timeout = $this->resolveTimeout();
@@ -468,12 +489,6 @@ trait HasPromptPipeline
 
         if ($this->pipelineTools !== null) {
             $generator->tools($this->evaluate($this->pipelineTools));
-        }
-
-        if ($fakeActive) {
-            $generator->singleResponseGenerator(
-                $this->makeFakeSingleResponseGenerator($sourceData, $provider, $model, $timeout, $options),
-            );
         }
 
         return $generator;
