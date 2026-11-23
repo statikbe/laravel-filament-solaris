@@ -10,7 +10,6 @@ use RuntimeException;
 use Statikbe\FilamentSolaris\Concerns\HandlesDictation;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
-use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\DictationFieldActionFake;
 
 /**
@@ -192,11 +191,7 @@ class DictationFieldAction extends SolarisAction
         if ($this->hasPromptBuilder()) {
             $sourceData = ['transcription' => $transcript];
 
-            if (AiFormActionFake::isActive()) {
-                $this->runFakePipeline($sourceData, $data);
-            } else {
-                $this->runPipeline($sourceData, $data);
-            }
+            $this->runPipeline($sourceData, $data);
 
             return;
         }

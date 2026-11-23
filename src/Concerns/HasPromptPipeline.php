@@ -9,6 +9,8 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Enums\Lab;
+use Laravel\Ai\Exceptions\AiException;
+use Laravel\Ai\Files\File;
 use Laravel\Ai\Providers\Tools\ProviderTool;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
@@ -17,6 +19,8 @@ use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\GenerationResult;
 use Statikbe\FilamentSolaris\Prompts\InlinePromptBuilder;
 use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Prompts\ViewPromptBuilder;
@@ -394,7 +398,9 @@ trait HasPromptPipeline
     }
 
     /**
-     * Run the AI pipeline with the given source data and user input.
+     * Run the AI pipeline with the given source data and user input: one
+     * structured call through {@see AiGenerator}, results applied to the form
+     * (or stored for the preview).
      *
      * @param  array<string, mixed>  $sourceData
      * @param  array<string, mixed>  $userInput
@@ -403,113 +409,111 @@ trait HasPromptPipeline
     {
         [$prompt, $factories] = $this->buildPrompt($sourceData, $userInput);
 
-        SolarisPromptLogger::log($prompt, $factories);
+        $fakeActive = AiFormActionFake::isActive();
 
-        $agent = $this->createAgent();
-        $this->configureAgent($agent, $prompt, $factories);
+        try {
+            /** @var GenerationResult $result */
+            $result = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput)->runInline();
+        } catch (AiException $e) {
+            // The generator (or the fake closure) already fired SolarisResponseFailed.
+            if ($fakeActive) {
+                Notification::make()
+                    ->title($e->getMessage())
+                    ->danger()
+                    ->send();
+            } else {
+                SolarisNotification::sendAiErrorNotification($e);
+            }
 
-        if ($this->pipelineTools !== null) {
-            $agent->withTools($this->evaluate($this->pipelineTools));
-        }
-
-        $this->applyGenerationOptions($agent);
-
-        if ($agent instanceof ConversationalSolarisAgent && auth()->user() !== null) {
-            $agent->forUser(auth()->user());
-        }
-
-        SolarisPromptLogger::logAgentSchema($agent);
-
-        $attachments = $this->resolveAttachments($userInput);
-
-        $callParams = $this->resolveAiCallParams();
-
-        /** @var StructuredAgentResponse|null $response */
-        $response = $this->executeAiCall(
-            fn () => $agent->prompt($prompt, $attachments, ...array_values($callParams)),
-            $callParams['provider'],
-            $callParams['model'],
-        );
-
-        if ($response === null) {
             return;
         }
 
-        $aiResponse = $response->toArray();
-        $conversationId = $response->conversationId ?? null;
-
-        SolarisPromptLogger::logResponse($aiResponse, $conversationId);
-
-        $this->applyResults($aiResponse, $factories, [
+        $this->applyResults($result->data, $factories, [
             'sourceData' => $sourceData,
             'userInput' => $userInput,
-            'conversationId' => $conversationId,
+            // The fake seam yields no conversation id; keep the fake's stable one.
+            'conversationId' => $result->conversationId
+                ?? ($fakeActive && $this->isConversational() ? 'fake-conversation-id' : null),
         ]);
     }
 
     /**
-     * Run the fake pipeline for testing.
+     * Build the single-call generator for this pipeline run, configured with
+     * the action's own resolved provider, model, timeout and options. Under
+     * {@see AiFormActionFake} the model call is replaced by the fake closure.
      *
+     * @param  array<string, ComponentFactory>  $factories
      * @param  array<string, mixed>  $sourceData
      * @param  array<string, mixed>  $userInput
      */
-    protected function runFakePipeline(array $sourceData, array $userInput): void
+    protected function buildPipelineGenerator(string $prompt, array $factories, array $sourceData, array $userInput): AiGenerator
     {
-        [$prompt, $factories] = $this->buildPrompt($sourceData, $userInput);
-
-        $fake = AiFormActionFake::getInstance();
-
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         $timeout = $this->resolveTimeout();
         $options = $this->resolveGenerationOptions();
-        $attachments = $this->resolveAttachments($userInput);
-        $fake->recordCall($this->getName(), $sourceData, $prompt, $provider, $model, $timeout, $options, $attachments);
+        $metadata = $this->getFieldMetadata();
+        $schema = FactorySchema::resolver($factories);
 
-        if ($fake->shouldSimulateError()) {
-            $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
+        $generator = AiGenerator::make()
+            ->prompt($prompt)
+            ->schema($metadata === null ? $schema : $metadata->wrap($schema))
+            ->provider($provider, $model)
+            ->timeout($timeout)
+            ->options($options)
+            ->attachments($this->resolveAttachments($userInput))
+            ->eventSource($this->getName(), static::class)
+            ->forLivewire($this->getLivewire())
+            ->forUser(auth()->user())
+            ->conversational($this->isConversational());
 
-            Notification::make()
-                ->title($fake->getErrorMessage())
-                ->danger()
-                ->send();
-
-            return;
+        if ($this->pipelineTools !== null) {
+            $generator->tools($this->evaluate($this->pipelineTools));
         }
 
-        if ($fake->shouldSimulateTimeout()) {
-            $timeoutMessage = filament_solaris_trans('notifications.timeout');
-
-            $this->dispatchFakeResponseFailed($timeoutMessage, $provider, $model);
-
-            Notification::make()
-                ->title($timeoutMessage)
-                ->danger()
-                ->send();
-
-            return;
+        if (AiFormActionFake::isActive()) {
+            $generator->singleResponseGenerator(
+                $this->makeFakeSingleResponseGenerator($sourceData, $provider, $model, $timeout, $options),
+            );
         }
 
-        $aiResponse = $fake->resolve($this->getName()) ?? [];
-
-        $this->dispatchFakeResponseReceived($provider, $model);
-
-        $this->applyResults($aiResponse, $factories, [
-            'sourceData' => $sourceData,
-            'userInput' => $userInput,
-            'conversationId' => $this->isConversational() ? 'fake-conversation-id' : null,
-        ]);
+        return $generator;
     }
 
     /**
-     * Create the appropriate agent instance.
+     * The fake's single-call closure: record the call, fire the fake event,
+     * then throw on a simulated error/timeout or return the canned response.
+     *
+     * @param  array<string, mixed>  $sourceData
+     * @param  Lab|array<int|string, string>|string|null  $provider
+     * @return Closure(string, array<int, File>): array<string, mixed>
      */
-    protected function createAgent(): SolarisAgent
-    {
-        if ($this->isConversational()) {
-            return new ConversationalSolarisAgent;
-        }
+    protected function makeFakeSingleResponseGenerator(
+        array $sourceData,
+        Lab|array|string|null $provider,
+        ?string $model,
+        ?int $timeout,
+        GenerationOptions $options,
+    ): Closure {
+        return function (string $prompt, array $attachments) use ($sourceData, $provider, $model, $timeout, $options): array {
+            $fake = AiFormActionFake::getInstance();
+            $fake->recordCall($this->getName(), $sourceData, $prompt, $provider, $model, $timeout, $options, $attachments);
 
-        return new SolarisAgent;
+            $failure = match (true) {
+                $fake->shouldSimulateError() => $fake->getErrorMessage(),
+                $fake->shouldSimulateTimeout() => filament_solaris_trans('notifications.timeout'),
+                default => null,
+            };
+
+            if ($failure !== null) {
+                $this->dispatchFakeResponseFailed($failure, $provider, $model);
+
+                throw new AiException($failure);
+            }
+
+            $this->dispatchFakeResponseReceived($provider, $model);
+
+            return $fake->resolve($this->getName()) ?? [];
+        };
     }
 
     /**

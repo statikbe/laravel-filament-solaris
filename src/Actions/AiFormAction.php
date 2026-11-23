@@ -100,13 +100,9 @@ class AiFormAction extends SolarisAction
         $userInput = $data;
         $sourceData = $this->getSourceFieldValues();
 
-        if (AiFormActionFake::isActive()) {
-            $this->runFakePipeline($sourceData, $userInput);
-
-            return;
-        }
-
-        if ($this->warnIfSourceFieldsEmpty($sourceData)) {
+        // The fake skips the empty-source guard, as before routing: fake tests
+        // call actions without filling the source fields.
+        if (! AiFormActionFake::isActive() && $this->warnIfSourceFieldsEmpty($sourceData)) {
             return;
         }
 
