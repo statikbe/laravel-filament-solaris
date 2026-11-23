@@ -425,7 +425,9 @@ class AiGenerator
 
     public function trackBatchRuns(bool $tracked = true): static
     {
-        $this->batchOnlySet[] = 'trackBatchRuns';
+        if ($tracked) {
+            $this->batchOnlySet[] = 'trackBatchRuns'; // switching it off is harmless on a single call
+        }
         $this->tracked = $tracked;
 
         return $this;
@@ -444,7 +446,9 @@ class AiGenerator
 
     public function withFailureReport(bool $attach = true): static
     {
-        $this->batchOnlySet[] = 'withFailureReport';
+        if ($attach) {
+            $this->batchOnlySet[] = 'withFailureReport'; // switching it off is harmless on a single call
+        }
         $this->attachFailureReport = $attach;
 
         return $this;

@@ -27,7 +27,7 @@ it('throws for each batch-only setter on a single call', function (Closure $conf
     'userInput' => [fn ($g) => $g->userInput(['a' => 1]), 'userInput'],
     'trackBatchRuns' => [fn ($g) => $g->trackBatchRuns(), 'trackBatchRuns'],
     'onCompletion' => [fn ($g) => $g->onCompletion([]), 'onCompletion'],
-    'withFailureReport' => [fn ($g) => $g->withFailureReport(false), 'withFailureReport'],
+    'withFailureReport' => [fn ($g) => $g->withFailureReport(), 'withFailureReport'],
 ]);
 
 it('uses the verbatim message for one setter', function () {
@@ -93,4 +93,12 @@ it('does not trip with a write terminal', function () {
     Schema::dropIfExists('seed_categories');
 
     expect($summary)->toBeInstanceOf(BatchSummary::class);
+});
+
+it('does not trip when a batch feature is switched off', function () {
+    SolarisAgent::fake([['t' => 'x']]);
+
+    $result = guardTestGenerator()->trackBatchRuns(false)->withFailureReport(false)->runInline();
+
+    expect($result->data)->toBe(['t' => 'x']);
 });

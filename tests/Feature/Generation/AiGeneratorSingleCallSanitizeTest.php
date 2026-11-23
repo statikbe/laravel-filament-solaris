@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Log;
+use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
@@ -76,4 +77,14 @@ it('logs the raw response, not the sanitized data', function () {
         ->sanitize(new StripTagsSanitizer)->runInline();
 
     expect($messages['Filament Solaris — Response']['response']['body'])->toBe('<b>x</b>');
+});
+
+it('sanitizes the conversational _message too', function () {
+    ConversationalSolarisAgent::fake([['_message' => '<b>Done</b>', 'body' => '<i>x</i>']]);
+
+    $result = AiGenerator::make()->prompt('P')->schema(fn ($s) => ['body' => $s->string()])
+        ->conversational()->sanitize(new StripTagsSanitizer)->runInline();
+
+    expect($result->data['_message'])->toBe('Done')
+        ->and($result->data['body'])->toBe('x');
 });
