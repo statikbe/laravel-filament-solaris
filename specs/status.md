@@ -5,7 +5,7 @@
 > numbered specs in this directory. Architecture diagrams live in
 > [`../documentation/architecture.md`](../documentation/architecture.md).
 >
-> **Last reviewed:** 2026-11-22.
+> **Last reviewed:** 2026-11-23.
 
 ## Repo state
 

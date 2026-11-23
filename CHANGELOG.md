@@ -32,23 +32,9 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 - `AiFormAction::annotateFields()`: show each field's metadata as a form hint after a direct write or preview Accept, merged with the field's own hint, also inside repeaters and builders. Shown until the field is edited, never persisted. See [AiFormAction › Field annotations](documentation/ai-form-action.md#field-annotations).
 - `AiFormAction::afterFieldsWritten()`: a callback with the written `$values` and their `$metadata`, on the direct path and on preview Accept.
 - Reusable `AiGenerator` subclasses: override the new `setUp()` hook to configure a generator once and use it from any call site. See [AiGenerator](documentation/ai-generator.md).
-
-- `AiFormAction` (and `DictationFieldAction`) now run their AI call through `AiGenerator`. Behaviour is unchanged; the form fake runs through the same path. See [spec 48](specs/48-aiformaction-routing.md).
+- `AiFormAction` (and `DictationFieldAction`) now run their first AI call through `AiGenerator`; the form fake runs through the same path. Real-path behaviour of actions without subclass overrides is unchanged (see Removed below). Under `AiFormAction::fake()`, `tools()` closures are now evaluated and prompt logging runs, like on the real path. See [spec 48](specs/48-aiformaction-routing.md).
 - `AiGenerator::conversational()`: single calls can return a `_message` beside the data. Rejected on batch runs with an `InvalidArgumentException`. See [AiGenerator](documentation/ai-generator.md).
 - Single `AiGenerator` calls now log the prompt, agent schema and response through `SolarisPromptLogger` when prompt logging is enabled.
-
-### Removed (breaking for subclasses)
-
-- The protected `HasPromptPipeline::runFakePipeline()` and `HasPromptPipeline::createAgent()` are gone. A subclass of an action that overrides or calls either will break; override `buildPipelineGenerator()` or configure the `AiGenerator` instead.
-
-### Fixed
-
-- Preview Accept writes only the action's target fields. The preview data round-trips through the browser, so before this a tampered request could set any form field.
-- The preview state (`solarisPreviewData`) is now `#[Locked]`: the browser can no longer change the values, labels, metadata or image paths that Accept writes. The field selection moved to its own client-editable property, `solarisPreviewSelected`.
-- `AiGenerator` falls back to the configured `ai.default_provider`, `ai.default_model` and `ai.default_timeout` when none is set, like the actions do. Headless callers (jobs, listeners) no longer hit the laravel/ai default provider.
-
-### Added
-
 - `AiGenerator` headless generation service (`Statikbe\FilamentSolaris\Generation\AiGenerator`)
   for single structured AI calls outside a Filament action (jobs, listeners,
   commands, chaining). Returns a `GenerationResult`; throws `AiException` on
@@ -60,6 +46,17 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 - `AiGenerateAction::onCompletion()` — a unified `BatchCompletionHandler` strategy invoked when a records-loop run finishes, **inline or queued identically**. Accepts one class or an ordered list; resolves per-action → config `batch_tracking.completion.handlers` → framework default `[NotifyOnBatchCompletion]`. Handlers receive a serializable `BatchSummary` (counts/status; failure detail via `solaris_batch_problems` by `runId`). The default `NotifyOnBatchCompletion` flashes a toast inline and sends a Filament database notification to the run's user when queued (config `batch_tracking.completion.notify`). Closes the queued completion-notification gap and the job-level-failure run-status gap (a batch with failed jobs now finalizes as `Failed`).
 - `solaris:prune-batches {--days=} {--force}` command — deletes old terminal batch runs (problems cascade) to keep the tracking tables tidy. Retention is opt-in (`--days` or `batch_tracking.database.pruning.after_days`, default `null`); deletes only `Completed`/`Failed` runs finished before the cutoff, in chunks (`batch_tracking.database.pruning.chunk`). Schedule it yourself. `solaris_batch_problems.batch_run_id` gained a cascading foreign key.
 - Failure report download — a tracked/queued run that finishes with failures surfaces "Download failures (CSV/XLSX)" actions in its completion notification. The file is generated on click from `solaris_batch_problems` (openspout, no stored files) via a signed download route (`filament-solaris.batch-failures.download`). Toggle globally with `batch_tracking.completion.failure_report` (default `true`) or per action with `->withFailureReport()` (per-action overrides config). Tracked/queued completions now also persist to the database notification (the bell) so the download links stay accessible; inline runs additionally flash a toast.
+
+### Removed (breaking for subclasses)
+
+- The protected `HasPromptPipeline::runFakePipeline()` and `HasPromptPipeline::createAgent()` are gone. Calling either through `parent::` is now a fatal error. Overriding either is not an error, but the override never runs. To customise the call, override the protected `buildPipelineGenerator()` (it returns the `AiGenerator` for the run; the form fake is attached after it returns) or configure the `AiGenerator` there.
+- Overrides of `configureAgent()`, `applyGenerationOptions()`, `executeAiCall()`, `dispatchResponseReceived()` and `dispatchResponseFailed()` no longer affect the first `AiFormAction` / `DictationFieldAction` call. They still apply to `refine()` and to the other actions. The real path's `SolarisResponseReceived` / `SolarisResponseFailed` events now come from `AiGenerator`.
+
+### Fixed
+
+- Preview Accept writes only the action's target fields. The preview data round-trips through the browser, so before this a tampered request could set any form field.
+- The preview state (`solarisPreviewData`) is now `#[Locked]`: the browser can no longer change the values, labels, metadata or image paths that Accept writes. The field selection moved to its own client-editable property, `solarisPreviewSelected`.
+- `AiGenerator` falls back to the configured `ai.default_provider`, `ai.default_model` and `ai.default_timeout` when none is set, like the actions do. Headless callers (jobs, listeners) no longer hit the laravel/ai default provider.
 
 ### Changed / removed (internal, unreleased)
 

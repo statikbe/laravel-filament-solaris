@@ -9,6 +9,7 @@ sequenceDiagram
     participant User
     participant AiFormAction
     participant PromptBuilder
+    participant AiGenerator
     participant SolarisAgent
     participant AI as laravel/ai Provider
     participant Factory as ComponentFactory
@@ -25,9 +26,11 @@ sequenceDiagram
     AiFormAction->>PromptBuilder: build(instruction, sourceData, factories, record, locale, userInput)
     PromptBuilder-->>AiFormAction: composed prompt string
 
-    AiFormAction->>SolarisAgent: configure(prompt, factories)
+    AiFormAction->>AiGenerator: runInline() (built by buildPipelineGenerator())
+    AiGenerator->>SolarisAgent: configure(prompt, schema)
     SolarisAgent->>AI: prompt() with JSON schema
     AI-->>SolarisAgent: structured JSON response
+    AiGenerator-->>AiFormAction: GenerationResult
 
     loop for each target field
         AiFormAction->>Factory: toFormValue(aiValue)
@@ -229,7 +232,7 @@ classDiagram
 
     class HasPromptPipeline {
         <<trait>>
-        builds its own SolarisAgent
+        first call through AiGenerator
     }
     class HasFormPipeline {
         <<trait>>
@@ -275,11 +278,13 @@ classDiagram
     AiGenerateAction ..> HasGenerationOptions
     AiGenerateAction ..> AiGenerator : delegates the whole engine
     HasPromptPipeline ..> HasGenerationOptions
+    HasPromptPipeline ..> AiGenerator : first call
 ```
 
-The asymmetry is deliberate, up to a point: `AiGenerateAction` hands the entire engine to
-the service, while `AiFormAction` still runs its own agent inside `HasPromptPipeline`.
-Form write-back, preview and conversational refinement stay Filament-side either way.
+Both actions now make their AI call through `AiGenerator`: `AiGenerateAction` hands it the
+entire engine, while `HasPromptPipeline` (used by `AiFormAction` and `DictationFieldAction`)
+sends only the first call through it and keeps the rest Filament-side. Form write-back and
+the preview stay in the action, and `refine()` still builds its own agent until spec 39.
 
 ## Component Hierarchy
 
