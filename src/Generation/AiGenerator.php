@@ -43,6 +43,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
+use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 
 /**
@@ -812,11 +813,45 @@ class AiGenerator
         }
     }
 
+    /**
+     * The single-call response schema: an explicit ->schema() closure, or one derived
+     * from ->forModel() (+ only/except/hints/enums). Defining both is ambiguous.
+     *
+     * @return (Closure(JsonSchemaTypeFactory): array<string, Type>)|null
+     */
+    protected function resolveSingleCallSchemaResolver(): ?Closure
+    {
+        if ($this->schemaResolver !== null && $this->modelClass !== null) {
+            throw new InvalidArgumentException('AiGenerator: ->forModel() and ->schema() both define the response schema; use one.');
+        }
+
+        if ($this->schemaResolver !== null) {
+            return $this->schemaResolver;
+        }
+
+        $modelClass = $this->modelClass;
+
+        if ($modelClass === null) {
+            return null;
+        }
+
+        return fn (JsonSchemaTypeFactory $schema): array => (new ModelSchemaResolver)->resolve(
+            $schema,
+            $modelClass,
+            $this->onlyColumns,
+            $this->exceptColumns,
+            $this->columnHints,
+            $this->columnEnums,
+        );
+    }
+
     protected function runSingleStructuredCall(): GenerationResult
     {
         $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
 
-        SolarisPromptLogger::logPrompt($prompt, $this->schemaResolver);
+        $schemaResolver = $this->resolveSingleCallSchemaResolver();
+
+        SolarisPromptLogger::logPrompt($prompt, $schemaResolver);
 
         if ($this->singleResponseGeneratorOverride !== null) {
             $data = ($this->singleResponseGeneratorOverride)($prompt, $this->attachments);
@@ -839,7 +874,7 @@ class AiGenerator
         }
 
         $agent = $this->conversational ? new ConversationalSolarisAgent : new SolarisAgent;
-        $agent->configure($prompt, [], $this->schemaResolver);
+        $agent->configure($prompt, [], $schemaResolver);
 
         if ($agent instanceof ConversationalSolarisAgent) {
             $user = $this->hasUser ? $this->user : auth()->user();
