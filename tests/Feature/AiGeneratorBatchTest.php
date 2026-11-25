@@ -3,6 +3,10 @@
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Inline;
+use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\TrimSanitizer;
@@ -40,8 +44,8 @@ afterEach(function () {
 it('runs a headless records-loop and creates records, returning a BatchSummary', function () {
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'a'], ['name' => 'b']])
-        ->createRecords()
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
+        ->resultsTo(Create::records())
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
             'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']],
             'failed' => [],
@@ -57,8 +61,8 @@ it('runs a headless records-loop and creates records, returning a BatchSummary',
 it('sanitizes generated values before writing records (records loop)', function () {
     AiGenerator::make()
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'x']])
-        ->createRecords()
+        ->inputRows(Rows::from([['name' => 'x']]))
+        ->resultsTo(Create::records())
         ->sanitize(new StripTagsSanitizer)
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
             'records' => [['_index' => 0, 'name' => 'Clean <script>bad</script>']],
@@ -72,8 +76,8 @@ it('sanitizes generated values before writing records (records loop)', function 
 it('applies a per-field sanitizer, default elsewhere', function () {
     AiGenerator::make()
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'x']])
-        ->createRecords()
+        ->inputRows(Rows::from([['name' => 'x']]))
+        ->resultsTo(Create::records())
         ->sanitize(new StripTagsSanitizer)
         ->sanitizeField('slug', new TrimSanitizer)
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
@@ -90,8 +94,8 @@ it('applies a per-field sanitizer, default elsewhere', function () {
 it('sanitizes from-scratch generated values', function () {
     AiGenerator::make()
         ->forModel(SeedCategory::class)
-        ->count(1)
-        ->createRecords()
+        ->inputRows(Rows::generate(1))
+        ->resultsTo(Create::records())
         ->prompt('seed')
         ->sanitize(new StripTagsSanitizer)
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
@@ -103,11 +107,11 @@ it('sanitizes from-scratch generated values', function () {
     expect(SeedCategory::query()->value('name'))->toBe('Seed x');
 });
 
-it('seeds records from scratch with count() and no source', function () {
+it('seeds records from scratch with Rows::generate() and no source', function () {
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
-        ->count(2)
-        ->createRecords()
+        ->inputRows(Rows::generate(2))
+        ->resultsTo(Create::records())
         ->prompt('Generate categories')
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
             'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']],
@@ -124,8 +128,8 @@ it('seeds records from scratch with count() and no source', function () {
 it('captures write failures from scratch as summary failures', function () {
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
-        ->count(2)
-        ->createRecords()
+        ->inputRows(Rows::generate(2))
+        ->resultsTo(Create::records())
         ->prompt('Generate categories')
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
             // second record omits the required name → write error captured, not thrown
@@ -144,8 +148,8 @@ it('updates source models on a headless update records-loop', function () {
 
     AiGenerator::make()
         ->forModel(SeedCategory::class)
-        ->sourceRecords(SeedCategory::all())
-        ->updateRecords()
+        ->inputRows(Rows::from(SeedCategory::all()))
+        ->resultsTo(Update::records())
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
             'records' => [
                 ['id' => $one->id, 'name' => 'new-1'],
@@ -163,14 +167,13 @@ it('persists a tracked run and exposes its id on the summary', function () {
     $summary = AiGenerator::make()
         ->eventSource('headless-demo')
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'a']])
-        ->createRecords()
-        ->trackBatchRuns()
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
             'records' => [['_index' => 0, 'name' => 'A']],
             'failed' => [],
         ]))
-        ->runInline();
+        ->runInline(Inline::make()->track());
 
     expect($summary->runId)->not->toBeNull();
 

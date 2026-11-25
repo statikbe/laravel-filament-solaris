@@ -508,7 +508,7 @@ class AiGenerateAction extends SolarisAction
             ->except($this->exceptColumns)
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
-            ->inputRows(Rows::generate((int) $this->evaluate($this->recordCount, ['userInput' => $userInput]))->userInput($userInput))
+            ->inputRows(Rows::generate($this->resolveRecordCount($userInput))->userInput($userInput))
             ->resultsTo(Create::records())
             ->prompt($this->wrapFromScratchInstruction())
             ->provider($provider, $model)
@@ -740,6 +740,20 @@ class AiGenerateAction extends SolarisAction
     protected function appendUserContext(string $instruction, array $userInput): string
     {
         return BatchPromptBuilder::appendUserContext($instruction, $userInput);
+    }
+
+    /**
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function resolveRecordCount(array $userInput): int
+    {
+        $count = (int) $this->evaluate($this->recordCount, ['userInput' => $userInput]);
+
+        if ($count <= 0) {
+            throw new RuntimeException('AiGenerateAction ->count() must resolve to a positive integer; got '.$count.'.');
+        }
+
+        return $count;
     }
 
     /**

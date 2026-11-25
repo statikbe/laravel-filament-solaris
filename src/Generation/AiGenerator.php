@@ -6,12 +6,9 @@ use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\View\View;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Ai\Enums\Lab;
@@ -94,7 +91,7 @@ class AiGenerator
 
     protected bool $conversational = false;
 
-    // ── Batch (records loop) config ──────────────────────────────
+    // ── Schema + run config ──────────────────────────────────────
 
     /** @var class-string|null */
     protected ?string $modelClass = null;
@@ -111,42 +108,20 @@ class AiGenerator
     /** @var array<string, array<int, mixed>> */
     protected array $columnEnums = [];
 
-    /** @var iterable<int, array<string, mixed>|Model>|null */
-    protected ?iterable $sourceRecords = null;
-
-    protected ?string $writeTerminal = null;
-
-    protected int $recordCount = 1;
-
-    protected int $batchSize = 10;
-
-    /** @var array<string> */
-    protected array $promptContextColumns = [];
-
-    /** @var array<string, mixed> */
-    protected array $userInput = [];
-
     /** @var Closure|Sanitizer|array<int, Closure|Sanitizer>|null */
     protected Closure|Sanitizer|array|null $sanitizer = null;
 
     /** @var array<string, Closure|Sanitizer|array<int, Closure|Sanitizer>> */
     protected array $fieldSanitizers = [];
 
-    protected bool $tracked = false;
-
-    /** @var array<int, string> Names of batch-only setters called (to reject them on a single call). */
-    protected array $batchOnlySet = [];
-
-    /** @var array<int, class-string> */
-    protected array $completionHandlers = [];
-
-    protected bool $attachFailureReport = true;
-
-    /** Set by {@see inputRows()}; kept only to reject a second call. */
+    /** Set by {@see inputRows()}; read at run time, so later edits to the object count. */
     protected ?Rows $inputRows = null;
 
-    /** Set by {@see resultsTo()}; kept only to reject a second call. */
+    /** Set by {@see resultsTo()}. */
     protected Create|Update|null $destination = null;
+
+    /** The current run's options; filled at {@see runInline()} / {@see runQueued()} start. */
+    protected Inline|Queued|null $runOptions = null;
 
     /** @var ?Closure(array<int, array<string, mixed>|Model>): BatchResponse */
     protected ?Closure $responseGeneratorOverride = null;
@@ -287,15 +262,6 @@ class AiGenerator
         }
 
         $this->inputRows = $rows;
-        $this->userInput = $rows->getUserInput();
-
-        if ($rows instanceof SourceRows) {
-            $this->sourceRecords = $rows->getSource();
-            $this->batchSize = $rows->getPerCall();
-            $this->promptContextColumns = $rows->getContext();
-        } elseif ($rows instanceof GeneratedRows) {
-            $this->recordCount = $rows->getCount();
-        }
 
         return $this;
     }
@@ -311,12 +277,11 @@ class AiGenerator
         }
 
         $this->destination = $destination;
-        $this->writeTerminal = $destination instanceof Update ? RecordWriter::UPDATE : RecordWriter::CREATE;
 
         return $this;
     }
 
-    // ── Batch setters ────────────────────────────────────────────
+    // ── Schema + sanitizer setters (all modes) ───────────────────
 
     /**
      * @param  class-string  $modelClass
@@ -369,75 +334,6 @@ class AiGenerator
     }
 
     /**
-     * Pre-resolved source rows for the records loop (a Builder is materialised).
-     *
-     * @param  Builder<Model>|Collection<int, array<string, mixed>>|EloquentCollection<int, Model>|iterable<int, array<string, mixed>|Model>  $rows
-     */
-    public function sourceRecords(iterable|Builder $rows): static
-    {
-        $this->batchOnlySet[] = 'sourceRecords';
-        $this->sourceRecords = $rows instanceof Builder ? $rows->get() : $rows;
-
-        return $this;
-    }
-
-    /**
-     * Number of records to seed when generating from scratch (createRecords with
-     * no ->sourceRecords()).
-     */
-    public function count(int $count): static
-    {
-        $this->batchOnlySet[] = 'count';
-        $this->recordCount = $count;
-
-        return $this;
-    }
-
-    public function createRecords(): static
-    {
-        $this->writeTerminal = RecordWriter::CREATE;
-
-        return $this;
-    }
-
-    public function updateRecords(): static
-    {
-        $this->writeTerminal = RecordWriter::UPDATE;
-
-        return $this;
-    }
-
-    public function batchSize(int $size): static
-    {
-        $this->batchOnlySet[] = 'batchSize';
-        $this->batchSize = $size;
-
-        return $this;
-    }
-
-    /**
-     * @param  array<string>  $columns
-     */
-    public function promptContextColumns(array $columns): static
-    {
-        $this->batchOnlySet[] = 'promptContextColumns';
-        $this->promptContextColumns = $columns;
-
-        return $this;
-    }
-
-    /**
-     * @param  array<string, mixed>  $userInput
-     */
-    public function userInput(array $userInput): static
-    {
-        $this->batchOnlySet[] = 'userInput';
-        $this->userInput = $userInput;
-
-        return $this;
-    }
-
-    /**
      * Default sanitizer applied to every generated string value before write-back.
      * A closure wraps in CallableSanitizer, an array in CompositeSanitizer (pipeline).
      *
@@ -471,37 +367,6 @@ class AiGenerator
         return SanitizerExecutor::make($this->sanitizer, $this->fieldSanitizers);
     }
 
-    public function trackBatchRuns(bool $tracked = true): static
-    {
-        if ($tracked) {
-            $this->batchOnlySet[] = 'trackBatchRuns'; // switching it off is harmless on a single call
-        }
-        $this->tracked = $tracked;
-
-        return $this;
-    }
-
-    /**
-     * @param  array<int, class-string>  $handlers
-     */
-    public function onCompletion(array $handlers): static
-    {
-        $this->batchOnlySet[] = 'onCompletion';
-        $this->completionHandlers = array_values($handlers);
-
-        return $this;
-    }
-
-    public function withFailureReport(bool $attach = true): static
-    {
-        if ($attach) {
-            $this->batchOnlySet[] = 'withFailureReport'; // switching it off is harmless on a single call
-        }
-        $this->attachFailureReport = $attach;
-
-        return $this;
-    }
-
     /**
      * Override the per-batch "AI call → BatchResponse" step. The internal seam the
      * Filament action's fake plugs into; headless callers leave it unset to use the
@@ -530,6 +395,75 @@ class AiGenerator
         return $this;
     }
 
+    // ── Run state, read from the run objects at run time ─────────
+
+    /**
+     * Source rows to enrich, or null for a from-scratch run.
+     *
+     * @return iterable<int, array<string, mixed>|Model>|null
+     */
+    protected function sourceRows(): ?iterable
+    {
+        /** @var iterable<int, array<string, mixed>|Model>|null */
+        return $this->inputRows instanceof SourceRows ? $this->inputRows->getSource() : null;
+    }
+
+    protected function perCall(): int
+    {
+        return $this->inputRows instanceof SourceRows ? $this->inputRows->getPerCall() : 10;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected function contextColumns(): array
+    {
+        return $this->inputRows instanceof SourceRows ? $this->inputRows->getContext() : [];
+    }
+
+    /**
+     * Records to invent on a from-scratch run; Create without inputRows() means one.
+     */
+    protected function recordCount(): int
+    {
+        return $this->inputRows instanceof GeneratedRows ? $this->inputRows->getCount() : 1;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function userInput(): array
+    {
+        return $this->inputRows?->getUserInput() ?? [];
+    }
+
+    protected function writeTerminal(): ?string
+    {
+        return match (true) {
+            $this->destination instanceof Update => RecordWriter::UPDATE,
+            $this->destination instanceof Create => RecordWriter::CREATE,
+            default => null,
+        };
+    }
+
+    protected function isTracked(): bool
+    {
+        return $this->runOptions instanceof Inline && $this->runOptions->isTracked();
+    }
+
+    /**
+     * @return array<int, class-string>
+     */
+    protected function completionHandlers(): array
+    {
+        return $this->runOptions?->getCompletionHandlers() ?? [];
+    }
+
+    protected function attachesFailureReport(): bool
+    {
+        return $this->runOptions?->attachesFailureReport() ?? true;
+    }
+
     // ── Terminals ────────────────────────────────────────────────
 
     /**
@@ -540,13 +474,9 @@ class AiGenerator
     {
         $this->validateRun(queued: false, options: $options);
 
-        if ($options !== null) {
-            $this->tracked = $options->isTracked();
-            $this->completionHandlers = $options->getCompletionHandlers();
-            $this->attachFailureReport = $options->attachesFailureReport();
-        }
+        $this->runOptions = $options;
 
-        if ($this->writeTerminal !== null) {
+        if ($this->destination !== null) {
             return $this->runBatch();
         }
 
@@ -563,18 +493,17 @@ class AiGenerator
     {
         $this->validateRun(queued: true, options: $options);
 
-        if ($options !== null) {
-            $this->completionHandlers = $options->getCompletionHandlers();
-            $this->attachFailureReport = $options->attachesFailureReport();
-        }
+        $this->runOptions = $options;
 
         if ($this->resolveSanitizers()?->isSerializable() === false) {
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure sanitizer to the worker — use a Sanitizer class (e.g. StripTagsSanitizer) instead of a closure, or run inline.');
         }
 
-        return $this->sourceRecords === null
+        $rows = $this->sourceRows();
+
+        return $rows === null
             ? $this->dispatchQueuedFromScratch()
-            : $this->dispatchQueuedRecordsLoop($this->sourceRecords);
+            : $this->dispatchQueuedRecordsLoop($rows);
     }
 
     /**
@@ -585,13 +514,14 @@ class AiGenerator
         $run = $this->createTrackedRun(is_countable($rows) ? count($rows) : null);
         $config = $this->buildRunConfig($run);
         $attachments = $this->serializeAttachments($this->attachments);
-        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->promptContextColumns);
+        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
+        $userInput = $this->userInput();
 
         (new QueuedRunner)->dispatch(
             run: $run,
             config: $config,
-            chunks: BatchProcessor::chunkRows($rows, $this->batchSize),
-            renderPrompt: fn (array $chunk): string => $promptBuilder->build($this->prompt, $chunk, $this->userInput),
+            chunks: BatchProcessor::chunkRows($rows, $this->perCall()),
+            renderPrompt: fn (array $chunk): string => $promptBuilder->build($this->prompt, $chunk, $userInput),
             buildDescriptors: fn (array $chunk): array => $this->buildChunkDescriptors($chunk),
             attachments: $attachments,
         );
@@ -601,7 +531,7 @@ class AiGenerator
 
     protected function dispatchQueuedFromScratch(): SolarisBatchRun
     {
-        $instruction = BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount, $this->userInput);
+        $instruction = BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $this->userInput());
 
         $run = $this->createTrackedRun(null);   // total unknown until the model answers
         $config = $this->buildRunConfig($run);
@@ -622,7 +552,7 @@ class AiGenerator
             columnHints: $this->columnHints,
             columnEnums: $this->columnEnums,
             identifierKey: $this->resolveIdentifierKey(),
-            writeTerminal: $this->writeTerminal,
+            writeTerminal: $this->writeTerminal(),
             provider: $this->resolveProvider(),
             model: $this->resolveModel(),
             timeout: $this->resolveTimeout(),
@@ -663,7 +593,7 @@ class AiGenerator
 
     /**
      * Minimal per-row descriptor the worker needs to match + write back:
-     * updateRecords carries just the pk; create/from-source carries the snapshot.
+     * Update::records() carries just the pk; Create::records() carries the snapshot.
      *
      * @param  array<int, array<string, mixed>|Model>  $chunk
      * @return array<int, array<string, mixed>>
@@ -681,32 +611,29 @@ class AiGenerator
 
     protected function runBatch(): BatchSummary
     {
-        if ($this->modelClass === null) {
-            throw new RuntimeException('AiGenerator ->createRecords()/->updateRecords() require ->forModel().');
-        }
+        $rows = $this->sourceRows();
 
-        if ($this->sourceRecords === null) {
+        if ($rows === null) {
             return $this->runFromScratch();
         }
 
-        $rows = $this->sourceRecords;
         $modelClass = $this->modelClass;
-        $writeTerminal = $this->writeTerminal;
+        $writeTerminal = $this->writeTerminal();
 
-        $run = $this->tracked
+        $run = $this->isTracked()
             ? $this->createTrackedRun(is_countable($rows) ? count($rows) : null)
             : null;
 
         return (new InlineRunner)->run(
             actionName: $this->sourceName,
             rows: $rows,
-            batchSize: $this->batchSize,
+            batchSize: $this->perCall(),
             identifierKey: $this->resolveIdentifierKey(),
             generateResponse: $this->responseGeneratorOverride ?? $this->buildBatchResponseGenerator(),
             persistRecord: fn (mixed $source, array $attrs) => (new RecordWriter($modelClass, $writeTerminal, $this->resolveSanitizers()))->write($source, $attrs),
             run: $run,
-            completionHandlers: $this->completionHandlers,
-            userInput: $this->userInput,
+            completionHandlers: $this->completionHandlers(),
+            userInput: $this->userInput(),
         );
     }
 
@@ -719,10 +646,10 @@ class AiGenerator
     {
         $modelClass = $this->modelClass;
         $identifierKey = $this->resolveIdentifierKey();
-        $writer = new RecordWriter($modelClass, $this->writeTerminal, $this->resolveSanitizers());
+        $writer = new RecordWriter($modelClass, $this->writeTerminal(), $this->resolveSanitizers());
 
         // total is unknown until the model answers (no input rows to count).
-        $run = $this->tracked ? $this->createTrackedRun(null) : null;
+        $run = $this->isTracked() ? $this->createTrackedRun(null) : null;
 
         $generate = $this->responseGeneratorOverride ?? $this->buildFromScratchResponseGenerator();
         $response = $generate([]);
@@ -757,9 +684,9 @@ class AiGenerator
             $succeeded,
             $failures,
             0,
-            $this->userInput,
+            $this->userInput(),
             $run,
-            $this->completionHandlers,
+            $this->completionHandlers(),
         );
     }
 
@@ -773,8 +700,8 @@ class AiGenerator
     protected function buildFromScratchResponseGenerator(): Closure
     {
         $schemaResolver = $this->resolveBatchSchemaResolver();
-        $count = $this->recordCount;
-        $userInput = $this->userInput;
+        $count = $this->recordCount();
+        $userInput = $this->userInput();
 
         return function (array $batch) use ($schemaResolver, $count, $userInput): BatchResponse {
             $instruction = BatchPromptBuilder::fromScratch($this->prompt, $count, $userInput);
@@ -806,9 +733,9 @@ class AiGenerator
      */
     protected function buildBatchResponseGenerator(): Closure
     {
-        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->promptContextColumns);
+        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
         $schemaResolver = $this->resolveBatchSchemaResolver();
-        $userInput = $this->userInput;
+        $userInput = $this->userInput();
 
         return function (array $batch) use ($promptBuilder, $schemaResolver, $userInput): BatchResponse {
             $instruction = $promptBuilder->build($this->prompt, $batch, $userInput);
@@ -852,7 +779,7 @@ class AiGenerator
 
     protected function resolveIdentifierKey(): string
     {
-        if ($this->writeTerminal === RecordWriter::UPDATE) {
+        if ($this->destination instanceof Update) {
             assert($this->modelClass !== null);
 
             return (new ($this->modelClass)())->getKeyName();
@@ -870,9 +797,9 @@ class AiGenerator
             userId: $userId === null ? null : (string) $userId,
             page: $this->livewire !== null ? $this->livewire::class : null,
             total: $total,
-            userInput: $this->userInput,
-            completionHandlers: $this->completionHandlers,
-            attachFailureReport: $this->attachFailureReport,
+            userInput: $this->userInput(),
+            completionHandlers: $this->completionHandlers(),
+            attachFailureReport: $this->attachesFailureReport(),
         );
     }
 
@@ -885,17 +812,13 @@ class AiGenerator
      */
     protected function validateRun(bool $queued, Inline|Queued|null $options): void
     {
-        $hasDestination = $this->writeTerminal !== null;
+        $hasDestination = $this->destination !== null;
 
-        if ($this->conversational && ($hasDestination || $this->sourceRecords !== null || $this->inputRows !== null)) {
+        if ($this->conversational && ($hasDestination || $this->inputRows !== null)) {
             throw new InvalidArgumentException('AiGenerator: ->conversational() is only supported on a single call, not on a batch run. Remove ->inputRows() / ->resultsTo(), or ->conversational().');
         }
 
-        // Every mode, except a batch run built with the flat createRecords()/updateRecords()
-        // setters, whose path still ignores ->schema() (pinned until those setters go).
-        $flatBatchSetters = $hasDestination && $this->destination === null;
-
-        if ($this->schemaResolver !== null && $this->modelClass !== null && ! $flatBatchSetters) {
+        if ($this->schemaResolver !== null && $this->modelClass !== null) {
             throw new InvalidArgumentException('AiGenerator: ->forModel() and ->schema() both define the response schema; use one.');
         }
 
@@ -907,7 +830,7 @@ class AiGenerator
             throw new InvalidArgumentException('AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().');
         }
 
-        if ($this->writeTerminal === RecordWriter::UPDATE && $this->sourceRecords === null) {
+        if ($this->destination instanceof Update && ! $this->inputRows instanceof SourceRows) {
             throw new InvalidArgumentException('AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.');
         }
 
@@ -949,28 +872,8 @@ class AiGenerator
         );
     }
 
-    /**
-     * Batch-only setters have no meaning without a write terminal; failing loudly beats
-     * silently ignoring them (e.g. ->count(5) on a single call).
-     */
-    protected function guardBatchOnlySetters(): void
-    {
-        if ($this->batchOnlySet === []) {
-            return;
-        }
-
-        $names = array_values(array_unique($this->batchOnlySet));
-        $list = implode(', ', array_map(fn (string $name): string => "->{$name}()", $names));
-        $verb = count($names) === 1 ? 'only applies' : 'only apply';
-        $pronoun = count($names) === 1 ? 'it is' : 'they are';
-
-        throw new InvalidArgumentException("AiGenerator: {$list} {$verb} with a write terminal (->createRecords() / ->updateRecords()); {$pronoun} ignored on a single call.");
-    }
-
     protected function runSingleStructuredCall(): GenerationResult
     {
-        $this->guardBatchOnlySetters();
-
         $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
 
         $schemaResolver = $this->resolveSingleCallSchemaResolver();

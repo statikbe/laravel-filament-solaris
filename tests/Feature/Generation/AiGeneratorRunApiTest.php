@@ -3,7 +3,6 @@
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
-use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
@@ -11,10 +10,7 @@ use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Generation\Update;
-use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
-use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
-use Statikbe\FilamentSolaris\Sanitizers\TrimSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
@@ -67,215 +63,6 @@ function runApiResponse(array $records): Closure
 {
     return fn (array $batch): BatchResponse => BatchResponse::fromArray(['records' => $records, 'failed' => []]);
 }
-
-// ── Restated batch scenarios (AiGeneratorBatchTest) ──────────────────
-
-it('runs a headless records-loop and creates records, returning a BatchSummary', function () {
-    $summary = AiGenerator::make()
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
-        ->resultsTo(Create::records())
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]))
-        ->runInline();
-
-    expect($summary)->toBeInstanceOf(BatchSummary::class)
-        ->and($summary->succeeded)->toBe(2)
-        ->and($summary->failed)->toBe(0)
-        ->and(SeedCategory::query()->pluck('name')->all())->toEqualCanonicalizing(['A', 'B']);
-});
-
-it('sanitizes generated values before writing records (records loop)', function () {
-    AiGenerator::make()
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'x']]))
-        ->resultsTo(Create::records())
-        ->sanitize(new StripTagsSanitizer)
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'Clean <script>bad</script>']]))
-        ->runInline();
-
-    expect(SeedCategory::query()->value('name'))->toBe('Clean bad');
-});
-
-it('applies a per-field sanitizer, default elsewhere', function () {
-    AiGenerator::make()
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'x']]))
-        ->resultsTo(Create::records())
-        ->sanitize(new StripTagsSanitizer)
-        ->sanitizeField('slug', new TrimSanitizer)
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => '<b>N</b>', 'slug' => '  <b>keep</b> ']]))
-        ->runInline();
-
-    $row = SeedCategory::query()->first();
-    expect($row->name)->toBe('N')
-        ->and($row->slug)->toBe('<b>keep</b>');
-});
-
-it('sanitizes from-scratch generated values', function () {
-    AiGenerator::make()
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::generate(1))
-        ->resultsTo(Create::records())
-        ->prompt('seed')
-        ->sanitize(new StripTagsSanitizer)
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'Seed <i>x</i>']]))
-        ->runInline();
-
-    expect(SeedCategory::query()->value('name'))->toBe('Seed x');
-});
-
-it('seeds records from scratch with Rows::generate()', function () {
-    $summary = AiGenerator::make()
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::generate(2))
-        ->resultsTo(Create::records())
-        ->prompt('Generate categories')
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]))
-        ->runInline();
-
-    expect($summary)->toBeInstanceOf(BatchSummary::class)
-        ->and($summary->succeeded)->toBe(2)
-        ->and($summary->failed)->toBe(0)
-        ->and(SeedCategory::query()->pluck('name')->all())->toEqualCanonicalizing(['A', 'B']);
-});
-
-it('captures write failures from scratch as summary failures', function () {
-    $summary = AiGenerator::make()
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::generate(2))
-        ->resultsTo(Create::records())
-        ->prompt('Generate categories')
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => null]]))
-        ->runInline();
-
-    expect($summary->succeeded)->toBe(1)
-        ->and($summary->failed)->toBe(1);
-});
-
-it('updates source models on a headless update records-loop', function () {
-    $one = SeedCategory::create(['name' => 'old-1']);
-    $two = SeedCategory::create(['name' => 'old-2']);
-
-    AiGenerator::make()
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from(SeedCategory::all()))
-        ->resultsTo(Update::records())
-        ->responseGenerator(runApiResponse([
-            ['id' => $one->id, 'name' => 'new-1'],
-            ['id' => $two->id, 'name' => 'new-2'],
-        ]))
-        ->runInline();
-
-    expect($one->fresh()->name)->toBe('new-1')
-        ->and($two->fresh()->name)->toBe('new-2');
-});
-
-it('persists a tracked run and exposes its id on the summary', function () {
-    $summary = AiGenerator::make()
-        ->eventSource('headless-demo')
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'a']]))
-        ->resultsTo(Create::records())
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'A']]))
-        ->runInline(Inline::make()->track());
-
-    expect($summary->runId)->not->toBeNull();
-
-    $run = SolarisBatchRun::find($summary->runId);
-    expect($run)->not->toBeNull()
-        ->and($run->action_name)->toBe('headless-demo')
-        ->and($run->status)->toBe(BatchRunStatus::Completed);
-});
-
-// ── Restated queued scenarios (AiGeneratorQueuedTest) ────────────────
-
-it('returns the run handle and dispatches one ProcessChunkJob per chunk', function () {
-    Bus::fake();
-
-    $run = AiGenerator::make()
-        ->eventSource('headless-queued')
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
-        ->resultsTo(Create::records())
-        ->runQueued();
-
-    expect($run)->toBeInstanceOf(SolarisBatchRun::class)
-        ->and($run->action_name)->toBe('headless-queued')
-        ->and($run->status)->toBe(BatchRunStatus::Processing)
-        ->and($run->total)->toBe(3);
-
-    Bus::assertBatched(fn ($batch) => $batch->jobs->count() === 2
-        && $batch->jobs->every(fn ($job) => $job instanceof ProcessChunkJob));
-});
-
-it('end-to-end: runQueued() processes the batch and completes the run (sync queue)', function () {
-    config()->set('queue.default', 'sync');
-
-    AiGenerateActionFake::fakeEach([
-        ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a'], ['_index' => 1, 'name' => 'B', 'slug' => 'b']], 'failed' => []],
-        ['records' => [['_index' => 0, 'name' => 'C', 'slug' => 'c']], 'failed' => []],
-    ]);
-
-    $run = AiGenerator::make()
-        ->eventSource('headless-queued')
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
-        ->resultsTo(Create::records())
-        ->runQueued();
-
-    expect(SeedCategory::count())->toBe(3)
-        ->and($run->refresh()->status)->toBe(BatchRunStatus::Completed)
-        ->and($run->succeeded)->toBe(3);
-});
-
-it('sanitizes records on the queued worker (class sanitizer travels in the config)', function () {
-    config()->set('queue.default', 'sync');
-
-    AiGenerateActionFake::fakeEach([
-        ['records' => [['_index' => 0, 'name' => 'Hi <script>x</script>', 'slug' => 'a']], 'failed' => []],
-    ]);
-
-    AiGenerator::make()
-        ->eventSource('q-sanitize')
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'a']]))
-        ->resultsTo(Create::records())
-        ->sanitize(new StripTagsSanitizer)
-        ->runQueued();
-
-    expect(SeedCategory::query()->value('name'))->toBe('Hi x');
-});
-
-it('rejects a closure sanitizer on runQueued() — it cannot serialise to the worker', function () {
-    expect(fn () => AiGenerator::make()
-        ->eventSource('q-bad')
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::from([['name' => 'a']]))
-        ->resultsTo(Create::records())
-        ->sanitize(fn (string $v): string => $v)
-        ->runQueued())
-        ->toThrow(RuntimeException::class, 'serialis');
-});
-
-it('dispatches a from-scratch queued single call (no source)', function () {
-    config()->set('queue.default', 'sync');
-
-    AiGenerateActionFake::activate([
-        'records' => [['_index' => 0, 'name' => 'Seeded', 'slug' => 'seeded']],
-        'failed' => [],
-    ]);
-
-    $run = AiGenerator::make()
-        ->eventSource('headless-seed')
-        ->forModel(SeedCategory::class)
-        ->inputRows(Rows::generate(1))
-        ->prompt('Generate a category')
-        ->resultsTo(Create::records())
-        ->runQueued();
-
-    expect(SeedCategory::where('name', 'Seeded')->exists())->toBeTrue()
-        ->and($run->refresh()->status)->toBe(BatchRunStatus::Completed);
-});
 
 // ── Each object's setters reach the run ──────────────────────────────
 
@@ -384,6 +171,71 @@ it('accepts every source type sourceRecords() accepted', function (Closure $sour
     },
 ]);
 
+it('reads the Rows object at run time, so edits after inputRows() apply', function () {
+    $sizes = [];
+    $rows = Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c'], ['name' => 'd'], ['name' => 'e']]);
+
+    $generator = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->inputRows($rows)
+        ->resultsTo(Create::records())
+        ->responseGenerator(function (array $batch) use (&$sizes): BatchResponse {
+            $sizes[] = count($batch);
+
+            return BatchResponse::fromArray(['records' => [], 'failed' => []]);
+        });
+
+    $rows->perCall(2)->userInput(['tone' => 'late']);
+
+    $summary = $generator->runInline(Inline::make()->track());
+
+    expect($sizes)->toBe([2, 2, 1])
+        ->and(SolarisBatchRun::find($summary->runId)->meta['userInput'])->toBe(['tone' => 'late']);
+});
+
+it('reads context() and userInput() set after inputRows() into the prompts', function () {
+    SolarisAgent::fake([
+        ['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []],
+        ['records' => [['_index' => 0, 'name' => 'B']], 'failed' => []],
+    ]);
+
+    $seen = null;
+    $source = Rows::from([['name' => 'a', 'slug' => 'secret']]);
+
+    $enrich = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->prompt(function (array $rows, array $userInput) use (&$seen): string {
+            $seen = [$rows, $userInput];
+
+            return 'Enrich.';
+        })
+        ->inputRows($source)
+        ->resultsTo(Create::records());
+
+    $source->context(['name'])->userInput(['tone' => 'warm']);
+    $enrich->runInline();
+
+    $seenInput = null;
+    $generated = Rows::generate(1);
+
+    $seed = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->prompt(function (array $userInput) use (&$seenInput): string {
+            $seenInput = $userInput;
+
+            return 'Seed.';
+        })
+        ->inputRows($generated)
+        ->resultsTo(Create::records());
+
+    $generated->userInput(['topic' => 'birds']);
+    $seed->runInline();
+
+    expect($seen[0])->toBe([['name' => 'a']])
+        ->and($seen[1])->toBe(['tone' => 'warm'])
+        ->and($seenInput)->toBe(['topic' => 'birds']);
+});
+
 // ── Validation rules ─────────────────────────────────────────────────
 
 it('throws when resultsTo() is called twice', function () {
@@ -431,6 +283,7 @@ it('throws when a destination has no forModel()', function (Create|Update $desti
     'create inline' => [fn () => Create::records(), false],
     'update inline' => [fn () => Update::records(), false],
     'create queued' => [fn () => Create::records(), true],
+    'update queued' => [fn () => Update::records(), true],
 ]);
 
 it('throws when Update has generated rows or no rows', function (?Closure $rows, bool $queued) {
@@ -446,6 +299,7 @@ it('throws when Update has generated rows or no rows', function (?Closure $rows,
     'generated rows inline' => [fn () => Rows::generate(2), false],
     'no rows inline' => [null, false],
     'no rows queued' => [null, true],
+    'generated rows queued' => [fn () => Rows::generate(2), true],
 ]);
 
 it('creates one record when Create has no inputRows', function () {

@@ -70,8 +70,8 @@ it('persists a tracked run with failure + discard problems and fires events', fu
 });
 
 it('stashes userInput + resolved completion handlers in run meta', function () {
-    // The action wires onCompletion + userInput into the AiGenerator it builds;
-    // the generator's createTrackedRun persists them into the run meta.
+    // Drives a full tracked records-loop run through the action; the run meta
+    // must carry the modal's userInput and the resolved completion handlers.
     AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
 
     $action = AiGenerateAction::make('metaCheck')

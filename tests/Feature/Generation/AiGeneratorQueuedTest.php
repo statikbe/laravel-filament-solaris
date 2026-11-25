@@ -4,6 +4,8 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
@@ -47,9 +49,8 @@ it('returns the run handle and dispatches one ProcessChunkJob per chunk', functi
     $run = AiGenerator::make()
         ->eventSource('headless-queued')
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])
-        ->batchSize(2)
-        ->createRecords()
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Create::records())
         ->runQueued();
 
     expect($run)->toBeInstanceOf(SolarisBatchRun::class)
@@ -72,9 +73,8 @@ it('end-to-end: runQueued() processes the batch and completes the run (sync queu
     $run = AiGenerator::make()
         ->eventSource('headless-queued')
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])
-        ->batchSize(2)
-        ->createRecords()
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Create::records())
         ->runQueued();
 
     expect(SeedCategory::count())->toBe(3)
@@ -92,8 +92,8 @@ it('sanitizes records on the queued worker (class sanitizer travels in the confi
     AiGenerator::make()
         ->eventSource('q-sanitize')
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'a']])
-        ->createRecords()
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
         ->sanitize(new StripTagsSanitizer)
         ->runQueued();
 
@@ -104,8 +104,8 @@ it('rejects a closure sanitizer on runQueued() — it cannot serialise to the wo
     expect(fn () => AiGenerator::make()
         ->eventSource('q-bad')
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['name' => 'a']])
-        ->createRecords()
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
         ->sanitize(fn (string $v): string => $v)
         ->runQueued())
         ->toThrow(RuntimeException::class, 'serialis');
@@ -122,9 +122,9 @@ it('dispatches a from-scratch queued single call (no source)', function () {
     $run = AiGenerator::make()
         ->eventSource('headless-seed')
         ->forModel(SeedCategory::class)
-        ->count(1)
+        ->inputRows(Rows::generate(1))
         ->prompt('Generate a category')
-        ->createRecords()
+        ->resultsTo(Create::records())
         ->runQueued();
 
     expect(SeedCategory::where('name', 'Seeded')->exists())->toBeTrue()
