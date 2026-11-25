@@ -408,9 +408,14 @@ class AiGenerator
         return $this->inputRows instanceof SourceRows ? $this->inputRows->getSource() : null;
     }
 
+    /**
+     * Rows per AI call; only meaningful (and only called) with source rows.
+     */
     protected function perCall(): int
     {
-        return $this->inputRows instanceof SourceRows ? $this->inputRows->getPerCall() : 10;
+        assert($this->inputRows instanceof SourceRows);
+
+        return $this->inputRows->getPerCall();
     }
 
     /**
@@ -432,7 +437,7 @@ class AiGenerator
     /**
      * @return array<string, mixed>
      */
-    protected function userInput(): array
+    protected function resolveUserInput(): array
     {
         return $this->inputRows?->getUserInput() ?? [];
     }
@@ -515,7 +520,7 @@ class AiGenerator
         $config = $this->buildRunConfig($run);
         $attachments = $this->serializeAttachments($this->attachments);
         $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
-        $userInput = $this->userInput();
+        $userInput = $this->resolveUserInput();
 
         (new QueuedRunner)->dispatch(
             run: $run,
@@ -531,7 +536,7 @@ class AiGenerator
 
     protected function dispatchQueuedFromScratch(): SolarisBatchRun
     {
-        $instruction = BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $this->userInput());
+        $instruction = BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $this->resolveUserInput());
 
         $run = $this->createTrackedRun(null);   // total unknown until the model answers
         $config = $this->buildRunConfig($run);
@@ -633,7 +638,7 @@ class AiGenerator
             persistRecord: fn (mixed $source, array $attrs) => (new RecordWriter($modelClass, $writeTerminal, $this->resolveSanitizers()))->write($source, $attrs),
             run: $run,
             completionHandlers: $this->completionHandlers(),
-            userInput: $this->userInput(),
+            userInput: $this->resolveUserInput(),
         );
     }
 
@@ -684,7 +689,7 @@ class AiGenerator
             $succeeded,
             $failures,
             0,
-            $this->userInput(),
+            $this->resolveUserInput(),
             $run,
             $this->completionHandlers(),
         );
@@ -701,7 +706,7 @@ class AiGenerator
     {
         $schemaResolver = $this->resolveBatchSchemaResolver();
         $count = $this->recordCount();
-        $userInput = $this->userInput();
+        $userInput = $this->resolveUserInput();
 
         return function (array $batch) use ($schemaResolver, $count, $userInput): BatchResponse {
             $instruction = BatchPromptBuilder::fromScratch($this->prompt, $count, $userInput);
@@ -735,7 +740,7 @@ class AiGenerator
     {
         $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
         $schemaResolver = $this->resolveBatchSchemaResolver();
-        $userInput = $this->userInput();
+        $userInput = $this->resolveUserInput();
 
         return function (array $batch) use ($promptBuilder, $schemaResolver, $userInput): BatchResponse {
             $instruction = $promptBuilder->build($this->prompt, $batch, $userInput);
@@ -797,7 +802,7 @@ class AiGenerator
             userId: $userId === null ? null : (string) $userId,
             page: $this->livewire !== null ? $this->livewire::class : null,
             total: $total,
-            userInput: $this->userInput(),
+            userInput: $this->resolveUserInput(),
             completionHandlers: $this->completionHandlers(),
             attachFailureReport: $this->attachesFailureReport(),
         );

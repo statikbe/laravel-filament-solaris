@@ -138,7 +138,7 @@ it('passes Inline completion handlers and failure report to the tracked run', fu
         ->and($run->meta['attach_failure_report'])->toBeFalse();
 });
 
-it('accepts every source type sourceRecords() accepted', function (Closure $source) {
+it('accepts every source type Rows::from() supports', function (Closure $source) {
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from($source()))
@@ -511,3 +511,17 @@ it('passes a queued failure report switch to the run config', function () {
 
     expect($default->meta['attach_failure_report'])->toBeTrue();
 });
+
+it('has no userInput() setter, so a stale call fails loudly', function () {
+    AiGenerator::make()->userInput(['tone' => 'warm']);
+})->throws(Error::class);
+
+it('fails loudly when a subclass setUp() still calls userInput()', function () {
+    new class extends AiGenerator
+    {
+        protected function setUp(): void
+        {
+            $this->userInput(['tone' => 'warm']);
+        }
+    };
+})->throws(Error::class);
