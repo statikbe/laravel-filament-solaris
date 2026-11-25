@@ -48,9 +48,31 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 - `solaris:prune-batches {--days=} {--force}` command — deletes old terminal batch runs (problems cascade) to keep the tracking tables tidy. Retention is opt-in (`--days` or `batch_tracking.database.pruning.after_days`, default `null`); deletes only `Completed`/`Failed` runs finished before the cutoff, in chunks (`batch_tracking.database.pruning.chunk`). Schedule it yourself. `solaris_batch_problems.batch_run_id` gained a cascading foreign key.
 - Failure report download — a tracked/queued run that finishes with failures surfaces "Download failures (CSV/XLSX)" actions in its completion notification. The file is generated on click from `solaris_batch_problems` (openspout, no stored files) via a signed download route (`filament-solaris.batch-failures.download`). Toggle globally with `batch_tracking.completion.failure_report` (default `true`) or per action with `->withFailureReport()` (per-action overrides config). Tracked/queued completions now also persist to the database notification (the bell) so the download links stay accessible; inline runs additionally flash a toast.
 
+### Breaking — `AiGenerator`
+
+`AiGenerator`'s batch surface moved onto three value objects: `Rows` (what goes in), `Create` / `Update` (where results go) and `Inline` / `Queued` (how it runs). `AiGenerateAction`'s public API is unchanged. See [AiGenerator](documentation/ai-generator.md) and [spec 50](specs/50-generator-run-api.md).
+
+| Removed | Replacement |
+|---|---|
+| `sourceRecords($rows)` | `->inputRows(Rows::from($rows))` |
+| `count($n)` | `->inputRows(Rows::generate($n))` |
+| `batchSize($n)` | `Rows::from(...)->perCall($n)` |
+| `promptContextColumns($cols)` | `Rows::from(...)->context($cols)` |
+| `userInput($input)` | `Rows::...->userInput($input)` |
+| `createRecords()` | `->resultsTo(Create::records())` |
+| `updateRecords()` | `->resultsTo(Update::records())` |
+| `trackBatchRuns()` | `->runInline(Inline::make()->track())` (queued runs always track) |
+| `onCompletion($h)` | `Inline::make()->onCompletion($h)` / `Queued::make()->onCompletion($h)` |
+| `withFailureReport($b)` | `Inline::make()->failureReport($b)` / `Queued::make()->failureReport($b)` |
+
+- `forModel()` together with `->schema()` now throws an `InvalidArgumentException` on batch runs too, not only on single calls.
+- `perCall()` and `Rows::generate()` below 1 throw.
+- Spec 49's batch-only-setter guard is gone: the setters it guarded no longer exist.
+- Inside an `AiGenerator` subclass, a leftover `$this->userInput([...])` in `setUp()` now fails with an undefined-method error instead of being silently ignored.
+
 ### Changed (behaviour, headless callers)
 
-- A single `AiGenerator` call (no `createRecords()` / `updateRecords()`) now throws an `InvalidArgumentException` when a batch-only setter was called (`sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`, `userInput()`, `trackBatchRuns()`, `onCompletion()`, `withFailureReport()`), and when both `forModel()` and `->schema()` are set. Both were silently ignored before. Switching a batch feature off (`trackBatchRuns(false)`, `withFailureReport(false)`) does not throw.
+- A single `AiGenerator` call (no `createRecords()` / `updateRecords()`) now throws an `InvalidArgumentException` when a batch-only setter was called (`sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`, `userInput()`, `trackBatchRuns()`, `onCompletion()`, `withFailureReport()`), and when both `forModel()` and `->schema()` are set. Both were silently ignored before. Switching a batch feature off (`trackBatchRuns(false)`, `withFailureReport(false)`) does not throw. *(The batch-only guard is superseded by the run API above: the setters are gone.)*
 
 ### Removed (breaking for subclasses)
 

@@ -36,8 +36,7 @@ $result = AiGenerator::make()
     ->runInline();
 ```
 
-Conversational mode only applies to a single call. Combining it with a batch run (source
-records, `batchSize()`) throws an `InvalidArgumentException`.
+Conversational mode only applies to a single call. Combining it with a batch run (`inputRows()` / `resultsTo()`) throws an `InvalidArgumentException`.
 
 ## Schemas from a model and sanitizers
 
@@ -63,19 +62,129 @@ string values are sanitized: strings nested inside arrays are left as they are. 
 `conversational()` call the model's `_message` is a top-level string too, so it is sanitized as
 well — it is shown to the user in the preview conversation.
 
-## Batch-only setters
+## Batch runs: rows in, records out
 
-`sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`, `userInput()`,
-`trackBatchRuns()`, `onCompletion()` and `withFailureReport()` only apply to a batch run.
-On a single call (no `createRecords()` / `updateRecords()`) they throw an
-`InvalidArgumentException` naming the offending setters, instead of being silently ignored.
-This also applies when a setter is called with its default value, such as `->count(1)`.
-Switching a batch feature off (`->trackBatchRuns(false)`, `->withFailureReport(false)`) is
-harmless on a single call and does not throw.
+A batch run is described by three objects: what goes in (`Rows`), where the results go
+(`Create` / `Update`), and how it runs (`Inline` / `Queued`). Run options only exist on a
+run, so a single call has nothing batch-shaped to misconfigure.
 
-> Full reference for the batch and queued surface (`forModel()`, `sourceRecords()`,
-> `createRecords()`, `runQueued()`, …) is still to come. Until then, the fluent methods
-> mirror [AiGenerateAction](ai-generate-action.md).
+```php
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Inline;
+use Statikbe\FilamentSolaris\Generation\Queued;
+use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\Update;
+```
+
+### Generate new records
+
+`Rows::generate($count)` asks for `$count` new records in a single AI call; `Create::records()`
+writes them. Both need `forModel()`.
+
+```php
+$summary = AiGenerator::make()
+    ->prompt('Invent product categories for a garden shop.')
+    ->forModel(Category::class)
+    ->inputRows(Rows::generate(20)->userInput(['season' => 'spring']))
+    ->resultsTo(Create::records())
+    ->runInline();
+```
+
+`Create::records()` without `inputRows()` generates one record. `Rows::generate()` takes only
+`userInput()`: per-call size and context columns mean nothing for a single from-scratch call.
+
+### Enrich existing records
+
+`Rows::from()` takes an array, a collection, an Eloquent collection or an Eloquent
+`Builder` (a `Builder` is run with `->get()` first). `Update::records()` writes the generated
+values back onto each source model.
+
+```php
+$summary = AiGenerator::make()
+    ->prompt('Write a short description for each product.')
+    ->forModel(Product::class)
+    ->only(['description'])
+    ->inputRows(
+        Rows::from(Product::query()->whereNull('description'))
+            ->perCall(25)                        // rows per AI call (default 10)
+            ->context(['name', 'category'])      // columns shown to the model per row
+            ->userInput(['tone' => 'friendly'])  // free-form input for the prompt
+    )
+    ->resultsTo(Update::records())
+    ->runInline();
+```
+
+The setters on `Rows` can be called before or after `inputRows()`: values are read when the
+run starts.
+
+### Run inline
+
+`runInline()` returns a `BatchSummary` (`succeeded`, `failed`, `discarded`, `status`, and
+`runId` when tracked). Options go in an `Inline` object:
+
+```php
+$summary = $generator->runInline(
+    Inline::make()
+        ->track()                               // persist a SolarisBatchRun + problems
+        ->onCompletion([NotifyTheTeam::class])  // BatchCompletionHandler classes
+        ->failureReport(false)                  // no failure-report download links
+);
+```
+
+Without `track()` nothing is persisted: you get the summary and the writes. Completion
+handlers and the failure report work as described for
+[AiGenerateAction](ai-generate-action.md).
+
+### Run queued
+
+`runQueued()` dispatches a batch of per-chunk jobs and returns the persisted `SolarisBatchRun`;
+the outcome arrives through events and completion handlers. A queued run always tracks.
+
+```php
+$run = $generator->runQueued(
+    Queued::make()
+        ->onCompletion([NotifyTheTeam::class])
+        ->failureReport()
+);
+```
+
+Queued runs need a `Create` / `Update` destination, and a closure sanitizer cannot be
+serialised to the worker: use a `Sanitizer` class instead.
+
+### Mistakes that throw
+
+All are `InvalidArgumentException`s, thrown before any AI call (the first two at the
+setter itself):
+
+- `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.
+- `inputRows()` without `resultsTo()`: the rows have nowhere to go.
+- `resultsTo()` without `forModel()`.
+- `Update::records()` without `Rows::from()`.
+- `forModel()` and `->schema()` both set (on any run, not only a single call).
+- `conversational()` combined with `inputRows()` or a destination.
+- `runInline(Inline::make())` on a single call (no `resultsTo()`).
+- `runQueued()` without a `Create` / `Update` destination.
+- `perCall()` or `Rows::generate()` below 1.
+
+Later specs add further pieces to these objects: `Handle` destinations, `onePerCall()`,
+`afterWritten()`, `tries()` and `Queued::on()`.
+
+### Upgrading from the flat setters
+
+| Removed | Replacement |
+|---|---|
+| `sourceRecords($rows)` | `->inputRows(Rows::from($rows))` |
+| `count($n)` | `->inputRows(Rows::generate($n))` |
+| `batchSize($n)` | `Rows::from(...)->perCall($n)` |
+| `promptContextColumns($cols)` | `Rows::from(...)->context($cols)` |
+| `userInput($input)` | `Rows::...->userInput($input)` |
+| `createRecords()` / `updateRecords()` | `->resultsTo(Create::records())` / `->resultsTo(Update::records())` |
+| `trackBatchRuns()` | `runInline(Inline::make()->track())` |
+| `onCompletion($h)` | `Inline::make()->onCompletion($h)` / `Queued::make()->onCompletion($h)` |
+| `withFailureReport($b)` | `Inline::make()->failureReport($b)` / `Queued::make()->failureReport($b)` |
+
+[AiGenerateAction](ai-generate-action.md) keeps its flat API; it builds the objects for you.
 
 ## Reusable generators
 
@@ -84,6 +193,7 @@ a re-run button — define it once as a subclass and configure it in `setUp()`:
 
 ```php
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 
 class InvoiceExtractor extends AiGenerator
@@ -92,7 +202,7 @@ class InvoiceExtractor extends AiGenerator
     {
         $this->prompt(view('prompts.invoice'))
             ->forModel(Invoice::class)
-            ->createRecords()
+            ->resultsTo(Create::records())
             ->sanitize(new StripTagsSanitizer);
     }
 }
@@ -122,8 +232,15 @@ long as each run gets its own instance.
   static or shared property.
 
 Why: under `queue:work` or Octane the PHP process lives across many jobs or requests, and
-so does a singleton. Per-run state — `attachments()`, `sourceRecords()`, `userInput()` —
+so does a singleton. Per-run state — `attachments()`, `inputRows()`, `resultsTo()` —
 set by one run stays on the instance. If the next run takes a path that does not set it,
 the previous run's data (say, another customer's invoice) goes with the call.
 
 Reusing an instance you do not change between runs is fine.
+
+### `inputRows()` and `resultsTo()` in `setUp()`
+
+`inputRows()` and `resultsTo()` can each be called once per generator. A `setUp()` that sets
+either one therefore cannot be overridden by the caller: a second `->inputRows()` or
+`->resultsTo()` at the call site throws. Leave per-run rows to the call site and keep only
+the shared parts (prompt, model, sanitizers, and a destination that never varies) in `setUp()`.

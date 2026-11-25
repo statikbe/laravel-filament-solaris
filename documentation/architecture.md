@@ -98,13 +98,38 @@ classDiagram
     class AiGenerator {
         +prompt(string|View|Closure)
         +schema(Closure) / forModel(class)
-        +sourceRecords(rows) / count(n)
-        +createRecords() / updateRecords()
-        +batchSize(n) / promptContextColumns()
+        +inputRows(Rows)
+        +resultsTo(Create|Update)
         +sanitize() / sanitizeField()
-        +trackBatchRuns() / onCompletion()
-        +runInline() GenerationResult|BatchSummary
-        +runQueued() SolarisBatchRun
+        +runInline(Inline) GenerationResult|BatchSummary
+        +runQueued(Queued) SolarisBatchRun
+    }
+
+    class Rows {
+        <<abstract>>
+        +from(source) SourceRows
+        +generate(count) GeneratedRows
+        +userInput(array)
+    }
+    class SourceRows {
+        +perCall(n)
+        +context(columns)
+    }
+    class GeneratedRows
+    class Create {
+        +records()
+    }
+    class Update {
+        +records()
+    }
+    class Inline {
+        +track()
+        +onCompletion(handlers)
+        +failureReport(bool)
+    }
+    class Queued {
+        +onCompletion(handlers)
+        +failureReport(bool)
     }
 
     class InlineRunner
@@ -135,6 +160,13 @@ classDiagram
         <<interface>>
     }
 
+    Rows <|-- SourceRows
+    Rows <|-- GeneratedRows
+    AiGenerator o-- Rows : inputRows
+    AiGenerator o-- Create : resultsTo
+    AiGenerator o-- Update : resultsTo
+    AiGenerator ..> Inline : runInline options
+    AiGenerator ..> Queued : runQueued options
     AiGenerator ..> InlineRunner : runInline
     AiGenerator ..> QueuedRunner : runQueued
     AiGenerator ..> SolarisAgent : the AI call
