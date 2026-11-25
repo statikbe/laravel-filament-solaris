@@ -17,6 +17,7 @@ use Laravel\Ai\Files\File;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\Usage;
 use Laravel\Ai\Responses\StructuredAgentResponse;
+use LogicException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
@@ -413,7 +414,9 @@ class AiGenerator
      */
     protected function perCall(): int
     {
-        assert($this->inputRows instanceof SourceRows);
+        if (! $this->inputRows instanceof SourceRows) {
+            throw new LogicException('perCall() requires source rows; call inputRows(Rows::from(...)) first.');
+        }
 
         return $this->inputRows->getPerCall();
     }
