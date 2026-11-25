@@ -52,6 +52,8 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 `AiGenerator`'s batch surface moved onto three value objects: `Rows` (what goes in), `Create` / `Update` (where results go) and `Inline` / `Queued` (how it runs). `AiGenerateAction`'s public API is unchanged. See [AiGenerator](documentation/ai-generator.md) and [spec 50](specs/50-generator-run-api.md).
 
+`runQueued()` without a write destination and a destination without `forModel()` now throw `InvalidArgumentException` (a `LogicException`) instead of `RuntimeException`; code catching `RuntimeException` around these must adapt. (The closure-sanitizer + queued guard is still a `RuntimeException`.)
+
 | Removed | Replacement |
 |---|---|
 | `sourceRecords($rows)` | `->inputRows(Rows::from($rows))` |
@@ -72,7 +74,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Changed (behaviour, headless callers)
 
-- A single `AiGenerator` call (no `createRecords()` / `updateRecords()`) now throws an `InvalidArgumentException` when a batch-only setter was called (`sourceRecords()`, `count()`, `batchSize()`, `promptContextColumns()`, `userInput()`, `trackBatchRuns()`, `onCompletion()`, `withFailureReport()`), and when both `forModel()` and `->schema()` are set. Both were silently ignored before. Switching a batch feature off (`trackBatchRuns(false)`, `withFailureReport(false)`) does not throw. *(The batch-only guard is superseded by the run API above: the setters are gone.)*
+- A single `AiGenerator` call now honours `forModel()` and `sanitize()` (both were silently ignored before). `forModel()` combined with `->schema()` throws an `InvalidArgumentException` on every mode.
 
 ### Removed (breaking for subclasses)
 

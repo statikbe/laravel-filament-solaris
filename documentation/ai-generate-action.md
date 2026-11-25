@@ -56,7 +56,7 @@ AiGenerateAction::make('seed-categories')
 
 | Method | Description |
 |---|---|
-| `->count(int $n)` | Ask the AI to generate `$n` records. |
+| `->count(int $n)` | Ask the AI to generate `$n` records. A closure resolving below 1 throws, so put `->minValue(1)` on a user-input field that feeds it. |
 | `->only(array $columns)` | Include only these columns in the schema. |
 | `->except(array $columns)` | Exclude these columns from the schema. |
 

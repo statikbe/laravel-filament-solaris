@@ -97,7 +97,7 @@ $summary = AiGenerator::make()
 ### Enrich existing records
 
 `Rows::from()` takes an array, a collection, an Eloquent collection or an Eloquent
-`Builder` (a `Builder` is run with `->get()` first). `Update::records()` writes the generated
+`Builder` (a `Builder` is run with `->get()` first, so it is loaded fully into memory at `Rows::from()`; for very large sets, chunk at the call site). `Update::records()` writes the generated
 values back onto each source model.
 
 ```php
@@ -154,8 +154,8 @@ serialised to the worker: use a `Sanitizer` class instead.
 
 ### Mistakes that throw
 
-All are `InvalidArgumentException`s, thrown before any AI call (the first two at the
-setter itself):
+All are `InvalidArgumentException`s, thrown before any AI call (the first two, plus `perCall()` /
+`Rows::generate()` below 1, at the setter or construction itself):
 
 - `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.
 - `inputRows()` without `resultsTo()`: the rows have nowhere to go.
@@ -166,9 +166,6 @@ setter itself):
 - `runInline(Inline::make())` on a single call (no `resultsTo()`).
 - `runQueued()` without a `Create` / `Update` destination.
 - `perCall()` or `Rows::generate()` below 1.
-
-Later specs add further pieces to these objects: `Handle` destinations, `onePerCall()`,
-`afterWritten()`, `tries()` and `Queued::on()`.
 
 ### Upgrading from the flat setters
 

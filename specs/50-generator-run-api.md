@@ -3,10 +3,11 @@
 > **Status:** Implemented (2026-11-25).
 >
 > **Deviations from the design:**
-> - One existing action test was rewritten: `AiGenerateActionTrackingTest` "stashes userInput + resolved completion handlers in run meta" now reflects into the generator's internals instead of calling the removed setters.
+> - One existing action test was rewritten: `AiGenerateActionTrackingTest` "stashes userInput + resolved completion handlers in run meta" used to reflect into `makeBatchGenerator()` + `createTrackedRun()`; it now drives a real tracked run (reflection-calls the action's `executeRecordsLoop()`, the action has `->trackBatchRuns()`), then reads `SolarisBatchRun::sole()->meta`, with the same expected values.
 > - `perCall(<1)` throws `InvalidArgumentException` (like `Rows::generate(<1)`).
 > - Values are read from the `Rows` / destination / options objects at run time, so their setters work before or after `inputRows()` / `resultsTo()` / `runInline()`.
 > - `AiGenerateAction` gives its own message when `->count()` resolves below 1.
+>
 > **Date:** 2026-11-24.
 > **Context:** First implementation spec of [41](41-handler-terminal-and-agent-reuse.md) §4.6
 > (mode-scoped configuration objects) and the start of roadmap step 1 in
