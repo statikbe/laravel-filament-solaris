@@ -22,7 +22,12 @@ use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
+use Statikbe\FilamentSolaris\Generation\Inline;
+use Statikbe\FilamentSolaris\Generation\Queued;
+use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
@@ -467,14 +472,14 @@ class AiGenerateAction extends SolarisAction
         $generator = $this->makeFromScratchGenerator($userInput);
 
         if ($this->isQueued($userInput)) {
-            $generator->runQueued();
+            $generator->runQueued($this->queuedRunOptions());
             $this->sendQueuedStartedNotification();
 
             return;
         }
 
         try {
-            $generator->runInline();
+            $generator->runInline($this->inlineRunOptions($userInput, tracked: false));
         } catch (BatchGenerationException $e) {
             $previous = $e->getPrevious();
 
@@ -503,16 +508,13 @@ class AiGenerateAction extends SolarisAction
             ->except($this->exceptColumns)
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
-            ->count((int) $this->evaluate($this->recordCount, ['userInput' => $userInput]))
-            ->createRecords()
+            ->inputRows(Rows::generate((int) $this->evaluate($this->recordCount, ['userInput' => $userInput]))->userInput($userInput))
+            ->resultsTo(Create::records())
             ->prompt($this->wrapFromScratchInstruction())
-            ->userInput($userInput)
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())
             ->options($this->resolveGenerationOptions())
             ->attachments($attachments)
-            ->onCompletion($this->resolveCompletionHandlers())
-            ->withFailureReport($this->resolveAttachFailureReport())
             ->forLivewire($this->getLivewire())
             ->forUser(auth()->user());
 
@@ -525,6 +527,24 @@ class AiGenerateAction extends SolarisAction
         }
 
         return $generator;
+    }
+
+    /**
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function inlineRunOptions(array $userInput, bool $tracked): Inline
+    {
+        return Inline::make()
+            ->track($tracked && $this->isTracked($userInput))
+            ->onCompletion($this->resolveCompletionHandlers())
+            ->failureReport($this->resolveAttachFailureReport());
+    }
+
+    protected function queuedRunOptions(): Queued
+    {
+        return Queued::make()
+            ->onCompletion($this->resolveCompletionHandlers())
+            ->failureReport($this->resolveAttachFailureReport());
     }
 
     /**
@@ -893,13 +913,13 @@ class AiGenerateAction extends SolarisAction
         $generator = $this->makeBatchGenerator($userInput);
 
         if ($this->isQueued($userInput)) {
-            $generator->runQueued();
+            $generator->runQueued($this->queuedRunOptions());
             $this->sendQueuedStartedNotification();
 
             return;
         }
 
-        $generator->runInline();
+        $generator->runInline($this->inlineRunOptions($userInput, tracked: true));
     }
 
     /**
@@ -921,24 +941,20 @@ class AiGenerateAction extends SolarisAction
             ->except($this->exceptColumns)
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
-            ->sourceRecords($this->resolveRecordsSource($userInput))
+            ->inputRows(
+                Rows::from($this->resolveRecordsSource($userInput))
+                    ->perCall($this->resolveBatchSize($userInput))
+                    ->context($this->promptContextColumns)
+                    ->userInput($userInput),
+            )
+            ->resultsTo($this->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records())
             ->prompt($this->wrapBatchInstruction())
-            ->promptContextColumns($this->promptContextColumns)
-            ->userInput($userInput)
-            ->batchSize($this->resolveBatchSize($userInput))
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())
             ->options($this->resolveGenerationOptions())
             ->attachments($attachments)
-            ->trackBatchRuns($this->isTracked($userInput))
-            ->onCompletion($this->resolveCompletionHandlers())
-            ->withFailureReport($this->resolveAttachFailureReport())
             ->forLivewire($this->getLivewire())
             ->forUser(auth()->user());
-
-        $this->writeTerminal === RecordWriter::UPDATE
-            ? $generator->updateRecords()
-            : $generator->createRecords();
 
         $this->applySanitizersTo($generator);
 

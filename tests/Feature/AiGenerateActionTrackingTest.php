@@ -72,14 +72,19 @@ it('persists a tracked run with failure + discard problems and fires events', fu
 it('stashes userInput + resolved completion handlers in run meta', function () {
     // The action wires onCompletion + userInput into the AiGenerator it builds;
     // the generator's createTrackedRun persists them into the run meta.
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+
     $action = AiGenerateAction::make('metaCheck')
         ->forModel(SeedCategory::class)
-        ->sourceRecords([['x' => 1]])
+        ->only(['name', 'slug'])
+        ->sourceRecords([['name' => 'A', 'slug' => 'a']])
+        ->prompt('Process rows.')
+        ->trackBatchRuns()
         ->createRecords()
         ->onCompletion(RecordingHandler::class);
 
-    $generator = (new ReflectionMethod($action, 'makeBatchGenerator'))->invoke($action, ['focus' => 'seo']);
-    $run = (new ReflectionMethod($generator, 'createTrackedRun'))->invoke($generator, 1);
+    (new ReflectionMethod($action, 'executeRecordsLoop'))->invoke($action, ['focus' => 'seo']);
+    $run = SolarisBatchRun::sole();
 
     expect($run->meta['userInput'])->toBe(['focus' => 'seo'])
         ->and($run->meta['completionHandlers'])->toBe([RecordingHandler::class]);
