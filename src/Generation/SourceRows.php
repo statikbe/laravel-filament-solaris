@@ -2,6 +2,8 @@
 
 namespace Statikbe\FilamentSolaris\Generation;
 
+use InvalidArgumentException;
+
 final class SourceRows extends Rows
 {
     protected int $perCall = 10;
@@ -16,6 +18,10 @@ final class SourceRows extends Rows
 
     public function perCall(int $n = 10): static
     {
+        if ($n < 1) {
+            throw new InvalidArgumentException('AiGenerator: Rows::from()->perCall() needs at least 1.');
+        }
+
         $this->perCall = $n;
 
         return $this;

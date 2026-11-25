@@ -142,6 +142,12 @@ class AiGenerator
 
     protected bool $attachFailureReport = true;
 
+    /** Set by {@see inputRows()}; kept only to reject a second call. */
+    protected ?Rows $inputRows = null;
+
+    /** Set by {@see resultsTo()}; kept only to reject a second call. */
+    protected Create|Update|null $destination = null;
+
     /** @var ?Closure(array<int, array<string, mixed>|Model>): BatchResponse */
     protected ?Closure $responseGeneratorOverride = null;
 
@@ -264,6 +270,48 @@ class AiGenerator
     {
         $this->hasUser = true;
         $this->user = $user;
+
+        return $this;
+    }
+
+    // ── Run API: what goes in, where results go ──────────────────
+
+    /**
+     * The rows of a run: {@see Rows::from()} rows to enrich, or {@see Rows::generate()}
+     * rows to invent. Needs {@see resultsTo()}.
+     */
+    public function inputRows(Rows $rows): static
+    {
+        if ($this->inputRows !== null) {
+            throw new InvalidArgumentException('AiGenerator: a run has one set of input rows; ->inputRows() was already called.');
+        }
+
+        $this->inputRows = $rows;
+        $this->userInput = $rows->getUserInput();
+
+        if ($rows instanceof SourceRows) {
+            $this->sourceRecords = $rows->getSource();
+            $this->batchSize = $rows->getPerCall();
+            $this->promptContextColumns = $rows->getContext();
+        } elseif ($rows instanceof GeneratedRows) {
+            $this->recordCount = $rows->getCount();
+        }
+
+        return $this;
+    }
+
+    /**
+     * Where the run's results go: {@see Create::records()} or {@see Update::records()}.
+     * Without {@see inputRows()}, Create generates one record from scratch.
+     */
+    public function resultsTo(Create|Update $destination): static
+    {
+        if ($this->destination !== null) {
+            throw new InvalidArgumentException('AiGenerator: a run has one results destination; ->resultsTo() was already called.');
+        }
+
+        $this->destination = $destination;
+        $this->writeTerminal = $destination instanceof Update ? RecordWriter::UPDATE : RecordWriter::CREATE;
 
         return $this;
     }
@@ -484,9 +532,19 @@ class AiGenerator
 
     // ── Terminals ────────────────────────────────────────────────
 
-    public function runInline(): GenerationResult|BatchSummary
+    /**
+     * Run in this process. Without {@see resultsTo()} this is a single call (pass no
+     * options); with it, a batch run configured by the optional {@see Inline} options.
+     */
+    public function runInline(?Inline $options = null): GenerationResult|BatchSummary
     {
-        $this->guardConversationalBatch();
+        $this->validateRun(queued: false, options: $options);
+
+        if ($options !== null) {
+            $this->tracked = $options->isTracked();
+            $this->completionHandlers = $options->getCompletionHandlers();
+            $this->attachFailureReport = $options->attachesFailureReport();
+        }
 
         if ($this->writeTerminal !== null) {
             return $this->runBatch();
@@ -499,18 +557,15 @@ class AiGenerator
      * Dispatch the run to the queue (a Bus::batch of per-chunk jobs) and return the
      * persisted {@see SolarisBatchRun} handle — the outcome arrives later via events
      * + completion handlers. Always tracks (the run row aggregates per-chunk
-     * outcomes). Records-loop vs from-scratch is inferred from ->sourceRecords().
+     * outcomes). Records-loop vs from-scratch is inferred from the input rows.
      */
-    public function runQueued(): SolarisBatchRun
+    public function runQueued(?Queued $options = null): SolarisBatchRun
     {
-        $this->guardConversationalBatch();
+        $this->validateRun(queued: true, options: $options);
 
-        if ($this->writeTerminal === null) {
-            throw new RuntimeException('AiGenerator ->runQueued() requires a write terminal (->createRecords()/->updateRecords()); a closure/handler cannot be queued.');
-        }
-
-        if ($this->modelClass === null) {
-            throw new RuntimeException('AiGenerator ->runQueued() requires ->forModel().');
+        if ($options !== null) {
+            $this->completionHandlers = $options->getCompletionHandlers();
+            $this->attachFailureReport = $options->attachesFailureReport();
         }
 
         if ($this->resolveSanitizers()?->isSerializable() === false) {
@@ -821,25 +876,59 @@ class AiGenerator
         );
     }
 
-    protected function guardConversationalBatch(): void
+    /**
+     * Spec 50 run validation, before any AI call. First match wins, in this order:
+     * 8 conversational batch, 7 both schemas, 3 rows without destination,
+     * 4 destination without forModel(), 5 update without source rows,
+     * 10 Inline options on a single call, 9 queued without a destination.
+     * Rules 1–2 (a second resultsTo()/inputRows()) throw at the setter.
+     */
+    protected function validateRun(bool $queued, Inline|Queued|null $options): void
     {
-        if ($this->conversational && ($this->writeTerminal !== null || $this->sourceRecords !== null)) {
-            throw new InvalidArgumentException('conversational() is only supported on a single call, not on a batch run.');
+        $hasDestination = $this->writeTerminal !== null;
+
+        if ($this->conversational && ($hasDestination || $this->sourceRecords !== null || $this->inputRows !== null)) {
+            throw new InvalidArgumentException('AiGenerator: ->conversational() is only supported on a single call, not on a batch run. Remove ->inputRows() / ->resultsTo(), or ->conversational().');
+        }
+
+        // Every mode, except a batch run built with the flat createRecords()/updateRecords()
+        // setters, whose path still ignores ->schema() (pinned until those setters go).
+        $flatBatchSetters = $hasDestination && $this->destination === null;
+
+        if ($this->schemaResolver !== null && $this->modelClass !== null && ! $flatBatchSetters) {
+            throw new InvalidArgumentException('AiGenerator: ->forModel() and ->schema() both define the response schema; use one.');
+        }
+
+        if ($this->inputRows !== null && ! $hasDestination) {
+            throw new InvalidArgumentException('AiGenerator: ->inputRows() needs ->resultsTo(); rows have nowhere to go.');
+        }
+
+        if ($hasDestination && $this->modelClass === null) {
+            throw new InvalidArgumentException('AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().');
+        }
+
+        if ($this->writeTerminal === RecordWriter::UPDATE && $this->sourceRecords === null) {
+            throw new InvalidArgumentException('AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.');
+        }
+
+        if (! $queued && $options !== null && ! $hasDestination) {
+            throw new InvalidArgumentException('AiGenerator: run options (Inline) only apply to a run with ->resultsTo(); this is a single call.');
+        }
+
+        if ($queued && ! $hasDestination) {
+            throw new InvalidArgumentException('AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records()); a single call cannot be queued.');
         }
     }
 
     /**
      * The single-call response schema: an explicit ->schema() closure, or one derived
-     * from ->forModel() (+ only/except/hints/enums). Defining both is ambiguous.
+     * from ->forModel() (+ only/except/hints/enums). Defining both is rejected
+     * up front by {@see validateRun()}.
      *
      * @return (Closure(JsonSchemaTypeFactory): array<string, Type>)|null
      */
     protected function resolveSingleCallSchemaResolver(): ?Closure
     {
-        if ($this->schemaResolver !== null && $this->modelClass !== null) {
-            throw new InvalidArgumentException('AiGenerator: ->forModel() and ->schema() both define the response schema; use one.');
-        }
-
         if ($this->schemaResolver !== null) {
             return $this->schemaResolver;
         }

@@ -107,3 +107,7 @@ it('carries Queued completion handlers and failure report', function () {
     expect($queued->getCompletionHandlers())->toBe(['A'])
         ->and($queued->attachesFailureReport())->toBeFalse();
 });
+
+it('rejects a perCall below 1', function () {
+    Rows::from([])->perCall(0);
+})->throws(InvalidArgumentException::class, 'AiGenerator: Rows::from()->perCall() needs at least 1.');
