@@ -683,3 +683,31 @@ it('writeAll uses the record position, not the echoed identifier, for run-wide t
     ])
         ->and($outcome->succeeded)->toBe(2);
 });
+
+it('hands rows to a run-wide terminal in input order, not the AI response order', function () {
+    $terminal = recordingTerminal(runWide: true);
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => BatchResponse::fromArray(['records' => [['_index' => 1, 'name' => 'B'], ['_index' => 0, 'name' => 'A']], 'failed' => []]),
+        terminal: $terminal,
+        sink: new InMemoryBatchSink,
+    );
+
+    $processor->process([['x' => 0], ['x' => 1]], 2);
+
+    expect(array_column($terminal->writes, 0))->toBe([0, 1]);
+});
+
+it('keeps the AI response order for write terminals', function () {
+    $terminal = recordingTerminal();
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => BatchResponse::fromArray(['records' => [['_index' => 1, 'name' => 'B'], ['_index' => 0, 'name' => 'A']], 'failed' => []]),
+        terminal: $terminal,
+        sink: new InMemoryBatchSink,
+    );
+
+    $processor->process([['x' => 0], ['x' => 1]], 2);
+
+    expect(array_column($terminal->writes, 0))->toBe([1, 0]);
+});

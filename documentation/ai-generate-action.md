@@ -38,7 +38,7 @@ AiGenerateAction::make('build-taxonomy')
 
 Use `->forModel()` to derive the output schema automatically from an Eloquent model's database columns. The action introspects the table, honours `$fillable`/`$guarded`, and maps column types to JSON schema types. In `forModel` mode the `->handleUsing()` closure receives a `BatchResponse $data` — read the generated rows from `$data->records` and any AI-reported failures from `$data->failed`. (For the common "just persist them" case, prefer the `->createRecords()` terminal below, which writes for you.)
 
-> **Handler output is raw.** `->sanitize()` / `->sanitizeField()` apply on the write-back paths (`->createRecords()` / `->updateRecords()`) only. A `->handleUsing()` closure always receives the model's output untouched — so it can keep the original answer (e.g. as an audit record) — and must sanitize whatever it renders or stores as HTML itself.
+> **Single-call handler output is raw.** `->sanitize()` / `->sanitizeField()` apply on the write-back paths (`->createRecords()` / `->updateRecords()`) and to per-row / per-chunk handlers (`RowResult::$output` arrives already sanitized, see [Per-row handlers](#per-row-handlers-handleusing--handlechunkusing-with--sourcerecords)). A single-call `->handleUsing()` closure (no `->sourceRecords()`) always receives the model's output untouched — so it can keep the original answer (e.g. as an audit record) — and must sanitize whatever it renders or stores as HTML itself.
 
 ```php
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
@@ -109,7 +109,7 @@ Beyond the basic seed-from-scratch pattern, `AiGenerateAction` can iterate over 
 | `->createRecords()` | **Seed** — generate N records from scratch | **Import** — transform rows into model records |
 | `->updateRecords()` | invalid (deferred — see `specs/24-userinput-on-aigenerateaction.md`) | **Enrich** — update existing models in place |
 
-**Mutual exclusivity:** exactly one of `->handleUsing()`, `->createRecords()`, or `->updateRecords()` is required. Providing more than one, or none, throws a `RuntimeException` at call time.
+**Mutual exclusivity:** exactly one of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, or `->updateRecords()` is required. Providing more than one, or none, throws a `RuntimeException` at call time.
 
 **`->forModel()` is required** for both terminal methods — the schema is always model-derived.
 
@@ -208,7 +208,7 @@ Failures are surfaced two ways, layered for different audiences:
 1. **Logged** (dev) — the full manifest is written via `Log::warning(...)` whenever any row fails, so failures are never silently dropped, independent of which completion handlers are registered. Toggle with `failure_logging.enabled` (default `true`, or the `FILAMENT_SOLARIS_FAILURE_LOGGING` env var) and route to a dedicated log with `failure_logging.channel`.
 2. **Completion handlers** (app + user) — see the next section. The default handler turns the run into a user-facing summary notification; register your own to take ownership.
 
-> **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed AI call or a throwing `->handleUsing()` handler. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
+> **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed AI call or a throwing *single-call* `->handleUsing()` handler. A throwing per-row or per-chunk handler is an expected per-row outcome: the row is recorded as failed (`handler error: …`) and not `report()`ed. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
 
 ### Write hooks: `->afterWritten()` / `->afterChunkWritten()`
 
@@ -302,6 +302,8 @@ takes `$rows` and `$userInput`. A class-string must implement `RowHandler` / `Ch
 and is the only kind `->queued()` accepts. `->handleChunkUsing()` needs `->sourceRecords()`, and a
 class-string `->handleUsing()` needs it too.
 
+> **Migrating:** with `->sourceRecords()`, `->handleUsing()` now runs per row and receives a `RowResult` (via `$result`, `$output`, `$source`, …). A closure written for the single call, e.g. typed `BatchResponse $data`, will not resolve per row.
+
 What a `RowResult` holds, handler errors becoming failed rows, and run-wide failure identifiers
 are those of [`Handle` destinations](ai-generator.md#send-results-to-your-code-handleusing--handlebulk).
 A custom `->outputSchema()` works in batched mode. The handler setters are mutually exclusive with
@@ -330,7 +332,7 @@ What happens on `->queued()`:
 **Requirements & limits:**
 
 - Your queue must support **batching** — `->queued()` uses `Bus::batch`, which needs Laravel's `job_batches` table (`php artisan queue:batches-table` if it isn't already in your migrations) and a batch-capable queue connection. The package ships no migration for this; it's the standard Laravel batch requirement.
-- Requires `->forModel()` **and** `->createRecords()`/`->updateRecords()`. `->handleUsing()` and a custom `->outputSchema()` run a closure at completion that cannot cross the serialization boundary, so they stay inline-only — `->queued()` with either throws.
+- Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler (`->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)`) with `->sourceRecords()`; a custom `->outputSchema()` is fine with a class handler. A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws.
 - Queued mode **always persists a run** (the run row is how per-chunk outcomes are aggregated across jobs), regardless of `->trackBatchRuns()`.
 - **Retries:** each `ProcessChunkJob` runs with `tries = 1`. `createRecords` is **not** idempotent — a retried chunk would re-create rows — so retries are off by default. `updateRecords` (update-by-primary-key) is naturally retry-safe.
 - **Source serialization:** `updateRecords` rows travel as their primary key and are re-fetched fresh on the worker (so the write hits current DB state; a row deleted mid-run becomes a recorded failure). Array/`createRecords` rows travel as plain-array snapshots.
@@ -439,8 +441,10 @@ The action validates its configuration at call time and throws a `RuntimeExcepti
 
 - Neither `->outputSchema()` nor `->forModel()` is provided.
 - Both `->outputSchema()` and `->forModel()` are provided at once.
-- None of `->handleUsing()`, `->createRecords()`, or `->updateRecords()` is set.
-- More than one of `->handleUsing()`, `->createRecords()`, `->updateRecords()` is set.
+- None of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, or `->updateRecords()` is set.
+- More than one of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, `->updateRecords()` is set.
+- A class-string `->handleUsing()` is used without `->sourceRecords()` ("needs ->sourceRecords(); a single call takes a Closure").
+- `->handleChunkUsing()` is used without `->sourceRecords()`.
 - `->createRecords()` or `->updateRecords()` is used without `->forModel()`.
 - `->updateRecords()` is used without `->sourceRecords()`.
 

@@ -56,8 +56,11 @@ final class BatchProcessor
         $identifierKey = $this->identifierKey;
 
         $lookup = [];
+        $positions = [];
         foreach ($batch as $index => $row) {
-            $lookup[(string) $this->identifierFor($index, $row)] = $row;
+            $key = (string) $this->identifierFor($index, $row);
+            $lookup[$key] = $row;
+            $positions[$key] = $index;
         }
 
         $discarded = [];
@@ -87,8 +90,15 @@ final class BatchProcessor
             $attrs = $outputRecord;
             unset($attrs[$identifierKey]);
 
-            $matched[] = [$this->runWideIdentifier($id, $offset), $row, $attrs, $row];
+            $matched[$positions[$key]] = [$this->runWideIdentifier($id, $offset), $row, $attrs, $row];
         }
+
+        // Run-wide terminals (handlers) see rows in input order; write terminals keep
+        // the AI response's order.
+        if ($this->terminal->usesRunWideIdentifiers()) {
+            ksort($matched);
+        }
+        $matched = array_values($matched);
 
         [$succeeded, $failures, $hookErrors] = $this->writeRows($matched);
 

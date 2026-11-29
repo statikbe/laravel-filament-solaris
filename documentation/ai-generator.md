@@ -149,7 +149,7 @@ $run = $generator->runQueued(
 );
 ```
 
-Queued runs need a `Create` / `Update` destination, and a closure sanitizer cannot be
+Queued runs need a `Create` / `Update` destination or a `Handle` destination with a class handler, and a closure sanitizer cannot be
 serialised to the worker: use a `Sanitizer` class instead.
 
 ### Act on what was written: `afterWritten()` / `afterChunkWritten()`
@@ -282,8 +282,8 @@ processed.
 
 ### Mistakes that throw
 
-All are `InvalidArgumentException`s, except the closure-handler one (a `RuntimeException`), thrown before any AI call (the first two, plus `perCall()` /
-`Rows::generate()` below 1, at the setter or construction itself):
+All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
+`Rows::generate()` below 1 and the `Handle::using()` / `Handle::bulk()` class validation, at the setter or construction itself):
 
 - `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.
 - `inputRows()` without `resultsTo()`: the rows have nowhere to go.
@@ -294,7 +294,7 @@ All are `InvalidArgumentException`s, except the closure-handler one (a `RuntimeE
 - `runInline(Inline::make())` on a single call (no `resultsTo()`).
 - `runQueued()` without a `Create` / `Update` / `Handle` destination.
 - `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
-- `runQueued()` with a closure handler (a `RuntimeException`, not an `InvalidArgumentException`).
+- `runQueued()` with a closure sanitizer, closure write hook or closure handler (a `RuntimeException`, not an `InvalidArgumentException`).
 - `perCall()` or `Rows::generate()` below 1.
 
 ### Upgrading from the flat setters
