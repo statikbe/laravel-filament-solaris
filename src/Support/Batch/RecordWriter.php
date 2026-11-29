@@ -2,8 +2,11 @@
 
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use RuntimeException;
+use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
+use Statikbe\FilamentSolaris\Contracts\AfterWritten;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 
 /**
@@ -12,7 +15,10 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * either the live Eloquent instance (inline path) or a re-fetched model keyed by
  * its primary key (queued worker path, where the descriptor is a plain array).
  *
- * Reused by the inline batch path and the queued worker.
+ * Reused by the inline batch path and the queued worker. Also runs the
+ * destination's afterWritten / afterChunkWritten hooks (a Closure, or a class
+ * resolved from the container); the BatchProcessor turns their throws into
+ * hook errors.
  */
 class RecordWriter implements RowTerminal
 {
@@ -23,11 +29,15 @@ class RecordWriter implements RowTerminal
     /**
      * @param  class-string<Model>  $modelClass
      * @param  self::CREATE|self::UPDATE  $terminal
+     * @param  class-string<AfterWritten>|Closure(WrittenRecord): void|null  $afterWritten
+     * @param  class-string<AfterChunkWritten>|Closure(array<int, WrittenRecord>): void|null  $afterChunkWritten
      */
     public function __construct(
         private string $modelClass,
         private string $terminal,
         private ?SanitizerExecutor $sanitizers = null,
+        private string|Closure|null $afterWritten = null,
+        private string|Closure|null $afterChunkWritten = null,
     ) {}
 
     /**
@@ -40,10 +50,25 @@ class RecordWriter implements RowTerminal
         return new WrittenRecord($identifier, $this->write($input ?? [], $attrs), $input);
     }
 
-    public function afterRow(mixed $produced): void {}
+    /** @param  WrittenRecord  $produced */
+    public function afterRow(mixed $produced): void
+    {
+        if ($this->afterWritten instanceof Closure) {
+            ($this->afterWritten)($produced);
+        } elseif ($this->afterWritten !== null) {
+            app($this->afterWritten)->handle($produced);
+        }
+    }
 
-    /** @param  array<int, mixed>  $produced */
-    public function afterChunk(array $produced): void {}
+    /** @param  array<int, WrittenRecord>  $produced */
+    public function afterChunk(array $produced): void
+    {
+        if ($this->afterChunkWritten instanceof Closure) {
+            ($this->afterChunkWritten)($produced);
+        } elseif ($this->afterChunkWritten !== null) {
+            app($this->afterChunkWritten)->handle($produced);
+        }
+    }
 
     /**
      * Create or update the record and return the written model: the created

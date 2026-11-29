@@ -2,6 +2,8 @@
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Log;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
@@ -15,7 +17,7 @@ beforeEach(function () {
     RecordingHandler::$received = [];
 });
 
-function runInline(InlineRunner $runner, array $responses, array &$written, ?SolarisBatchRun $run = null, array $handlers = []): BatchSummary
+function runInline(InlineRunner $runner, array $responses, array &$written, ?SolarisBatchRun $run = null, array $handlers = [], ?Closure $afterRow = null): BatchSummary
 {
     $i = 0;
 
@@ -29,9 +31,9 @@ function runInline(InlineRunner $runner, array $responses, array &$written, ?Sol
         },
         terminal: new class(function (array $attrs) use (&$written): void {
             $written[] = $attrs;
-        }) implements RowTerminal
+        }, $afterRow ?? function (): void {}) implements RowTerminal
         {
-            public function __construct(private Closure $record) {}
+            public function __construct(private Closure $record, private Closure $afterRow) {}
 
             public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): mixed
             {
@@ -40,7 +42,10 @@ function runInline(InlineRunner $runner, array $responses, array &$written, ?Sol
                 return null;
             }
 
-            public function afterRow(mixed $produced): void {}
+            public function afterRow(mixed $produced): void
+            {
+                ($this->afterRow)($produced);
+            }
 
             public function afterChunk(array $produced): void {}
         },
@@ -112,4 +117,44 @@ it('marks a tracked run completed and fires SolarisBatchCompleted', function () 
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
     }
+});
+
+it('counts hook errors on the summary and logs them in the failure manifest', function () {
+    Exceptions::fake();
+    Log::spy();
+    $written = [];
+
+    $summary = runInline(new InlineRunner, [[
+        'records' => [['_index' => 0, 'name' => 'AA'], ['_index' => 1, 'name' => 'BB']],
+        'failed' => [],
+    ]], $written, afterRow: function (): void {
+        throw new RuntimeException('row hook boom');
+    });
+
+    expect($summary->succeeded)->toBe(2)
+        ->and($summary->failed)->toBe(0)
+        ->and($summary->hookErrors)->toBe(2);
+
+    Exceptions::assertReported(RuntimeException::class);
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message, array $context = []) => ($context['failures'] ?? null) === []
+            && count($context['hook_errors'] ?? []) === 2
+            && $context['hook_errors'][0] === ['identifier' => 0, 'reason' => 'row hook error: row hook boom', 'input' => ['name' => 'A']])
+        ->once();
+});
+
+it('does not add hook_errors to the manifest when there are none', function () {
+    Log::spy();
+    $written = [];
+
+    $summary = runInline(new InlineRunner, [[
+        'records' => [['_index' => 0, 'name' => 'AA']],
+        'failed' => [],
+    ]], $written);
+
+    expect($summary->hookErrors)->toBe(0);
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message, array $context = []) => array_key_exists('failures', $context)
+            && ! array_key_exists('hook_errors', $context))
+        ->once();
 });

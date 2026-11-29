@@ -11,9 +11,11 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
+use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\HookError;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
@@ -48,14 +50,69 @@ final class InlineRunner
         array $completionHandlers,
         array $userInput,
     ): BatchSummary {
-        $collector = new InMemoryBatchSink;
-        $sink = $run === null
-            ? $collector
-            : new CompositeBatchSink([$collector, new DatabaseBatchSink($run->id)]);
+        [$collector, $sink] = $this->sinks($run);
+
+        (new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink))->process($rows, $batchSize);
+
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
+    }
+
+    /**
+     * Seed-from-scratch create: one structured call (`$generateResponse([])`) whose
+     * records are all written through the terminal — no reconciliation, there are
+     * no input rows to match against — recorded into the same sinks as {@see run()}.
+     *
+     * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generateResponse
+     * @param  array<int, class-string>  $completionHandlers
+     * @param  array<string, mixed>  $userInput
+     */
+    public function runFromScratch(
+        string $actionName,
+        string $identifierKey,
+        Closure $generateResponse,
+        RowTerminal $terminal,
+        ?SolarisBatchRun $run,
+        array $completionHandlers,
+        array $userInput,
+    ): BatchSummary {
+        [$collector, $sink] = $this->sinks($run);
 
         $processor = new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink);
-        $processor->process($rows, $batchSize);
+        $sink->record($processor->writeAll($generateResponse([])));
 
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
+    }
+
+    /**
+     * The in-memory collector the summary is read from, and the sink outcomes are
+     * recorded into (the collector, plus a DatabaseBatchSink for a tracked run).
+     *
+     * @return array{0: InMemoryBatchSink, 1: BatchSink}
+     */
+    private function sinks(?SolarisBatchRun $run): array
+    {
+        $collector = new InMemoryBatchSink;
+
+        return [
+            $collector,
+            $run === null ? $collector : new CompositeBatchSink([$collector, new DatabaseBatchSink($run->id)]),
+        ];
+    }
+
+    /**
+     * Close out a run whose outcomes were recorded into `$collector`: log discarded
+     * output, complete + announce a tracked run, then finalize.
+     *
+     * @param  array<int, class-string>  $completionHandlers
+     * @param  array<string, mixed>  $userInput
+     */
+    private function complete(
+        string $actionName,
+        InMemoryBatchSink $collector,
+        ?SolarisBatchRun $run,
+        array $completionHandlers,
+        array $userInput,
+    ): BatchSummary {
         foreach ($collector->discarded() as $drop) {
             $this->logToFailureChannel($drop->reason);
         }
@@ -79,16 +136,17 @@ final class InlineRunner
             );
         }
 
-        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers);
+        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers, $collector->hookErrors());
     }
 
     /**
-     * Close out a run: log any failures, then run the completion handlers against
-     * a path-agnostic summary. Shared with the single-call (no-processor) path.
+     * Close out a run: log any failures and hook errors, then run the completion
+     * handlers against a path-agnostic summary.
      *
      * @param  array<int, FailedRecord>  $failures
      * @param  array<string, mixed>  $userInput
      * @param  array<int, class-string>  $completionHandlers
+     * @param  array<int, HookError>  $hookErrors
      */
     public function finalize(
         string $actionName,
@@ -98,9 +156,10 @@ final class InlineRunner
         array $userInput,
         ?SolarisBatchRun $run,
         array $completionHandlers,
+        array $hookErrors = [],
     ): BatchSummary {
-        if ($failures !== []) {
-            $this->reportFailures($actionName, $failures);
+        if ($failures !== [] || $hookErrors !== []) {
+            $this->reportFailures($actionName, $failures, $hookErrors);
         }
 
         $summary = new BatchSummary(
@@ -112,6 +171,7 @@ final class InlineRunner
             status: $run === null ? BatchRunStatus::Completed : $run->status,
             queued: false,
             userInput: $userInput,
+            hookErrors: count($hookErrors),
         );
 
         (new CompletionHandlerRunner)->run($completionHandlers, $summary);
@@ -120,25 +180,33 @@ final class InlineRunner
     }
 
     /**
-     * Log the failure manifest so failures are never silently dropped, regardless
-     * of which completion handlers are registered. Models are reduced to their
-     * key to keep the log readable.
+     * Log the failure manifest so failures (and hook errors) are never silently
+     * dropped, regardless of which completion handlers are registered. Models are
+     * reduced to their key to keep the log readable.
      *
      * @param  array<int, FailedRecord>  $failures
+     * @param  array<int, HookError>  $hookErrors
      */
-    private function reportFailures(string $actionName, array $failures): void
+    private function reportFailures(string $actionName, array $failures, array $hookErrors): void
     {
-        $this->logToFailureChannel(
-            'AiGenerateAction: '.count($failures).' record(s) failed during a batched run.',
-            [
-                'action' => $actionName,
-                'failures' => array_map(fn (FailedRecord $f): array => [
-                    'identifier' => $f->identifier,
-                    'reason' => $f->reason,
-                    'input' => $f->input instanceof Model ? $f->input->getKey() : $f->input,
-                ], $failures),
-            ],
-        );
+        $describe = fn (FailedRecord|HookError $problem): array => [
+            'identifier' => $problem->identifier,
+            'reason' => $problem->reason,
+            'input' => $problem->input instanceof Model ? $problem->input->getKey() : $problem->input,
+        ];
+
+        $message = 'AiGenerateAction: '.count($failures).' record(s) failed during a batched run.';
+        $context = [
+            'action' => $actionName,
+            'failures' => array_map($describe, $failures),
+        ];
+
+        if ($hookErrors !== []) {
+            $message .= ' '.count($hookErrors).' write hook error(s).';
+            $context['hook_errors'] = array_map($describe, $hookErrors);
+        }
+
+        $this->logToFailureChannel($message, $context);
     }
 
     /**

@@ -10,6 +10,9 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
  * every BatchCompletionHandler. Carries COUNTS, not the failure rows — a handler
  * that wants failure detail queries solaris_batch_problems by runId (so it never
  * holds a large run's failures in memory; detail therefore needs a persisted run).
+ *
+ * `hookErrors` counts afterWritten / afterChunkWritten hook throws; those rows are
+ * already in `succeeded`, so `total()` does not add them.
  */
 final readonly class BatchSummary
 {
@@ -25,6 +28,7 @@ final readonly class BatchSummary
         public BatchRunStatus $status,
         public bool $queued,
         public array $userInput = [],
+        public int $hookErrors = 0,
     ) {}
 
     public function total(): int

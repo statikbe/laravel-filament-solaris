@@ -21,8 +21,6 @@ use LogicException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
-use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
-use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -35,7 +33,6 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
-use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
@@ -625,7 +622,7 @@ class AiGenerator
             return $this->runFromScratch();
         }
 
-        $writer = new RecordWriter($this->modelClass, $this->writeTerminal(), $this->resolveSanitizers());
+        $writer = $this->buildRecordWriter();
 
         $run = $this->isTracked()
             ? $this->createTrackedRun(is_countable($rows) ? count($rows) : null)
@@ -646,54 +643,37 @@ class AiGenerator
 
     /**
      * Seed-from-scratch create: one structured call returning records[]/failed[],
-     * write every returned record, capture per-row write errors, and finalize to a
-     * BatchSummary. No reconciliation — there are no input rows to match against.
+     * write every returned record (with the destination's hooks), capture per-row
+     * write errors, and finalize to a BatchSummary.
      */
     protected function runFromScratch(): BatchSummary
     {
-        $modelClass = $this->modelClass;
-        $identifierKey = $this->resolveIdentifierKey();
-        $writer = new RecordWriter($modelClass, $this->writeTerminal(), $this->resolveSanitizers());
-
         // total is unknown until the model answers (no input rows to count).
         $run = $this->isTracked() ? $this->createTrackedRun(null) : null;
 
-        $generate = $this->responseGeneratorOverride ?? $this->buildFromScratchResponseGenerator();
-        $response = $generate([]);
+        return (new InlineRunner)->runFromScratch(
+            actionName: $this->sourceName,
+            identifierKey: $this->resolveIdentifierKey(),
+            generateResponse: $this->responseGeneratorOverride ?? $this->buildFromScratchResponseGenerator(),
+            terminal: $this->buildRecordWriter(),
+            run: $run,
+            completionHandlers: $this->completionHandlers(),
+            userInput: $this->resolveUserInput(),
+        );
+    }
 
-        $succeeded = 0;
-        $failures = $response->failed;
-
-        foreach ($response->records as $index => $record) {
-            $attrs = $record;
-            unset($attrs[$identifierKey]);
-
-            try {
-                $writer->write($record, $attrs);
-                $succeeded++;
-            } catch (\Throwable $e) {
-                // Expected per-row data failure — captured, not report()ed.
-                $failures[] = new FailedRecord(
-                    identifier: $record[$identifierKey] ?? $index,
-                    reason: 'write error: '.$e->getMessage(),
-                    input: $record,
-                );
-            }
-        }
-
-        if ($run !== null) {
-            $run->markCompleted();
-            SolarisBatchCompleted::dispatch($run->id, $this->sourceName, $succeeded, count($failures), 0, BatchRunStatus::Completed);
-        }
-
-        return (new InlineRunner)->finalize(
-            $this->sourceName,
-            $succeeded,
-            $failures,
-            0,
-            $this->resolveUserInput(),
-            $run,
-            $this->completionHandlers(),
+    /**
+     * The write-back terminal for this run, carrying the destination's hooks
+     * (read at run time, like the other destination values).
+     */
+    protected function buildRecordWriter(): RecordWriter
+    {
+        return new RecordWriter(
+            $this->modelClass,
+            $this->writeTerminal(),
+            $this->resolveSanitizers(),
+            $this->destination?->getAfterWritten(),
+            $this->destination?->getAfterChunkWritten(),
         );
     }
 

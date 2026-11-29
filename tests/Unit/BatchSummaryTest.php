@@ -25,3 +25,17 @@ it('exposes completion counts, status and path flag', function () {
         ->and($s->userInput)->toBe(['focus' => 'seo'])
         ->and($s->total())->toBe(10);
 });
+
+it('defaults hookErrors to zero', function () {
+    $s = new BatchSummary(
+        actionName: 'demo',
+        runId: null,
+        succeeded: 1,
+        failed: 0,
+        discarded: 0,
+        status: BatchRunStatus::Completed,
+        queued: false,
+    );
+
+    expect($s->hookErrors)->toBe(0);
+});
