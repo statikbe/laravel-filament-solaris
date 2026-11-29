@@ -51,6 +51,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Breaking — dependencies
 
+- Requires Filament `^5.0` (was `^4.2||^5.0`); Filament 4 is no longer supported.
 - Requires `laravel/ai` `^1.4` (was `^0.11`). laravel/ai 1.x renamed the usage token fields: `$event->usage->promptTokens` / `completionTokens` are now `inputTokens` / `outputTokens`, and the cache / reasoning fields live on `TextUsage` (text calls) — update `SolarisResponseReceived` listeners. `SolarisPromptLogger::logUsage()` now logs `input_tokens` / `output_tokens`.
 
 ### Changed

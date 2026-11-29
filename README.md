@@ -7,7 +7,7 @@
 [![GitHub Code Style Action Status](https://img.shields.io/github/actions/workflow/status/statikbe/laravel-filament-solaris/fix-php-code-style-issues.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/statikbe/laravel-filament-solaris/actions?query=workflow%3A"Fix+PHP+code+style+issues"+branch%3Amain)
 [![Total Downloads](https://img.shields.io/packagist/dt/statikbe/laravel-filament-solaris.svg?style=flat-square)](https://packagist.org/packages/statikbe/laravel-filament-solaris)
 
-AI actions for Filament v4 & v5 — drop a button on any form to summarize, classify, translate, generate, transcribe, or create images, with the result written straight back into your fields. Powered by [laravel/ai](https://github.com/laravel/ai).
+AI actions for Filament v5 — drop a button on any form to summarize, classify, translate, generate, transcribe, or create images, with the result written straight back into your fields. Powered by [laravel/ai](https://github.com/laravel/ai).
 
 > “There are no answers, only choices.” ― Stanisław Lem, Solaris
 
@@ -68,7 +68,7 @@ For the full execution-pipeline and class-hierarchy diagrams, see [Architecture]
 ## Requirements
 
 - PHP `^8.3`
-- Filament `^4.2 || ^5.0`
+- Filament `^5.0`
 - [`laravel/ai`](https://github.com/laravel/ai) `^1.4` (configure at least one provider there first)
 - Laravel `^12.0 || ^13.0`
 
