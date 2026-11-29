@@ -6,7 +6,9 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\DiscardedOutput;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\HookError;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
     foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
@@ -91,4 +93,36 @@ it('cascades on a bulk whereKey delete too', function () {
     SolarisBatchRun::whereKey($run->id)->delete();
 
     expect(SolarisBatchProblem::count())->toBe(0);
+});
+
+it('persists hook errors as hook_error problem rows without incrementing counters', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'status' => BatchRunStatus::Processing]);
+
+    (new DatabaseBatchSink($run->id))->record(
+        new BatchOutcome(2, [], [], [new HookError(0, 'row hook error: x', ['a' => 1])])
+    );
+
+    $problem = SolarisBatchProblem::query()->where('batch_run_id', $run->id)->sole();
+    $run->refresh();
+
+    expect($problem->type)->toBe('hook_error')
+        ->and($problem->identifier)->toBe('0')
+        ->and($problem->reason)->toBe('row hook error: x')
+        ->and($run->succeeded)->toBe(2)
+        ->and($run->failed)->toBe(0)
+        ->and($run->discarded)->toBe(0);
+});
+
+it('encodes a model hook error input to its key', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'status' => BatchRunStatus::Processing]);
+    $model = new SeedCategory;
+    $model->id = 7;
+
+    (new DatabaseBatchSink($run->id))->record(
+        new BatchOutcome(1, [], [], [new HookError(7, 'boom', $model)])
+    );
+
+    $problem = SolarisBatchProblem::query()->where('batch_run_id', $run->id)->sole();
+
+    expect(json_decode($problem->getRawOriginal('input'), true))->toBe(['id' => 7]);
 });

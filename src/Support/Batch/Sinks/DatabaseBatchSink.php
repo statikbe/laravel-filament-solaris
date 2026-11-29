@@ -56,6 +56,19 @@ final class DatabaseBatchSink implements BatchSink
             }
         }
 
+        // Hook errors are informational: the write succeeded, so no counter moves.
+        foreach ($outcome->hookErrors as $hookError) {
+            $problems[] = [
+                'batch_run_id' => $this->runId,
+                'type' => 'hook_error',
+                'identifier' => $hookError->identifier === null ? null : (string) $hookError->identifier,
+                'reason' => $hookError->reason,
+                'input' => $this->encode($hookError->input),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
         if ($problems !== []) {
             SolarisBatchProblem::query()->insert($problems);
         }

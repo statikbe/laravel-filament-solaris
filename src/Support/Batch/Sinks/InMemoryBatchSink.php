@@ -6,6 +6,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\DiscardedOutput;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\HookError;
 
 final class InMemoryBatchSink implements BatchSink
 {
@@ -17,8 +18,12 @@ final class InMemoryBatchSink implements BatchSink
     /** @var array<int, DiscardedOutput> */
     protected array $discarded = [];
 
+    /** @var array<int, HookError> */
+    protected array $hookErrors = [];
+
     public function record(BatchOutcome $outcome): void
     {
+        $this->hookErrors = array_merge($this->hookErrors, $outcome->hookErrors);
         $this->succeeded += $outcome->succeeded;
         $this->failures = array_merge($this->failures, $outcome->failures);
         $this->discarded = array_merge($this->discarded, $outcome->discarded);
@@ -33,6 +38,12 @@ final class InMemoryBatchSink implements BatchSink
     public function failures(): array
     {
         return $this->failures;
+    }
+
+    /** @return array<int, HookError> */
+    public function hookErrors(): array
+    {
+        return $this->hookErrors;
     }
 
     /** @return array<int, DiscardedOutput> */
