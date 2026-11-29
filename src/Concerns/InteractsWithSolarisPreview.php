@@ -195,14 +195,21 @@ trait InteractsWithSolarisPreview
     /**
      * Clean up preview data when the action is unmounted.
      *
+     * The parameter is typed widely enough to be a valid override of both Filament
+     * signatures (`bool $canCancelParentActions = true` before 5.12,
+     * `bool|string|null $cancelParentActions = null` from 5.12), and the arguments
+     * are forwarded exactly as given: the meaning of `true` changed in 5.12 (from
+     * "may cancel parents" to "cancel all parents"), so an omitted argument must
+     * stay omitted for each version to apply its own default.
+     *
      * @internal Filament hook — invoked by the action lifecycle, not by user code.
      */
-    public function unmountAction(bool $canCancelParentActions = true): void
+    public function unmountAction(bool|string|null $cancelParentActions = null): void
     {
         $this->solarisPreviewData = null;
         $this->solarisPreviewSelected = null;
         $this->solarisRefinementAttachments = [];
 
-        parent::unmountAction($canCancelParentActions);
+        parent::unmountAction(...func_get_args());
     }
 }

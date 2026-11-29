@@ -4,6 +4,7 @@ use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\PreviewFormComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\PreviewUnmountProbe;
 
 beforeEach(function () {
     AiFormActionFake::reset();
@@ -171,6 +172,21 @@ it('does nothing when accepting with no preview data', function () {
     Livewire::test(PreviewFormComponent::class)
         ->call('solarisAcceptPreview')
         ->assertSet('solarisPreviewData', null);
+});
+
+it('forwards unmountAction arguments to the parent exactly as given', function () {
+    $component = new PreviewUnmountProbe;
+
+    $component->solarisPreviewData = ['summary' => 'x'];
+
+    $component->unmountAction();
+    $component->unmountAction(false);
+    $component->unmountAction('parentAction');
+
+    // No argument stays no argument, so each Filament version applies its own default
+    // (`true` before 5.12, `null` from 5.12, where `true` means "cancel all parents").
+    expect($component->forwarded)->toBe([[], [false], ['parentAction']])
+        ->and($component->solarisPreviewData)->toBeNull();
 });
 
 it('cleans up preview data on unmountAction', function () {
