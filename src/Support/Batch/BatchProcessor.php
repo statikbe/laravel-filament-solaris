@@ -113,15 +113,22 @@ final class BatchProcessor
      * From-scratch path (no input rows to reconcile against): write every
      * returned record with a null input, run the hooks, and carry the AI's
      * `failed[]` over. The caller records the returned outcome to its sink.
+     * A run-wide terminal gets each record's position in the response (there
+     * is no input to echo); write terminals keep the echoed identifier.
      */
     public function writeAll(BatchResponse $response): BatchOutcome
     {
+        $positional = $this->terminal->usesRunWideIdentifiers();
+
         $rows = [];
+        $position = 0;
         foreach ($response->records as $index => $record) {
             $attrs = $record;
             unset($attrs[$this->identifierKey]);
 
-            $rows[] = [$record[$this->identifierKey] ?? $index, null, $attrs, $record];
+            $identifier = $positional ? $position++ : ($record[$this->identifierKey] ?? $index);
+
+            $rows[] = [$identifier, null, $attrs, $record];
         }
 
         [$succeeded, $writeFailures, $hookErrors] = $this->writeRows($rows);

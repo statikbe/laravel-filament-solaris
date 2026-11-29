@@ -1,8 +1,10 @@
 <?php
 
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterChunkWritten;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterWritten;
+use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingChunkHandler;
 
 it('is constructible from scalars and survives php serialize() round-trip', function () {
     $config = new BatchRunConfig(
@@ -50,4 +52,40 @@ it('carries afterWritten / afterChunkWritten class-strings (default null) throug
         ->and($default->afterChunkWritten)->toBeNull()
         ->and($withHooks->afterWritten)->toBe(RecordingAfterWritten::class)
         ->and($withHooks->afterChunkWritten)->toBe(RecordingAfterChunkWritten::class);
+});
+
+it('carries the handler, custom schema and userInput (defaulted) through serialize()', function () {
+    $args = [
+        'actionName' => 'a', 'modelClass' => null, 'onlyColumns' => [], 'exceptColumns' => [],
+        'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => null,
+        'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
+        'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+    ];
+
+    $default = new BatchRunConfig(...$args);
+
+    $factory = new JsonSchemaTypeFactory;
+    $schema = [
+        'verdict' => $factory->string()->required(),
+        'score' => $factory->integer()->min(0)->max(10),
+    ];
+
+    $restored = unserialize(serialize(new BatchRunConfig(
+        ...$args,
+        handler: RecordingChunkHandler::class,
+        handlerPerChunk: true,
+        customSchema: $schema,
+        userInput: ['tone' => 'dry'],
+    )));
+
+    $toJson = fn (array $map): string => json_encode(array_map(fn ($type) => $type->toArray(), $map));
+
+    expect($default->handler)->toBeNull()
+        ->and($default->handlerPerChunk)->toBeFalse()
+        ->and($default->customSchema)->toBeNull()
+        ->and($default->userInput)->toBe([])
+        ->and($restored->handler)->toBe(RecordingChunkHandler::class)
+        ->and($restored->handlerPerChunk)->toBeTrue()
+        ->and($restored->userInput)->toBe(['tone' => 'dry'])
+        ->and($toJson($restored->customSchema))->toBe($toJson($schema));
 });

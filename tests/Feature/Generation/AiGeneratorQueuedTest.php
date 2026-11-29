@@ -1,21 +1,28 @@
 <?php
 
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Schema;
+use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
+use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AfterWrittenWithDependency;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterChunkWritten;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterWritten;
+use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingChunkHandler;
+use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingRowHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingAfterWritten;
 
@@ -25,6 +32,8 @@ beforeEach(function () {
     RecordingAfterChunkWritten::reset();
     ThrowingAfterWritten::reset();
     AfterWrittenWithDependency::reset();
+    RecordingRowHandler::reset();
+    RecordingChunkHandler::reset();
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         $migration = include $file;
         $migration->down();
@@ -329,6 +338,208 @@ it('reports the closure sanitizer before a closure hook', function () {
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a']]))
         ->resultsTo(Create::records()->afterWritten(fn (WrittenRecord $r) => null))
+        ->sanitize(fn (string $v): string => $v)
+        ->runQueued())
+        ->toThrow(RuntimeException::class, 'AiGenerator ->runQueued() cannot serialise a closure sanitizer to the worker');
+
+    Bus::assertNothingBatched();
+});
+
+// ── Handle destinations (spec 52) ────────────────────────────────
+
+/** @return Closure(JsonSchemaTypeFactory): array<string, mixed> */
+function queuedVerdictSchema(): Closure
+{
+    return fn (JsonSchemaTypeFactory $s): array => [
+        'verdict' => $s->string()->required(),
+    ];
+}
+
+it('runs a class row handler on the worker', function () {
+    config()->set('queue.default', 'sync');
+
+    AiGenerateActionFake::fakeEach([
+        ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
+    ]);
+
+    $run = AiGenerator::make()
+        ->eventSource('q-handle-row')
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']])->userInput(['tone' => 'dry']))
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->runQueued();
+
+    $received = RecordingRowHandler::$received;
+
+    expect($received)->toHaveCount(2)
+        ->and($received[0])->toBeInstanceOf(RowResult::class)
+        ->and($received[0]->source)->toBe(['name' => 'a'])
+        ->and($received[1]->source)->toBe(['name' => 'b'])
+        ->and($received[0]->output)->toBe(['name' => 'A'])
+        ->and($received[0]->index)->toBe(0)
+        ->and($received[1]->index)->toBe(1)
+        ->and($received[0]->key)->toBe($run->id.':0')
+        ->and($received[1]->key)->toBe($run->id.':1')
+        ->and($received[0]->runId)->toBe($run->id)
+        ->and($received[0]->userInput)->toBe(['tone' => 'dry'])
+        ->and(SeedCategory::count())->toBe(0)
+        ->and($run->refresh()->status)->toBe(BatchRunStatus::Completed)
+        ->and($run->succeeded)->toBe(2);
+});
+
+it('runs a class chunk handler once per chunk on the worker', function () {
+    config()->set('queue.default', 'sync');
+
+    AiGenerateActionFake::fakeEach([
+        ['records' => [['_index' => 0, 'verdict' => 'A'], ['_index' => 1, 'verdict' => 'B']], 'failed' => []],
+        ['records' => [['_index' => 0, 'verdict' => 'C']], 'failed' => []],
+    ]);
+
+    $run = AiGenerator::make()
+        ->eventSource('q-handle-chunk')
+        ->schema(queuedVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Handle::bulk(RecordingChunkHandler::class))
+        ->runQueued();
+
+    $received = RecordingChunkHandler::$received;
+
+    expect($received)->toHaveCount(2)
+        ->and($received[0])->toHaveCount(2)
+        ->and($received[1])->toHaveCount(1)
+        ->and($received[1][0]->output)->toBe(['verdict' => 'C'])
+        ->and($received[1][0]->source)->toBe(['name' => 'c'])
+        ->and($run->refresh()->succeeded)->toBe(3);
+});
+
+it('carries run-wide indexes across queued chunks', function () {
+    config()->set('queue.default', 'sync');
+
+    AiGenerateActionFake::fakeEach([
+        ['records' => [['_index' => 0, 'verdict' => 'A'], ['_index' => 1, 'verdict' => 'B']], 'failed' => []],
+        ['records' => [['_index' => 0, 'verdict' => 'C']], 'failed' => []],
+    ]);
+
+    $run = AiGenerator::make()
+        ->eventSource('q-handle-index')
+        ->schema(queuedVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->runQueued();
+
+    expect(array_map(fn (RowResult $r) => $r->index, RecordingRowHandler::$received))->toBe([0, 1, 2])
+        ->and(array_map(fn (RowResult $r) => $r->key, RecordingRowHandler::$received))
+        ->toBe([$run->id.':0', $run->id.':1', $run->id.':2']);
+});
+
+it('sends the resolved custom schema to the worker', function () {
+    config()->set('queue.default', 'sync');
+
+    SolarisAgent::fake([[
+        'records' => [['_index' => 0, 'verdict' => 'ok']],
+        'failed' => [],
+    ]]);
+
+    AiGenerator::make()
+        ->eventSource('q-handle-schema')
+        ->schema(queuedVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->runQueued();
+
+    $toJson = fn (array $map): string => json_encode(array_map(fn ($type) => $type->toArray(), $map));
+    $factory = new JsonSchemaTypeFactory;
+    $inline = (new RecordsSchemaBuilder)->buildFromProperties($factory, queuedVerdictSchema()($factory), '_index');
+
+    $workerSchema = null;
+    SolarisAgent::assertPrompted(function ($prompt) use (&$workerSchema): bool {
+        $workerSchema = $prompt->agent->schema(new JsonSchemaTypeFactory);
+
+        return true;
+    });
+
+    expect($toJson($workerSchema))->toBe($toJson($inline))
+        ->and(RecordingRowHandler::$received)->toHaveCount(1)
+        ->and(RecordingRowHandler::$received[0]->output)->toBe(['verdict' => 'ok']);
+});
+
+it('runs a custom-schema handler run without a model class', function () {
+    Bus::fake();
+
+    AiGenerator::make()
+        ->eventSource('q-handle-no-model')
+        ->schema(queuedVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->runQueued();
+
+    $job = null;
+    Bus::assertBatched(function ($batch) use (&$job): bool {
+        $job = $batch->jobs->first();
+
+        return $batch->jobs->count() === 1;
+    });
+
+    expect($job->config->modelClass)->toBeNull()
+        ->and($job->config->writeTerminal)->toBeNull()
+        ->and($job->config->handler)->toBe(RecordingRowHandler::class)
+        ->and($job->config->handlerPerChunk)->toBeFalse()
+        ->and(array_keys($job->config->customSchema))->toBe(['verdict']);
+
+    AiGenerateActionFake::fakeEach([
+        ['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []],
+    ]);
+
+    $job->handle();
+
+    expect(RecordingRowHandler::$received)->toHaveCount(1)
+        ->and(RecordingRowHandler::$received[0]->output)->toBe(['verdict' => 'ok']);
+});
+
+it('runs a handler on a queued from-scratch run with positional indexes', function () {
+    config()->set('queue.default', 'sync');
+
+    AiGenerateActionFake::activate([
+        'records' => [['_index' => 5, 'verdict' => 'one'], ['_index' => 5, 'verdict' => 'two']],
+        'failed' => [],
+    ]);
+
+    $run = AiGenerator::make()
+        ->eventSource('q-handle-seed')
+        ->schema(queuedVerdictSchema())
+        ->inputRows(Rows::generate(2))
+        ->prompt('Invent two.')
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->runQueued();
+
+    expect(array_map(fn (RowResult $r) => $r->index, RecordingRowHandler::$received))->toBe([0, 1])
+        ->and(RecordingRowHandler::$received[0]->source)->toBeNull()
+        ->and(RecordingRowHandler::$received[1]->key)->toBe($run->id.':1');
+});
+
+it('rejects a closure handler on runQueued()', function () {
+    Bus::fake();
+
+    expect(fn () => AiGenerator::make()
+        ->eventSource('q-closure-handler')
+        ->schema(queuedVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(fn (RowResult $r) => null))
+        ->runQueued())
+        ->toThrow(RuntimeException::class, 'AiGenerator ->runQueued() cannot serialise a closure handler to the worker — use a class implementing RowHandler (or ChunkHandler for Handle::bulk()), or run inline.');
+
+    Bus::assertNothingBatched();
+    expect(SolarisBatchRun::count())->toBe(0);
+});
+
+it('checks the closure sanitizer before the handler guard', function () {
+    Bus::fake();
+
+    expect(fn () => AiGenerator::make()
+        ->eventSource('q-closure-sanitizer-handler')
+        ->schema(queuedVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::bulk(fn (array $rows) => null))
         ->sanitize(fn (string $v): string => $v)
         ->runQueued())
         ->toThrow(RuntimeException::class, 'AiGenerator ->runQueued() cannot serialise a closure sanitizer to the worker');

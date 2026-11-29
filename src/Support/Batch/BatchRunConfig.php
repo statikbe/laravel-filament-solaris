@@ -2,9 +2,12 @@
 
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
+use Illuminate\JsonSchema\Types\Type;
 use Laravel\Ai\Enums\Lab;
 use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
 use Statikbe\FilamentSolaris\Contracts\AfterWritten;
+use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
+use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 
 /**
@@ -17,6 +20,11 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * destination's afterWritten / afterChunkWritten hooks travel as class-strings
  * only (a closure hook is rejected at dispatch too); the worker resolves them
  * from the container.
+ *
+ * A Handle destination (spec 52) travels as its handler class-string plus the
+ * per-row / per-chunk flag (a closure handler is rejected at dispatch). A custom
+ * ->schema() closure is resolved at dispatch into its `array<string, Type>`
+ * property map, which serialises; the worker wraps it in the records envelope.
  */
 final readonly class BatchRunConfig
 {
@@ -28,6 +36,9 @@ final readonly class BatchRunConfig
      * @param  Lab|array<mixed>|string|null  $provider
      * @param  class-string<AfterWritten>|null  $afterWritten
      * @param  class-string<AfterChunkWritten>|null  $afterChunkWritten
+     * @param  class-string<RowHandler>|class-string<ChunkHandler>|null  $handler
+     * @param  array<string, Type>|null  $customSchema
+     * @param  array<string, mixed>  $userInput
      */
     public function __construct(
         public string $actionName,
@@ -49,5 +60,9 @@ final readonly class BatchRunConfig
         public ?SanitizerExecutor $sanitizers = null,
         public ?string $afterWritten = null,
         public ?string $afterChunkWritten = null,
+        public ?string $handler = null,
+        public bool $handlerPerChunk = false,
+        public ?array $customSchema = null,
+        public array $userInput = [],
     ) {}
 }

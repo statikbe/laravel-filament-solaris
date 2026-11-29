@@ -20,7 +20,8 @@ final class QueuedRunner
 {
     /**
      * Chunked records-loop run: one job per chunk, prompts + descriptors rendered
-     * lazily via the supplied closures.
+     * lazily via the supplied closures. Each job carries its chunk offset (the
+     * number of rows before it) so run-wide row indexes stay continuous.
      *
      * @param  iterable<int, array<int, mixed>>  $chunks
      * @param  Closure(array<int, mixed>): string  $renderPrompt
@@ -36,6 +37,7 @@ final class QueuedRunner
         array $attachments = [],
     ): void {
         $jobs = [];
+        $offset = 0;
 
         foreach ($chunks as $chunk) {
             $jobs[] = new ProcessChunkJob(
@@ -43,7 +45,10 @@ final class QueuedRunner
                 prompt: $renderPrompt($chunk),
                 rowDescriptors: array_values($buildDescriptors($chunk)),
                 attachments: $attachments,
+                chunkOffset: $offset,
             );
+
+            $offset += count($chunk);
         }
 
         $this->dispatchBatch($run, $config, $jobs);

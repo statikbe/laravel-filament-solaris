@@ -517,17 +517,16 @@ class AiGenerator
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure sanitizer to the worker — use a Sanitizer class (e.g. StripTagsSanitizer) instead of a closure, or run inline.');
         }
 
-        if ($this->destination instanceof Handle) {
-            // TODO(spec 52, task 5): queued Handle runs.
-            throw new LogicException('AiGenerator ->runQueued() does not support ->resultsTo(Handle::…) yet; run inline.');
-        }
-
         if ($this->writeDestination()?->getAfterWritten() instanceof Closure) {
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure afterWritten hook to the worker — use a class implementing AfterWritten, or run inline.');
         }
 
         if ($this->writeDestination()?->getAfterChunkWritten() instanceof Closure) {
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure afterChunkWritten hook to the worker — use a class implementing AfterChunkWritten, or run inline.');
+        }
+
+        if ($this->destination instanceof Handle && $this->destination->getHandler() instanceof Closure) {
+            throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure handler to the worker — use a class implementing RowHandler (or ChunkHandler for Handle::bulk()), or run inline.');
         }
 
         $rows = $this->sourceRows();
@@ -583,6 +582,14 @@ class AiGenerator
             throw new LogicException('AiGenerator::buildRunConfig() received a closure write hook; runQueued() should have rejected it.');
         }
 
+        // runQueued() has already rejected a closure handler too.
+        $handle = $this->destination instanceof Handle ? $this->destination : null;
+        $handler = $handle?->getHandler();
+
+        if ($handler instanceof Closure) {
+            throw new LogicException('AiGenerator::buildRunConfig() received a closure handler; runQueued() should have rejected it.');
+        }
+
         return new BatchRunConfig(
             actionName: $this->sourceName,
             modelClass: $this->modelClass,
@@ -603,7 +610,27 @@ class AiGenerator
             sanitizers: $this->resolveSanitizers(),
             afterWritten: $afterWritten,
             afterChunkWritten: $afterChunkWritten,
+            handler: $handler,
+            handlerPerChunk: $handle?->isPerChunk() ?? false,
+            customSchema: $this->resolveCustomSchemaProperties(),
+            userInput: $this->resolveUserInput(),
         );
+    }
+
+    /**
+     * The custom ->schema() property map, resolved once for the worker (the
+     * closure cannot serialise; the resolved Type map can). Null when the run
+     * uses the forModel() schema — the same split as resolveBatchSchemaResolver().
+     *
+     * @return array<string, Type>|null
+     */
+    protected function resolveCustomSchemaProperties(): ?array
+    {
+        if ($this->modelClass !== null || $this->schemaResolver === null) {
+            return null;
+        }
+
+        return ($this->schemaResolver)(new JsonSchemaTypeFactory);
     }
 
     /**
@@ -634,7 +661,8 @@ class AiGenerator
 
     /**
      * Minimal per-row descriptor the worker needs to match + write back:
-     * Update::records() carries just the pk; Create::records() carries the snapshot.
+     * Update::records() carries just the pk; Create::records() and Handle carry
+     * the row snapshot (a Handle's RowResult::$source on the worker).
      *
      * @param  array<int, array<string, mixed>|Model>  $chunk
      * @return array<int, array<string, mixed>>

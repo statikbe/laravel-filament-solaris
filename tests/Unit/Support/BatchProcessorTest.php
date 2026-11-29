@@ -662,3 +662,24 @@ it('uses the terminal failure prefix for writeRow failures', function () {
         ->and($sink->failures()[0]->reason)->toBe('handler error: boom')
         ->and($terminal->commitChunkCalls)->toBe([]);
 });
+
+it('writeAll uses the record position, not the echoed identifier, for run-wide terminals', function () {
+    $terminal = recordingTerminal(runWide: true);
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => throw new LogicException('unused'),
+        terminal: $terminal,
+        sink: new InMemoryBatchSink,
+    );
+
+    $outcome = $processor->writeAll(new BatchResponse(
+        records: [['_index' => 5, 'name' => 'A'], ['_index' => 5, 'name' => 'B']],
+        failed: [],
+    ));
+
+    expect($terminal->writes)->toBe([
+        [0, null, ['name' => 'A']],
+        [1, null, ['name' => 'B']],
+    ])
+        ->and($outcome->succeeded)->toBe(2);
+});

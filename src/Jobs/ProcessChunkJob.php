@@ -14,14 +14,17 @@ use Illuminate\Queue\SerializesModels;
 use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
+use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
+use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
@@ -32,6 +35,10 @@ use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
  * (no closures), generate synchronously, reconcile + write through the shared
  * BatchProcessor, persist outcomes via DatabaseBatchSink. tries = 1 — createRecords
  * is not idempotent, so we never silently re-create on retry (spec 30 §7).
+ *
+ * A Handle run (spec 52) hands rows to the handler class through a
+ * HandlerTerminal keyed on the run id; `chunkOffset` (rows before this chunk)
+ * keeps its RowResult indexes run-wide across jobs.
  */
 class ProcessChunkJob implements ShouldQueue
 {
@@ -42,12 +49,14 @@ class ProcessChunkJob implements ShouldQueue
     /**
      * @param  array<int, array<string, mixed>>  $rowDescriptors
      * @param  array<int, array<string, mixed>>  $attachments  serialized File::toArray() payloads
+     * @param  int  $chunkOffset  run-wide position of this chunk's first row (0 for a single call)
      */
     public function __construct(
         public BatchRunConfig $config,
         public string $prompt,
         public array $rowDescriptors,
         public array $attachments = [],
+        public int $chunkOffset = 0,
     ) {}
 
     public function handle(): void
@@ -62,7 +71,7 @@ class ProcessChunkJob implements ShouldQueue
         $processor = new BatchProcessor(
             $this->config->identifierKey,
             fn (array $batch): BatchResponse => $this->generate(),
-            $this->writer(),
+            $this->terminal(),
             $sink,
         );
 
@@ -70,7 +79,7 @@ class ProcessChunkJob implements ShouldQueue
             $this->processFromScratch($processor, $sink);
         } else {
             // One job == one chunk: a batchSize >= count keeps it a single chunk.
-            $processor->process($this->rowDescriptors, max(1, count($this->rowDescriptors)));
+            $processor->process($this->rowDescriptors, max(1, count($this->rowDescriptors)), $this->chunkOffset);
         }
 
         SolarisBatchProgressed::dispatch(
@@ -140,6 +149,23 @@ class ProcessChunkJob implements ShouldQueue
         )));
     }
 
+    private function terminal(): RowTerminal
+    {
+        $handler = $this->config->handler;
+
+        if ($handler === null) {
+            return $this->writer();
+        }
+
+        return new HandlerTerminal(
+            $this->config->handlerPerChunk ? Handle::bulk($handler) : Handle::using($handler),
+            $this->config->runId,
+            $this->config->runId,
+            $this->config->userInput,
+            $this->config->sanitizers,
+        );
+    }
+
     private function writer(): RecordWriter
     {
         $modelClass = $this->config->modelClass;
@@ -164,6 +190,10 @@ class ProcessChunkJob implements ShouldQueue
         $config = $this->config;
 
         return function (JsonSchemaTypeFactory $schema) use ($config): array {
+            if ($config->customSchema !== null) {
+                return (new RecordsSchemaBuilder)->buildFromProperties($schema, $config->customSchema, $config->identifierKey);
+            }
+
             /** @var class-string<Model> $modelClass */
             $modelClass = $config->modelClass;
 
