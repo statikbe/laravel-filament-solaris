@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Testing;
 use Closure;
 use Laravel\Ai\Files\File;
 use PHPUnit\Framework\Assert;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 
 class AiGenerateActionFake
 {
@@ -24,6 +25,9 @@ class AiGenerateActionFake
     protected bool $handlerCalled = false;
 
     protected mixed $handlerPayload = null;
+
+    /** @var array<int, RowResult> */
+    protected array $handledRows = [];
 
     /**
      * @param  array<string, mixed>  $response
@@ -190,14 +194,43 @@ class AiGenerateActionFake
     }
 
     /**
-     * Record the exact value handed to the ->handleUsing() closure — a raw array
-     * in custom-schema mode, or a BatchResponse in forModel mode — so
-     * assertHandledWith reflects what the handler actually received.
+     * Record the exact value handed to the handler closure — a raw array in
+     * custom-schema mode, a BatchResponse in forModel mode, a RowResult per row or
+     * an array of RowResults per chunk — so assertHandledWith reflects what the
+     * handler actually received. Per-row / per-chunk rows are also collected for
+     * assertRowsHandled.
      */
     public function recordHandlerCall(mixed $payload): void
     {
         $this->handlerCalled = true;
         $this->handlerPayload = $payload;
+
+        if ($payload instanceof RowResult) {
+            $this->handledRows[] = $payload;
+
+            return;
+        }
+
+        if (is_array($payload) && $payload !== [] && array_filter($payload, fn (mixed $row): bool => ! $row instanceof RowResult) === []) {
+            array_push($this->handledRows, ...array_values($payload));
+        }
+    }
+
+    /**
+     * Assert a per-row (->handleUsing() with ->sourceRecords()) or per-chunk
+     * (->handleChunkUsing()) handler Closure received rows, and inspect every
+     * RowResult in order. Class handlers are not recorded.
+     *
+     * @param  Closure(array<int, RowResult>): mixed  $callback
+     */
+    public function assertRowsHandled(Closure $callback): void
+    {
+        Assert::assertNotEmpty(
+            $this->handledRows,
+            'Expected a per-row or per-chunk handler closure to receive rows, but none did.',
+        );
+
+        $callback($this->handledRows);
     }
 
     /**

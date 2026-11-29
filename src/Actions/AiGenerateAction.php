@@ -20,12 +20,15 @@ use Statikbe\FilamentSolaris\Concerns\HasQueuedExecution;
 use Statikbe\FilamentSolaris\Concerns\HasUserInput;
 use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
 use Statikbe\FilamentSolaris\Contracts\AfterWritten;
+use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
+use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
+use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
@@ -38,6 +41,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 
@@ -76,7 +80,11 @@ class AiGenerateAction extends SolarisAction
     /** @var array<string, array<int, mixed>> */
     protected array $columnEnums = [];
 
-    protected ?Closure $handler = null;
+    /** @var class-string<RowHandler>|Closure|null */
+    protected string|Closure|null $handler = null;
+
+    /** @var class-string<ChunkHandler>|Closure|null */
+    protected string|Closure|null $chunkHandler = null;
 
     /** @var Builder<Model>|Collection<int, array<string, mixed>>|EloquentCollection<int, Model>|array<int, array<string, mixed>|Model>|Closure|null */
     protected Builder|Collection|EloquentCollection|array|Closure|null $source = null;
@@ -205,11 +213,34 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * @param  Closure  $handler  receives `$data` (custom-schema mode → raw `array`; forModel mode → a `BatchResponse` with `->records` / `->failed`), `$userInput`, and Filament's standard DI.
+     * Without ->sourceRecords(): one call, a Closure receiving `$data` (custom-schema
+     * mode → raw `array`; forModel mode → a `BatchResponse` with `->records` /
+     * `->failed`), `$userInput`, and Filament's standard DI.
+     *
+     * With ->sourceRecords(): runs once per generated row. A Closure receives
+     * `$result` (the {@see RowResult}), `$output`, `$source`, `$attachments`,
+     * `$userInput` or any `RowResult`-typed parameter; a class implementing
+     * {@see RowHandler} also runs on the queue.
+     *
+     * @param  class-string<RowHandler>|Closure  $handler
      */
-    public function handleUsing(Closure $handler): static
+    public function handleUsing(string|Closure $handler): static
     {
         $this->handler = $handler;
+
+        return $this;
+    }
+
+    /**
+     * Run once per AI call (chunk) with every generated row of that call; requires
+     * ->sourceRecords(). A Closure receives `$rows` (array<int, RowResult>) and
+     * `$userInput`; a class implementing {@see ChunkHandler} also runs on the queue.
+     *
+     * @param  class-string<ChunkHandler>|Closure  $handler
+     */
+    public function handleChunkUsing(string|Closure $handler): static
+    {
+        $this->chunkHandler = $handler;
 
         return $this;
     }
@@ -749,6 +780,9 @@ class AiGenerateAction extends SolarisAction
             AiGenerateActionFake::getInstance()->recordHandlerCall($payload);
         }
 
+        // validateConfiguration() rejects a class-string handler without a source.
+        assert($this->handler instanceof Closure);
+
         $this->evaluate($this->handler, [
             'data' => $payload,
             'userInput' => $userInput,
@@ -885,21 +919,26 @@ class AiGenerateAction extends SolarisAction
         }
 
         // Terminals are mutually exclusive: exactly one must be configured.
-        $hasHandler = $this->handler !== null;
-        $hasWriteTerminal = $this->writeTerminalCount > 0;
+        $terminalCount = $this->writeTerminalCount
+            + ($this->handler !== null ? 1 : 0)
+            + ($this->chunkHandler !== null ? 1 : 0);
 
-        if (! $hasHandler && ! $hasWriteTerminal) {
-            throw new RuntimeException('AiGenerateAction requires a terminal: ->handleUsing(), ->createRecords(), or ->updateRecords().');
+        if ($terminalCount === 0) {
+            throw new RuntimeException('AiGenerateAction requires a terminal: ->handleUsing(), ->handleChunkUsing(), ->createRecords(), or ->updateRecords().');
         }
 
-        if (($hasHandler && $hasWriteTerminal) || $this->writeTerminalCount > 1) {
-            throw new RuntimeException('AiGenerateAction terminals are mutually exclusive: pick one of ->handleUsing(), ->createRecords(), ->updateRecords().');
+        if ($terminalCount > 1) {
+            throw new RuntimeException('AiGenerateAction terminals are mutually exclusive: pick one of ->handleUsing(), ->handleChunkUsing(), ->createRecords(), ->updateRecords().');
         }
 
-        // The records loop only runs write terminals; ->handleUsing() is never
-        // invoked per batch. Catch the natural-but-unsupported combination early.
-        if ($hasHandler && $this->source !== null) {
-            throw new RuntimeException('AiGenerateAction ->sourceRecords() requires ->createRecords() or ->updateRecords(); ->handleUsing() does not run per batch.');
+        // A single call (no source) hands `$data` to a Closure; class row handlers
+        // and chunk handlers only exist on the records loop.
+        if (is_string($this->handler) && $this->source === null) {
+            throw new RuntimeException('AiGenerateAction ->handleUsing(class-string) needs ->sourceRecords(); a single call takes a Closure.');
+        }
+
+        if ($this->chunkHandler !== null && $this->source === null) {
+            throw new RuntimeException('AiGenerateAction ->handleChunkUsing() needs ->sourceRecords().');
         }
 
         // createRecords/updateRecords need forModel (no custom schema for write-back).
@@ -927,8 +966,10 @@ class AiGenerateAction extends SolarisAction
         // A Closure-gated queued flag is deferred to execution time.
         $queued = $this->queued === true;
 
-        if ($queued && $this->writeTerminal === null) {
-            throw new RuntimeException('AiGenerateAction ->queued() requires ->createRecords() or ->updateRecords(); handler-mode and custom ->outputSchema() run a closure that cannot be queued.');
+        // A handler run with a source queues (the generator's runQueued() rejects a
+        // closure handler); only the single-call handler cannot be queued.
+        if ($queued && $this->writeTerminal === null && $this->source === null) {
+            throw new RuntimeException('AiGenerateAction ->queued() requires ->sourceRecords() with a handler, or ->createRecords() / ->updateRecords(); a single-call handler cannot be queued.');
         }
     }
 
@@ -940,7 +981,8 @@ class AiGenerateAction extends SolarisAction
     {
         $closures = array_filter([
             $this->instruction instanceof Closure ? $this->instruction : null,
-            $this->handler,
+            $this->handler instanceof Closure ? $this->handler : null,
+            $this->chunkHandler instanceof Closure ? $this->chunkHandler : null,
             $this->source instanceof Closure ? $this->source : null,
         ]);
 
@@ -1009,7 +1051,6 @@ class AiGenerateAction extends SolarisAction
 
         $generator = AiGenerator::make()
             ->eventSource($this->getName(), static::class)
-            ->forModel($this->modelClass)
             ->only($this->onlyColumns)
             ->except($this->exceptColumns)
             ->columnHints($this->columnHints)
@@ -1020,7 +1061,7 @@ class AiGenerateAction extends SolarisAction
                     ->context($this->promptContextColumns)
                     ->userInput($userInput),
             )
-            ->resultsTo($this->withWriteHooks($this->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records()))
+            ->resultsTo($this->resolveBatchDestination($userInput))
             ->prompt($this->wrapBatchInstruction())
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())
@@ -1028,6 +1069,13 @@ class AiGenerateAction extends SolarisAction
             ->attachments($attachments)
             ->forLivewire($this->getLivewire())
             ->forUser(auth()->user());
+
+        // Write terminals always have a model; a handler run may use ->outputSchema().
+        if ($this->modelClass !== null) {
+            $generator->forModel($this->modelClass);
+        } else {
+            $generator->schema($this->resolveSchemaResolver());
+        }
 
         $this->applySanitizersTo($generator);
 
@@ -1038,6 +1086,84 @@ class AiGenerateAction extends SolarisAction
         }
 
         return $generator;
+    }
+
+    /**
+     * The records-loop destination: a Handle for a per-row / per-chunk handler,
+     * else the Create/Update write terminal carrying this action's write hooks.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function resolveBatchDestination(array $userInput): Create|Update|Handle
+    {
+        if ($this->handler !== null) {
+            return Handle::using($this->wrapRowHandler($this->handler));
+        }
+
+        if ($this->chunkHandler !== null) {
+            return Handle::bulk($this->wrapChunkHandler($this->chunkHandler, $userInput));
+        }
+
+        return $this->withWriteHooks($this->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records());
+    }
+
+    /**
+     * Wrap a per-row handler Closure so it is evaluated with Filament DI (named
+     * `$result`, `$output`, `$source`, `$attachments`, `$userInput`; typed
+     * RowResult) and recorded on the fake. A class-string passes through so it
+     * can travel to the queue worker.
+     *
+     * @param  class-string<RowHandler>|Closure  $handler
+     * @return class-string<RowHandler>|Closure(RowResult): mixed
+     */
+    protected function wrapRowHandler(string|Closure $handler): string|Closure
+    {
+        if (is_string($handler)) {
+            return $handler;
+        }
+
+        return function (RowResult $result) use ($handler): mixed {
+            if (AiGenerateActionFake::isActive()) {
+                AiGenerateActionFake::getInstance()->recordHandlerCall($result);
+            }
+
+            return $this->evaluate($handler, [
+                'result' => $result,
+                'output' => $result->output,
+                'source' => $result->source,
+                'attachments' => $result->attachments,
+                'userInput' => $result->userInput,
+            ], [
+                RowResult::class => $result,
+            ]);
+        };
+    }
+
+    /**
+     * Wrap a per-chunk handler Closure so it is evaluated with Filament DI
+     * (`$rows`, `$userInput`) and recorded on the fake. A class-string passes
+     * through so it can travel to the queue worker.
+     *
+     * @param  class-string<ChunkHandler>|Closure  $handler
+     * @param  array<string, mixed>  $userInput
+     * @return class-string<ChunkHandler>|Closure(array<int, RowResult>): mixed
+     */
+    protected function wrapChunkHandler(string|Closure $handler, array $userInput): string|Closure
+    {
+        if (is_string($handler)) {
+            return $handler;
+        }
+
+        return function (array $rows) use ($handler, $userInput): mixed {
+            if (AiGenerateActionFake::isActive()) {
+                AiGenerateActionFake::getInstance()->recordHandlerCall($rows);
+            }
+
+            return $this->evaluate($handler, [
+                'rows' => $rows,
+                'userInput' => $userInput,
+            ]);
+        };
     }
 
     /**
@@ -1234,6 +1360,11 @@ TXT;
     public static function assertHandledWith(Closure $callback): void
     {
         AiGenerateActionFake::getInstance()->assertHandledWith($callback);
+    }
+
+    public static function assertRowsHandled(Closure $callback): void
+    {
+        AiGenerateActionFake::getInstance()->assertRowsHandled($callback);
     }
 
     public static function assertCalledWithUserInput(Closure $callback): void

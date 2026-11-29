@@ -13,6 +13,7 @@ use Laravel\Ai\Files\Image;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnBatchCompletion;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 class GenerateFormComponent extends FormsComponent
@@ -22,6 +23,9 @@ class GenerateFormComponent extends FormsComponent
 
     /** @var array<string, mixed> */
     public array $handledData = [];
+
+    /** @var array<int, mixed> Captured by the spec 52 handler fixtures (static: closures outlive the request). */
+    public static array $handled = [];
 
     public function mount(): void
     {
@@ -341,15 +345,6 @@ class GenerateFormComponent extends FormsComponent
             ->createRecords();
     }
 
-    public function sourceWithHandlerAction(): AiGenerateAction
-    {
-        return AiGenerateAction::make('sourceWithHandler')
-            ->forModel(SeedCategory::class)
-            ->sourceRecords([['name' => 'A', 'slug' => 'a']])
-            ->prompt('x')
-            ->handleUsing(fn ($data) => null);   // invalid: handler never runs per batch
-    }
-
     public function throwingCompletionAction(): AiGenerateAction
     {
         // First handler throws; the runner report()s it and continues to the
@@ -564,6 +559,130 @@ class GenerateFormComponent extends FormsComponent
             ->queued()
             ->liveBatchUpdates()
             ->createRecords();
+    }
+
+    // ── Spec 52: per-row / per-chunk handlers ────────────────────
+
+    public function rowHandlerAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowHandler')
+            ->prompt('Flag implausible values.')
+            ->outputSchema(fn ($schema) => [
+                'plausible' => $schema->boolean()->required(),
+                'reason' => $schema->string()->required(),
+            ])
+            ->sourceRecords([['label' => 'Height', 'value' => '3m'], ['label' => 'Age', 'value' => '400']])
+            ->batchSize(10)
+            ->handleUsing(function ($result) {
+                self::$handled[] = $result;
+            });
+    }
+
+    public function rowHandlerInjectionsAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowHandlerInjections')
+            ->prompt('Flag implausible values.')
+            ->outputSchema(fn ($schema) => [
+                'plausible' => $schema->boolean()->required(),
+                'reason' => $schema->string()->required(),
+            ])
+            ->userInput(UserInput::make()->fields([Textarea::make('note')]))
+            ->sourceRecords([['label' => 'Height', 'value' => '3m']])
+            ->handleUsing(function (array $output, mixed $source, array $attachments, array $userInput, RowResult $anything) {
+                self::$handled[] = compact('output', 'source', 'attachments', 'userInput', 'anything');
+            });
+    }
+
+    public function queuedRowHandlerAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('queuedRowHandler')
+            ->prompt('Flag implausible values.')
+            ->outputSchema(fn ($schema) => [
+                'plausible' => $schema->boolean()->required(),
+                'reason' => $schema->string()->required(),
+            ])
+            ->sourceRecords([['label' => 'A'], ['label' => 'B'], ['label' => 'C']])
+            ->batchSize(2)
+            ->queued()
+            ->handleUsing(RecordingRowHandler::class);
+    }
+
+    public function queuedClosureRowHandlerAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('queuedClosureRowHandler')
+            ->prompt('x')
+            ->outputSchema(fn ($schema) => ['plausible' => $schema->boolean()->required()])
+            ->sourceRecords([['label' => 'A']])
+            ->queued()
+            ->handleUsing(fn ($result) => null);
+    }
+
+    public function chunkHandlerAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('chunkHandler')
+            ->prompt('Flag implausible values.')
+            ->forModel(SeedCategory::class)
+            ->only(['name', 'slug'])
+            ->sourceRecords([['name' => 'A', 'slug' => 'a'], ['name' => 'B', 'slug' => 'b'], ['name' => 'C', 'slug' => 'c']])
+            ->batchSize(2)
+            ->handleChunkUsing(function (array $rows, array $userInput) {
+                self::$handled[] = ['rows' => $rows, 'userInput' => $userInput];
+            });
+    }
+
+    public function classRowHandlerWithoutSourceAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('classRowHandlerWithoutSource')
+            ->prompt('x')
+            ->outputSchema(fn ($schema) => ['plausible' => $schema->boolean()->required()])
+            ->handleUsing(RecordingRowHandler::class);
+    }
+
+    public function chunkHandlerWithoutSourceAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('chunkHandlerWithoutSource')
+            ->prompt('x')
+            ->outputSchema(fn ($schema) => ['plausible' => $schema->boolean()->required()])
+            ->handleChunkUsing(fn (array $rows) => null);
+    }
+
+    public function rowAndChunkHandlerAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowAndChunkHandler')
+            ->prompt('x')
+            ->outputSchema(fn ($schema) => ['plausible' => $schema->boolean()->required()])
+            ->sourceRecords([['label' => 'A']])
+            ->handleUsing(fn ($result) => null)
+            ->handleChunkUsing(fn (array $rows) => null);
+    }
+
+    public function chunkHandlerAndCreateAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('chunkHandlerAndCreate')
+            ->prompt('x')
+            ->forModel(SeedCategory::class)
+            ->sourceRecords([['name' => 'A', 'slug' => 'a']])
+            ->handleChunkUsing(fn (array $rows) => null)
+            ->createRecords();
+    }
+
+    public function rowHandlerWithAfterWrittenAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowHandlerWithAfterWritten')
+            ->prompt('x')
+            ->outputSchema(fn ($schema) => ['plausible' => $schema->boolean()->required()])
+            ->sourceRecords([['label' => 'A']])
+            ->handleUsing(fn ($result) => null)
+            ->afterWritten(RecordingAfterWritten::class);
+    }
+
+    public function rowHandlerRowParamAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowHandlerRowParam')
+            ->prompt('x')
+            ->outputSchema(fn ($schema) => ['plausible' => $schema->boolean()->required()])
+            ->sourceRecords([['label' => 'A']])
+            ->handleUsing(fn ($row) => null);
     }
 
     public function render(): string
