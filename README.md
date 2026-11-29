@@ -69,7 +69,7 @@ For the full execution-pipeline and class-hierarchy diagrams, see [Architecture]
 
 - PHP `^8.3`
 - Filament `^4.2 || ^5.0`
-- [`laravel/ai`](https://github.com/laravel/ai) `^0.6` (configure at least one provider there first)
+- [`laravel/ai`](https://github.com/laravel/ai) `^1.4` (configure at least one provider there first)
 - Laravel `^12.0 || ^13.0`
 
 ## Installation
@@ -349,8 +349,8 @@ class TrackAiUsage
             'action_name'     => $event->actionName,
             'user_id'         => $event->user?->getAuthIdentifier(),
             'model'           => $event->model,
-            'prompt_tokens'   => $event->usage->promptTokens,
-            'completion_tokens' => $event->usage->completionTokens,
+            'input_tokens'    => $event->usage->inputTokens,
+            'output_tokens'   => $event->usage->outputTokens,
             'duration_ms'     => $event->durationMs,
         ]);
     }

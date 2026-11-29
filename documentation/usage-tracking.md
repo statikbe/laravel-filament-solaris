@@ -10,12 +10,15 @@ Every Solaris AI call dispatches one of two events you can listen to for meterin
 Solaris does **not** persist anything — apps decide what to do with the data. A typical listener:
 
 ```php
+use Laravel\Ai\Responses\Data\TextUsage;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 
 class TrackAiUsage
 {
     public function handle(SolarisResponseReceived $event): void
     {
+        $text = $event->usage instanceof TextUsage ? $event->usage : null;
+
         AiCall::create([
             'action_name'             => $event->actionName,
             'action_class'            => $event->actionClass,
@@ -24,11 +27,12 @@ class TrackAiUsage
                 ? ($event->provider[0] ?? null)
                 : (is_object($event->provider) ? $event->provider->value : $event->provider),
             'model'                   => $event->model,
-            'prompt_tokens'           => $event->usage->promptTokens,
-            'completion_tokens'       => $event->usage->completionTokens,
-            'cache_read_input_tokens' => $event->usage->cacheReadInputTokens,
-            'cache_write_input_tokens'=> $event->usage->cacheWriteInputTokens,
-            'reasoning_tokens'        => $event->usage->reasoningTokens,
+            'input_tokens'            => $event->usage->inputTokens,
+            'output_tokens'           => $event->usage->outputTokens,
+            // Text calls carry a TextUsage (cache + reasoning detail); image calls an ImageUsage.
+            'cache_read_input_tokens' => $text?->cacheReadInputTokens,
+            'cache_write_input_tokens'=> $text?->cacheWriteInputTokens,
+            'reasoning_tokens'        => $text?->reasoningTokens,
             'duration_ms'             => $event->durationMs,
             'created_at'              => now(),
         ]);

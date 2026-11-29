@@ -210,8 +210,9 @@ it('renders the annotation icon when the consumer set none', function () {
     // The category's label row: hint text followed by the hint icon.
     $hintRow = (string) str($lw->html())->after('for="form.category"')->before('fi-fo-field-content-col');
 
+    // One element carrying both classes, in any order (Filament 5.12 reordered them).
     expect($hintRow)->toContain('From source')
-        ->toContain('fi-sc-icon fi-color fi-color-success');
+        ->toMatch('/class="(?=[^"]*\bfi-sc-icon\b)(?=[^"]*\bfi-color-success\b)[^"]*"/');
 });
 
 it('keeps the annotation of a field that is hidden and shown again', function () {

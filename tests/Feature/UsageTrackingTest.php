@@ -147,13 +147,13 @@ it('logUsage writes a debug log entry when prompt logging is enabled', function 
                 && ($context['duration_ms'] ?? null) === 42
                 && ($context['model'] ?? null) === 'gpt-4o'
                 && isset($context['usage'])
-                && $context['usage']['prompt_tokens'] === 100
-                && $context['usage']['completion_tokens'] === 50;
+                && $context['usage']['input_tokens'] === 100
+                && $context['usage']['output_tokens'] === 50;
         });
 
     SolarisPromptLogger::logUsage(
         actionName: 'test-action',
-        usage: new Usage(promptTokens: 100, completionTokens: 50),
+        usage: new Usage(inputTokens: 100, outputTokens: 50),
         provider: null,
         model: 'gpt-4o',
         durationMs: 42,
@@ -168,7 +168,7 @@ it('logUsage is silent when prompt logging is disabled', function () {
 
     SolarisPromptLogger::logUsage(
         actionName: 'test-action',
-        usage: new Usage(promptTokens: 100),
+        usage: new Usage(inputTokens: 100),
         provider: null,
         model: null,
         durationMs: 0,

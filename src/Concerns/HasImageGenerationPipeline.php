@@ -16,6 +16,7 @@ use Statikbe\FilamentSolaris\Enums\ImageSize;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
 use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
+use Statikbe\FilamentSolaris\Support\FilamentCompat;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 use Statikbe\FilamentSolaris\Testing\ImageGenerationActionFake;
@@ -485,9 +486,7 @@ trait HasImageGenerationPipeline
             throw new \RuntimeException('ImageGenerationAction could not resolve a form schema component.');
         }
 
-        $set = $schemaComponent
-            ->makeSetUtility()
-            ->skipComponentsChildContainersWhileSearching(false);
+        $set = FilamentCompat::setUtilitySearchingChildSchemas($schemaComponent);
 
         $set($this->getTargetField(), $storedPath);
     }

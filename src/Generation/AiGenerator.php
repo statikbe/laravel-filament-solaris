@@ -15,7 +15,7 @@ use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use LogicException;
 use RuntimeException;
@@ -891,7 +891,7 @@ class AiGenerator
                 'fake-'.Str::uuid(),
                 $data,
                 (string) json_encode($data),
-                new Usage,
+                new TextUsage,
                 new Meta,
             );
 

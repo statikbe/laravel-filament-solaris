@@ -49,6 +49,10 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 - `solaris:prune-batches {--days=} {--force}` command — deletes old terminal batch runs (problems cascade) to keep the tracking tables tidy. Retention is opt-in (`--days` or `batch_tracking.database.pruning.after_days`, default `null`); deletes only `Completed`/`Failed` runs finished before the cutoff, in chunks (`batch_tracking.database.pruning.chunk`). Schedule it yourself. `solaris_batch_problems.batch_run_id` gained a cascading foreign key.
 - Failure report download — a tracked/queued run that finishes with failures surfaces "Download failures (CSV/XLSX)" actions in its completion notification. The file is generated on click from `solaris_batch_problems` (openspout, no stored files) via a signed download route (`filament-solaris.batch-failures.download`). Toggle globally with `batch_tracking.completion.failure_report` (default `true`) or per action with `->withFailureReport()` (per-action overrides config). Tracked/queued completions now also persist to the database notification (the bell) so the download links stay accessible; inline runs additionally flash a toast.
 
+### Breaking — dependencies
+
+- Requires `laravel/ai` `^1.4` (was `^0.11`). laravel/ai 1.x renamed the usage token fields: `$event->usage->promptTokens` / `completionTokens` are now `inputTokens` / `outputTokens`, and the cache / reasoning fields live on `TextUsage` (text calls) — update `SolarisResponseReceived` listeners. `SolarisPromptLogger::logUsage()` now logs `input_tokens` / `output_tokens`.
+
 ### Changed
 
 - A tracked inline from-scratch run (`Inline::make()->track()` with `Create` and `Rows::generate()`) now persists its counts and problem rows, as tracked source-row runs already did. Before, the run row was created and completed, but its counts and problem rows were not persisted.
@@ -88,6 +92,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Fixed
 
+- Compatible with Filament 5.12: `InteractsWithSolarisPreview::unmountAction()` matches the new `bool|string|null $cancelParentActions = null` signature (before, loading a component that uses it was a fatal error on 5.12) and forwards the argument as given, so each Filament version keeps its own default. The `$set` lookup uses `skipComponentsChildSchemasWhileSearching()` where available (renamed in 5.12).
 - Preview Accept writes only the action's target fields. The preview data round-trips through the browser, so before this a tampered request could set any form field.
 - The preview state (`solarisPreviewData`) is now `#[Locked]`: the browser can no longer change the values, labels, metadata or image paths that Accept writes. The field selection moved to its own client-editable property, `solarisPreviewSelected`.
 - `AiGenerator` falls back to the configured `ai.default_provider`, `ai.default_model` and `ai.default_timeout` when none is set, like the actions do. Headless callers (jobs, listeners) no longer hit the laravel/ai default provider.

@@ -28,6 +28,7 @@ use Statikbe\FilamentSolaris\Prompts\ViewPromptBuilder;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\FactorySchema;
+use Statikbe\FilamentSolaris\Support\FilamentCompat;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\PreviewSelection;
@@ -681,9 +682,7 @@ trait HasPromptPipeline
             throw new \RuntimeException('Could not resolve a form schema component. Ensure the action is attached to a form field or the Livewire component has a "form" schema.');
         }
 
-        $set = $schemaComponent
-            ->makeSetUtility()
-            ->skipComponentsChildContainersWhileSearching(false);
+        $set = FilamentCompat::setUtilitySearchingChildSchemas($schemaComponent);
 
         foreach ($values as $fieldName => $formValue) {
             $set($fieldName, $formValue);

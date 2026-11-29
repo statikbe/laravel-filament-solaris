@@ -38,7 +38,7 @@ it('uses the single-call seam instead of the agent', function () {
         ->and($seen[1])->toBe([$file])
         ->and($result->response)->toBeInstanceOf(StructuredAgentResponse::class)
         ->and($result->conversationId)->toBeNull()
-        ->and($result->usage->promptTokens ?? 0)->toBe(0);
+        ->and($result->usage->inputTokens ?? 0)->toBe(0);
 
     SolarisAgent::assertNeverPrompted();
 });

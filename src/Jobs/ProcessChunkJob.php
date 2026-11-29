@@ -12,7 +12,6 @@ use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Laravel\Ai\Files\File;
-use Laravel\Ai\Responses\StructuredAgentResponse;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
@@ -125,11 +124,6 @@ class ProcessChunkJob implements ShouldQueue
             $response = $agent->prompt($this->prompt, $this->rehydrateAttachments(), $this->config->provider, $this->config->model, $this->config->timeout);
         } catch (\Throwable $e) {
             throw new BatchGenerationException($e->getMessage());
-        }
-
-        // Structured-output agents resolve to a StructuredAgentResponse; guard the contract.
-        if (! $response instanceof StructuredAgentResponse) {
-            throw new BatchGenerationException('AI call error');
         }
 
         return BatchResponse::fromArray($response->toArray());

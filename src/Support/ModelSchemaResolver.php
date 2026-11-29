@@ -76,7 +76,7 @@ class ModelSchemaResolver
                 $type = $type->description($hints[$name]);
             }
 
-            if (($column['nullable'] ?? false) === false) {
+            if ($column['nullable'] === false) {
                 $type = $type->required();
             }
 
