@@ -77,6 +77,7 @@ final class InlineRunner
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
+        // writeAll() never calls the response closure; it is only required by the constructor.
         $processor = new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink);
         $sink->record($processor->writeAll($generateResponse([])));
 
@@ -195,16 +196,22 @@ final class InlineRunner
             'input' => $problem->input instanceof Model ? $problem->input->getKey() : $problem->input,
         ];
 
-        $message = 'AiGenerateAction: '.count($failures).' record(s) failed during a batched run.';
+        $parts = [];
         $context = [
             'action' => $actionName,
             'failures' => array_map($describe, $failures),
         ];
 
+        if ($failures !== []) {
+            $parts[] = count($failures).' record(s) failed';
+        }
+
         if ($hookErrors !== []) {
-            $message .= ' '.count($hookErrors).' write hook error(s).';
+            $parts[] = count($hookErrors).' write hook error(s)';
             $context['hook_errors'] = array_map($describe, $hookErrors);
         }
+
+        $message = 'AiGenerateAction: '.implode(', ', $parts).' during a batched run.';
 
         $this->logToFailureChannel($message, $context);
     }
