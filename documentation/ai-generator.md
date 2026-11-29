@@ -159,14 +159,15 @@ once per successfully written row, `afterChunkWritten()` once per AI call with t
 call that were written (never with an empty list; for a from-scratch create the whole response
 is one chunk). A hook is a closure or a class-string implementing `AfterWritten` /
 `AfterChunkWritten`; classes are resolved from the container (constructor injection works, a
-fresh instance per call).
+fresh instance per call). Resolution happens per call, so a stateful hook must be bound as a
+singleton in the container to accumulate across rows.
 
 ```php
 $generator->resultsTo(
     Create::records()
         // once per written row, e.g. write a related row next to the new model
         ->afterWritten(function (WrittenRecord $record) {
-            $record->model->decisions()->create(['source' => $record->identifier]);
+            $record->model->decisions()->create(['source' => $record->input['name'] ?? null]);
         })
         // once per AI call, e.g. invalidate a cache
         ->afterChunkWritten(function (array $written) {
@@ -193,11 +194,13 @@ Create::records()->afterWritten(RecordFieldDecisions::class);
 
 A `WrittenRecord` carries:
 
-- `identifier`: the primary key for `Update`; the `_index` for `Create` with source rows;
-  `$record[$identifierKey] ?? $index` for a from-scratch create.
+- `identifier`: the primary key for `Update`; for `Create` with source rows, the row's position
+  **within its AI call** (the chunk-local `_index`, which repeats across calls: with `perCall(10)`
+  rows 0 and 10 both have identifier `0`); `$record[$identifierKey] ?? $index` for a from-scratch
+  create. Do not use it as a stable reference: correlate via `input` (the source row) or `model`.
 - `model`: the model after the write (created or updated).
-- `input`: the source row. A live `Model` inline, the plain-array descriptor on the queued
-  worker; `null` for a from-scratch create.
+- `input`: the source row as given (a `Model` or an array) inline; the plain-array descriptor on
+  the queued worker; `null` for a from-scratch create.
 - `metadata`: always `[]` on the generate side for now.
 
 Order is per row `write` then `afterWritten`, then `afterChunkWritten` once for the chunk. There

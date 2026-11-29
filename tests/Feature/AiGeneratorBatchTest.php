@@ -182,3 +182,15 @@ it('persists a tracked run and exposes its id on the summary', function () {
         ->and($run->action_name)->toBe('headless-demo')
         ->and($run->status)->toBe(BatchRunStatus::Completed);
 });
+
+it('refuses to build a queued run config from a closure write hook', function () {
+    $generator = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->resultsTo(Create::records()->afterWritten(fn () => null));
+
+    $method = new ReflectionMethod($generator, 'buildRunConfig');
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'status' => BatchRunStatus::Processing]);
+
+    expect(fn () => $method->invoke($generator, $run))
+        ->toThrow(LogicException::class, 'received a closure write hook');
+});

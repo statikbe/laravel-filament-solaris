@@ -228,6 +228,8 @@ With `->queued()` pass a class implementing `AfterWritten` / `AfterChunkWritten`
 serialised). Without `->createRecords()` / `->updateRecords()` they throw a `RuntimeException` at
 execution. Hook errors count in `BatchSummary::$hookErrors` and appear in the failure report.
 
+On the action, hook class validation (and the one-hook-per-kind rule) happens when the action runs, not at the setter; setting the same hook twice on the action keeps the last one.
+
 ### Completion handlers
 
 When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`).

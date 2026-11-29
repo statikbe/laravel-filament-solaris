@@ -141,6 +141,9 @@ classDiagram
     class BatchProcessor {
         reconcile + persist + collect
     }
+    class RowTerminal {
+        <<interface>>
+    }
     class RecordWriter {
         create | update
     }
@@ -179,7 +182,8 @@ classDiagram
     QueuedRunner ..> FinalizeRun : on batch finally
     ProcessChunkJob ..> BatchProcessor : on the worker
     FinalizeRun ..> CompletionHandlerRunner
-    BatchProcessor ..> RecordWriter : persist callback
+    BatchProcessor ..> RowTerminal : persist row
+    RowTerminal <|.. RecordWriter
     BatchProcessor ..> BatchSink : record outcome
     RecordWriter ..> SanitizerExecutor : before write
     BatchSink <|.. DatabaseBatchSink

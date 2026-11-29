@@ -106,3 +106,14 @@ it('neutralizes CSV formula-injection in cell values', function () {
         ->and($csv)->not->toContain(',=cmd()'); // the raw unprefixed form is gone
     @unlink($path);
 });
+
+it('includes hook_error problems in the CSV report', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'status' => BatchRunStatus::Completed]);
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'hook_error', 'identifier' => '3', 'reason' => 'row hook error: boom', 'input' => null]);
+    $path = tempnam(sys_get_temp_dir(), 'rep').'.csv';
+
+    (new BatchFailureReport)->write($run, BatchReportFormat::Csv, $path);
+
+    expect(file_get_contents($path))->toContain('hook_error')->and(file_get_contents($path))->toContain('row hook error: boom');
+    @unlink($path);
+});

@@ -561,6 +561,10 @@ class AiGenerator
         $afterWritten = $this->destination?->getAfterWritten();
         $afterChunkWritten = $this->destination?->getAfterChunkWritten();
 
+        if ($afterWritten instanceof Closure || $afterChunkWritten instanceof Closure) {
+            throw new LogicException('AiGenerator::buildRunConfig() received a closure write hook; runQueued() should have rejected it.');
+        }
+
         return new BatchRunConfig(
             actionName: $this->sourceName,
             modelClass: $this->modelClass,
@@ -579,8 +583,8 @@ class AiGenerator
             maxSteps: $this->options->maxSteps,
             topP: $this->options->topP,
             sanitizers: $this->resolveSanitizers(),
-            afterWritten: is_string($afterWritten) ? $afterWritten : null,
-            afterChunkWritten: is_string($afterChunkWritten) ? $afterChunkWritten : null,
+            afterWritten: $afterWritten,
+            afterChunkWritten: $afterChunkWritten,
         );
     }
 

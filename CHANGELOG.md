@@ -51,7 +51,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Changed
 
-- A tracked inline from-scratch run (`Inline::make()->track()` with `Create` and `Rows::generate()`) now persists its counts and problem rows, as tracked source-row runs already did. Before, it ran untracked.
+- A tracked inline from-scratch run (`Inline::make()->track()` with `Create` and `Rows::generate()`) now persists its counts and problem rows, as tracked source-row runs already did. Before, the run row was created and completed, but its counts and problem rows were not persisted.
 
 ### Breaking — `AiGenerator`
 
