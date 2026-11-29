@@ -14,7 +14,7 @@
 | Suite | 1103 Pest tests (observed 2026-11-30), PHPStan level 5 |
 | Numbered specs | 52 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | `main` is ahead of `origin/main`: docs commits, spec 47 (merged 2026-11-22), specs 48 and 49 (merged 2026-11-23), spec 50 (merged 2026-11-25); spec 51 is on branch `feature/after-written-hooks`, not merged; spec 52 is on branch `feature/handle-destinations`, not merged |
+| Unpushed | `main` is ahead of `origin/main` only by spec 52's spec commit (a62313c); spec 52's implementation is on branch `feature/handle-destinations`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
 
 ---
 
@@ -63,7 +63,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Reusable generators — `setUp()` hook + reuse docs ([spec 43](43-reusable-generators.md)) | ✅ merged | Replaces the reversed split. No breaking change |
 | Single-call `forModel()` / `sanitize()` + batch-only guard ([spec 49](49-single-call-formodel-sanitize.md)) | ✅ merged (2026-11-23, not pushed) | Closes the open "`runInline()` without a write terminal silently ignores `forModel()`/`sanitize()`" question (found in the spec 43 review). Guard is a stopgap for spec 41 §4.6 (mode-scoped config objects) |
 | `AiGenerator` run API: `inputRows(Rows)` / `resultsTo(Create\|Update)` / `Inline` / `Queued` ([spec 50](50-generator-run-api.md)) | ✅ merged (2026-11-25, not pushed) | Roadmap step 1, first of specs 50–53. Breaking for `AiGenerator`; `AiGenerateAction` API unchanged. Replaces spec 49's guard |
-| Per-row collection + `afterWritten()` / `afterChunkWritten()` ([spec 51](51-per-row-collection-and-after-written.md)) | ✅ implemented (2026-11-29, branch feature/after-written-hooks, not merged) | Roadmap step 1, second of specs 50–53; also spec 42 step 5. `BatchProcessor` collects per-row results through a `RowTerminal`; hooks on `Create` / `Update` and `AiGenerateAction`, inline and queued; `hook_error` problems in the report |
+| Per-row collection + `afterWritten()` / `afterChunkWritten()` ([spec 51](51-per-row-collection-and-after-written.md)) | ✅ merged + pushed (2026-11-29) | Roadmap step 1, second of specs 50–53; also spec 42 step 5. `BatchProcessor` collects per-row results through a `RowTerminal`; hooks on `Create` / `Update` and `AiGenerateAction`, inline and queued; `hook_error` problems in the report |
 | `Handle` destinations: `Handle::using()` / `Handle::bulk()` + action `->handleUsing()` per row / `->handleChunkUsing()` ([spec 52](52-handle-destinations.md)) | ✅ implemented (2026-11-30, branch feature/handle-destinations, not merged) | Roadmap step 1, third of the spec 50-54 series. `HandlerTerminal` behind `RowTerminal`; `RowResult` DTO; custom `->schema()` works batched; class handlers queue; a throwing handler fails the row. Next: spec 53 (one call per row) |
 | ~~Headless docs for the batch + queued surface~~ | ✅ done in [spec 50](50-generator-run-api.md) | `documentation/ai-generator.md` now documents the batch + queued run API |
 | Service-native `AiGenerator::fake()` | deferred | Option 2 from spec 37. Today the fake plugs in through the `responseGenerator()` seam |

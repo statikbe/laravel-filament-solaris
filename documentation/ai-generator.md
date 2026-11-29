@@ -282,7 +282,7 @@ processed.
 
 ### Mistakes that throw
 
-All are `InvalidArgumentException`s, thrown before any AI call (the first two, plus `perCall()` /
+All are `InvalidArgumentException`s, except the closure-handler one (a `RuntimeException`), thrown before any AI call (the first two, plus `perCall()` /
 `Rows::generate()` below 1, at the setter or construction itself):
 
 - `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.

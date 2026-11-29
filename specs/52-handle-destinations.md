@@ -2,6 +2,13 @@
 
 > **Status:** Implemented (2026-11-30), branch `feature/handle-destinations`, not merged.
 >
+> **Deviations from the design:**
+> - `BatchRunConfig` expresses the destination kind through the existing `writeTerminal` plus new `handler` / `handlerPerChunk` fields, not a single kind field.
+> - `userInput` is sent to the queue worker only for Handle runs; write-back payloads are unchanged.
+> - Class handlers are not recorded on the action fake (they must stay queueable); `assertRowsHandled` covers Closure handlers.
+> - The obsolete test "errors when ->sourceRecords() is combined with ->handleUsing()" was removed; this spec dropped that rule.
+> - `Rows::generate()` on handler runs: `RowResult::$index` is the record's position, not the echoed `_index`.
+>
 > **Date:** 2026-11-29.
 > **Context:** Third implementation spec of roadmap step 1 in [`status.md`](status.md), after
 > [50](50-generator-run-api.md) (run API) and [51](51-per-row-collection-and-after-written.md)
@@ -299,17 +306,6 @@ AiGenerateAction::make('checkPlausibility')
 - CHANGELOG *Unreleased*: Added.
 - `specs/status.md`: renumbering (52 handler destinations, 53 one call per row, 54 retries /
   queue options), roadmap progress; spec 41 §7 steps 3–4 partially done.
-
-## Deviations from the design
-
-1. `BatchRunConfig` expresses the destination kind through the existing `writeTerminal` plus new
-   `handler` / `handlerPerChunk` fields, not a single kind field.
-2. `userInput` is sent to the queue worker only for Handle runs; write-back payloads are unchanged.
-3. Class handlers are not recorded on the action fake (they must stay queueable);
-   `assertRowsHandled` covers Closure handlers.
-4. The obsolete test "errors when ->sourceRecords() is combined with ->handleUsing()" was removed;
-   this spec dropped that rule.
-5. `Rows::generate()` on handler runs: `RowResult::$index` is the record's position, not the echoed `_index`.
 
 ## Non-goals
 
