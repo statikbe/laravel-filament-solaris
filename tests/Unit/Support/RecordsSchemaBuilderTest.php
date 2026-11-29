@@ -3,6 +3,7 @@
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
+use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
@@ -68,4 +69,29 @@ it('passes only/except/hints/enums through to the model schema resolver', functi
     expect(array_keys($props))->toEqualCanonicalizing(['name', 'weight', '_index'])
         ->and($props['name']['description'])->toBe('Keep it punchy')
         ->and($props['weight']['enum'])->toEqualCanonicalizing([1, 2, 3]);
+});
+
+it('wraps a custom property map with the identifier and failed list', function () {
+    $schema = new JsonSchemaTypeFactory;
+    $map = (new RecordsSchemaBuilder)->buildFromProperties($schema, ['verdict' => $schema->string()], '_index');
+
+    expect(array_keys($map))->toEqualCanonicalizing(['records', 'failed']);
+
+    $props = $map['records']->toArray()['items']['properties'];
+    expect(array_keys($props))->toEqualCanonicalizing(['verdict', '_index'])
+        ->and($props['_index']['type'])->toBe('integer')
+        ->and($props['_index']['description'])->toContain('_index');
+    expect(array_keys($map['failed']->toArray()['items']['properties']))->toEqualCanonicalizing(['identifier', 'reason']);
+});
+
+it('keeps forModel envelope output identical', function () {
+    $builder = new RecordsSchemaBuilder;
+    $viaBuild = $builder->build(new JsonSchemaTypeFactory, SeedCategory::class, '_index');
+
+    $schema = new JsonSchemaTypeFactory;
+    $props = (new ModelSchemaResolver)->resolve($schema, SeedCategory::class, [], [], [], []);
+    $viaProps = $builder->buildFromProperties($schema, $props, '_index');
+
+    expect(json_encode(['r' => $viaBuild['records']->toArray(), 'f' => $viaBuild['failed']->toArray()]))
+        ->toBe(json_encode(['r' => $viaProps['records']->toArray(), 'f' => $viaProps['failed']->toArray()]));
 });

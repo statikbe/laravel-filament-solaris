@@ -43,6 +43,17 @@ class RecordsSchemaBuilder
             $enums,
         );
 
+        return $this->buildFromProperties($schema, $properties, $identifierKey);
+    }
+
+    /**
+     * Wrap any per-record property map in the records[] + failed[] envelope.
+     *
+     * @param  array<string, Type>  $properties
+     * @return array{records: Type, failed: Type}
+     */
+    public function buildFromProperties(JsonSchemaTypeFactory $schema, array $properties, string $identifierKey): array
+    {
         $properties[$identifierKey] = $identifierKey === '_index'
             ? $schema->integer()->description('The _index field from the input record. Echo unchanged.')
             : $schema->integer()->description('The primary key. Echo unchanged.');
