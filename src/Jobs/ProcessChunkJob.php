@@ -13,7 +13,6 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Laravel\Ai\Files\File;
 use Laravel\Ai\Responses\StructuredAgentResponse;
-use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
@@ -61,16 +60,16 @@ class ProcessChunkJob implements ShouldQueue
         $collector = new InMemoryBatchSink;
         $sink = new CompositeBatchSink([$collector, new DatabaseBatchSink($this->config->runId)]);
 
-        if ($this->rowDescriptors === []) {
-            $this->processFromScratch($sink);
-        } else {
-            $processor = new BatchProcessor(
-                $this->config->identifierKey,
-                fn (array $batch): BatchResponse => $this->generate(),
-                $this->writer(),
-                $sink,
-            );
+        $processor = new BatchProcessor(
+            $this->config->identifierKey,
+            fn (array $batch): BatchResponse => $this->generate(),
+            $this->writer(),
+            $sink,
+        );
 
+        if ($this->rowDescriptors === []) {
+            $this->processFromScratch($processor, $sink);
+        } else {
             // One job == one chunk: a batchSize >= count keeps it a single chunk.
             $processor->process($this->rowDescriptors, max(1, count($this->rowDescriptors)));
         }
@@ -85,11 +84,11 @@ class ProcessChunkJob implements ShouldQueue
     }
 
     /**
-     * Single-call / from-scratch (no input rows): generate once and create every
-     * returned record. Mirrors AiGenerateAction::handleSingleCallResponse's
-     * create loop, but emits the outcome to the sink instead of notifying.
+     * Single-call / from-scratch (no input rows): generate once and write every
+     * returned record (with the destination's hooks) through the shared
+     * BatchProcessor, recording the outcome to the sink instead of notifying.
      */
-    private function processFromScratch(CompositeBatchSink $sink): void
+    private function processFromScratch(BatchProcessor $processor, CompositeBatchSink $sink): void
     {
         try {
             $response = $this->generate();
@@ -99,23 +98,7 @@ class ProcessChunkJob implements ShouldQueue
             return;
         }
 
-        $succeeded = 0;
-        $failures = $response->failed;
-        $key = $this->config->identifierKey;
-
-        foreach ($response->records as $index => $record) {
-            $attrs = $record;
-            unset($attrs[$key]);
-
-            try {
-                $this->writer()->write($record, $attrs);
-                $succeeded++;
-            } catch (\Throwable $e) {
-                $failures[] = new FailedRecord($record[$key] ?? $index, 'write error: '.$e->getMessage(), $record);
-            }
-        }
-
-        $sink->record(new BatchOutcome($succeeded, $failures, []));
+        $sink->record($processor->writeAll($response));
     }
 
     private function generate(): BatchResponse
@@ -172,7 +155,13 @@ class ProcessChunkJob implements ShouldQueue
             throw new \RuntimeException('ProcessChunkJob requires a model class + write terminal for write-back.');
         }
 
-        return new RecordWriter($modelClass, $terminal, $this->config->sanitizers);
+        return new RecordWriter(
+            $modelClass,
+            $terminal,
+            $this->config->sanitizers,
+            $this->config->afterWritten,
+            $this->config->afterChunkWritten,
+        );
     }
 
     /** @return Closure(JsonSchemaTypeFactory): array<string, mixed> */

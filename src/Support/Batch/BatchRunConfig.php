@@ -3,6 +3,8 @@
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Laravel\Ai\Enums\Lab;
+use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
+use Statikbe\FilamentSolaris\Contracts\AfterWritten;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 
 /**
@@ -11,7 +13,10 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * any closure or live model. Serializes cleanly into ProcessChunkJob.
  *
  * The optional SanitizerExecutor carries class-based sanitizers to the worker; a
- * closure sanitizer is rejected at dispatch (it cannot serialise).
+ * closure sanitizer is rejected at dispatch (it cannot serialise). The
+ * destination's afterWritten / afterChunkWritten hooks travel as class-strings
+ * only (a closure hook is rejected at dispatch too); the worker resolves them
+ * from the container.
  */
 final readonly class BatchRunConfig
 {
@@ -21,6 +26,8 @@ final readonly class BatchRunConfig
      * @param  array<string, string>  $columnHints
      * @param  array<string, array<int, string>>  $columnEnums
      * @param  Lab|array<mixed>|string|null  $provider
+     * @param  class-string<AfterWritten>|null  $afterWritten
+     * @param  class-string<AfterChunkWritten>|null  $afterChunkWritten
      */
     public function __construct(
         public string $actionName,
@@ -40,5 +47,7 @@ final readonly class BatchRunConfig
         public ?int $maxSteps,
         public ?float $topP,
         public ?SanitizerExecutor $sanitizers = null,
+        public ?string $afterWritten = null,
+        public ?string $afterChunkWritten = null,
     ) {}
 }

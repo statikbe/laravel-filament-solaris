@@ -504,6 +504,14 @@ class AiGenerator
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure sanitizer to the worker — use a Sanitizer class (e.g. StripTagsSanitizer) instead of a closure, or run inline.');
         }
 
+        if ($this->destination?->getAfterWritten() instanceof Closure) {
+            throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure afterWritten hook to the worker — use a class implementing AfterWritten, or run inline.');
+        }
+
+        if ($this->destination?->getAfterChunkWritten() instanceof Closure) {
+            throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure afterChunkWritten hook to the worker — use a class implementing AfterChunkWritten, or run inline.');
+        }
+
         $rows = $this->sourceRows();
 
         return $rows === null
@@ -549,6 +557,10 @@ class AiGenerator
 
     protected function buildRunConfig(SolarisBatchRun $run): BatchRunConfig
     {
+        // runQueued() has already rejected closure hooks, so these are class-strings or null.
+        $afterWritten = $this->destination?->getAfterWritten();
+        $afterChunkWritten = $this->destination?->getAfterChunkWritten();
+
         return new BatchRunConfig(
             actionName: $this->sourceName,
             modelClass: $this->modelClass,
@@ -567,6 +579,8 @@ class AiGenerator
             maxSteps: $this->options->maxSteps,
             topP: $this->options->topP,
             sanitizers: $this->resolveSanitizers(),
+            afterWritten: is_string($afterWritten) ? $afterWritten : null,
+            afterChunkWritten: is_string($afterChunkWritten) ? $afterChunkWritten : null,
         );
     }
 
