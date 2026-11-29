@@ -357,12 +357,12 @@ it('throws when queued without a write destination', function () {
         ->prompt('P')
         ->schema(fn ($s) => ['t' => $s->string()])
         ->runQueued())
-        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records()); a single call cannot be queued.')
+        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records() | Handle::…); a single call cannot be queued.')
         ->and(fn () => AiGenerator::make()
             ->prompt('P')
             ->schema(fn ($s) => ['t' => $s->string()])
             ->runQueued(Queued::make()))
-        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records()); a single call cannot be queued.');
+        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records() | Handle::…); a single call cannot be queued.');
 });
 
 it('throws when Inline options are passed to a single call', function () {

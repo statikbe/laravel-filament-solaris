@@ -33,8 +33,10 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
+use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
@@ -116,7 +118,7 @@ class AiGenerator
     protected ?Rows $inputRows = null;
 
     /** Set by {@see resultsTo()}. */
-    protected Create|Update|null $destination = null;
+    protected Create|Update|Handle|null $destination = null;
 
     /** The current run's options; filled at {@see runInline()} / {@see runQueued()} start. */
     protected Inline|Queued|null $runOptions = null;
@@ -265,10 +267,12 @@ class AiGenerator
     }
 
     /**
-     * Where the run's results go: {@see Create::records()} or {@see Update::records()}.
-     * Without {@see inputRows()}, Create generates one record from scratch.
+     * Where the run's results go: write-back ({@see Create::records()} /
+     * {@see Update::records()}) or your own code ({@see Handle::using()} /
+     * {@see Handle::bulk()}). Without {@see inputRows()}, Create and Handle
+     * generate one record from scratch.
      */
-    public function resultsTo(Create|Update $destination): static
+    public function resultsTo(Create|Update|Handle $destination): static
     {
         if ($this->destination !== null) {
             throw new InvalidArgumentException('AiGenerator: a run has one results destination; ->resultsTo() was already called.');
@@ -442,6 +446,15 @@ class AiGenerator
         return $this->inputRows?->getUserInput() ?? [];
     }
 
+    /**
+     * The destination when it writes records back (Create / Update); null for a
+     * Handle destination or no destination.
+     */
+    protected function writeDestination(): Create|Update|null
+    {
+        return $this->destination instanceof Handle ? null : $this->destination;
+    }
+
     protected function writeTerminal(): ?string
     {
         return match (true) {
@@ -504,11 +517,16 @@ class AiGenerator
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure sanitizer to the worker — use a Sanitizer class (e.g. StripTagsSanitizer) instead of a closure, or run inline.');
         }
 
-        if ($this->destination?->getAfterWritten() instanceof Closure) {
+        if ($this->destination instanceof Handle) {
+            // TODO(spec 52, task 5): queued Handle runs.
+            throw new LogicException('AiGenerator ->runQueued() does not support ->resultsTo(Handle::…) yet; run inline.');
+        }
+
+        if ($this->writeDestination()?->getAfterWritten() instanceof Closure) {
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure afterWritten hook to the worker — use a class implementing AfterWritten, or run inline.');
         }
 
-        if ($this->destination?->getAfterChunkWritten() instanceof Closure) {
+        if ($this->writeDestination()?->getAfterChunkWritten() instanceof Closure) {
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure afterChunkWritten hook to the worker — use a class implementing AfterChunkWritten, or run inline.');
         }
 
@@ -558,8 +576,8 @@ class AiGenerator
     protected function buildRunConfig(SolarisBatchRun $run): BatchRunConfig
     {
         // runQueued() has already rejected closure hooks, so these are class-strings or null.
-        $afterWritten = $this->destination?->getAfterWritten();
-        $afterChunkWritten = $this->destination?->getAfterChunkWritten();
+        $afterWritten = $this->writeDestination()?->getAfterWritten();
+        $afterChunkWritten = $this->writeDestination()?->getAfterChunkWritten();
 
         if ($afterWritten instanceof Closure || $afterChunkWritten instanceof Closure) {
             throw new LogicException('AiGenerator::buildRunConfig() received a closure write hook; runQueued() should have rejected it.');
@@ -640,8 +658,6 @@ class AiGenerator
             return $this->runFromScratch();
         }
 
-        $writer = $this->buildRecordWriter();
-
         $run = $this->isTracked()
             ? $this->createTrackedRun(is_countable($rows) ? count($rows) : null)
             : null;
@@ -652,7 +668,7 @@ class AiGenerator
             batchSize: $this->perCall(),
             identifierKey: $this->resolveIdentifierKey(),
             generateResponse: $this->responseGeneratorOverride ?? $this->buildBatchResponseGenerator(),
-            terminal: $writer,
+            terminal: $this->buildTerminal($run),
             run: $run,
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
@@ -673,11 +689,32 @@ class AiGenerator
             actionName: $this->sourceName,
             identifierKey: $this->resolveIdentifierKey(),
             generateResponse: $this->responseGeneratorOverride ?? $this->buildFromScratchResponseGenerator(),
-            terminal: $this->buildRecordWriter(),
+            terminal: $this->buildTerminal($run),
             run: $run,
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
         );
+    }
+
+    /**
+     * The row terminal for this run: a {@see HandlerTerminal} for a Handle
+     * destination, else the write-back {@see RecordWriter}. Built after the
+     * tracked run exists, so a handler's RowResult key and runId use its id; an
+     * untracked run keys rows on one UUID per run.
+     */
+    protected function buildTerminal(?SolarisBatchRun $run): RowTerminal
+    {
+        if ($this->destination instanceof Handle) {
+            return new HandlerTerminal(
+                $this->destination,
+                $run->id ?? (string) Str::uuid(),
+                $run?->id,
+                $this->resolveUserInput(),
+                $this->resolveSanitizers(),
+            );
+        }
+
+        return $this->buildRecordWriter();
     }
 
     /**
@@ -690,8 +727,8 @@ class AiGenerator
             $this->modelClass,
             $this->writeTerminal(),
             $this->resolveSanitizers(),
-            $this->destination?->getAfterWritten(),
-            $this->destination?->getAfterChunkWritten(),
+            $this->writeDestination()?->getAfterWritten(),
+            $this->writeDestination()?->getAfterChunkWritten(),
         );
     }
 
@@ -771,6 +808,18 @@ class AiGenerator
         $modelClass = $this->modelClass;
         $identifierKey = $this->resolveIdentifierKey();
 
+        if ($modelClass === null) {
+            // A Handle run with a custom ->schema() (validateRun() guarantees one is set).
+            $schemaResolver = $this->schemaResolver;
+            assert($schemaResolver !== null);
+
+            return fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->buildFromProperties(
+                $schema,
+                $schemaResolver($schema),
+                $identifierKey,
+            );
+        }
+
         return fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->build(
             $schema,
             $modelClass,
@@ -782,6 +831,9 @@ class AiGenerator
         );
     }
 
+    /**
+     * `_index` (positional) for Create and Handle runs; the model's primary key for Update.
+     */
     protected function resolveIdentifierKey(): string
     {
         if ($this->destination instanceof Update) {
@@ -811,7 +863,8 @@ class AiGenerator
     /**
      * Spec 50 run validation, before any AI call. First match wins, in this order:
      * 8 conversational batch, 7 both schemas, 3 rows without destination,
-     * 4 destination without forModel(), 5 update without source rows,
+     * 4 Create/Update without forModel() (spec 52: Handle without any schema),
+     * 5 update without source rows,
      * 10 Inline options on a single call, 9 queued without a destination.
      * Rules 1–2 (a second resultsTo()/inputRows()) throw at the setter.
      */
@@ -831,7 +884,11 @@ class AiGenerator
             throw new InvalidArgumentException('AiGenerator: ->inputRows() needs ->resultsTo(); rows have nowhere to go.');
         }
 
-        if ($hasDestination && $this->modelClass === null) {
+        if ($this->destination instanceof Handle && $this->modelClass === null && $this->schemaResolver === null) {
+            throw new InvalidArgumentException('AiGenerator: ->resultsTo(Handle::…) needs a response schema: ->forModel() or ->schema().');
+        }
+
+        if ($this->writeDestination() !== null && $this->modelClass === null) {
             throw new InvalidArgumentException('AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().');
         }
 
@@ -844,7 +901,7 @@ class AiGenerator
         }
 
         if ($queued && ! $hasDestination) {
-            throw new InvalidArgumentException('AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records()); a single call cannot be queued.');
+            throw new InvalidArgumentException('AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records() | Handle::…); a single call cannot be queued.');
         }
     }
 
