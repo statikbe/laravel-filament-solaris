@@ -60,6 +60,19 @@ class RecordWriter implements RowTerminal
         }
     }
 
+    /** Rows are persisted one by one in writeRow(); nothing to commit per chunk. */
+    public function commitChunk(array $produced): void {}
+
+    public function failurePrefix(): string
+    {
+        return 'write error: ';
+    }
+
+    public function usesRunWideIdentifiers(): bool
+    {
+        return false;
+    }
+
     /** @param  array<int, WrittenRecord>  $produced */
     public function afterChunk(array $produced): void
     {

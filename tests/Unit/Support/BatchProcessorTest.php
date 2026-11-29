@@ -12,11 +12,18 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 /**
  * A RowTerminal test double: records every writeRow() call (identifier, input,
  * attrs) and every hook call in order. Optional closures make writeRow /
- * afterRow / afterChunk throw. writeRow() returns "produced:<identifier>".
+ * afterRow / afterChunk / commitChunk throw; $prefix and $runWide set the failure
+ * prefix and run-wide identifier mode. writeRow() returns "produced:<identifier>".
  */
-function recordingTerminal(?Closure $onWrite = null, ?Closure $onAfterRow = null, ?Closure $onAfterChunk = null): RowTerminal
-{
-    return new class($onWrite, $onAfterRow, $onAfterChunk) implements RowTerminal
+function recordingTerminal(
+    ?Closure $onWrite = null,
+    ?Closure $onAfterRow = null,
+    ?Closure $onAfterChunk = null,
+    ?Closure $onCommitChunk = null,
+    string $prefix = 'write error: ',
+    bool $runWide = false,
+): RowTerminal {
+    return new class($onWrite, $onAfterRow, $onAfterChunk, $onCommitChunk, $prefix, $runWide) implements RowTerminal
     {
         /** @var array<int, array{0: mixed, 1: mixed, 2: array<string, mixed>}> */
         public array $writes = [];
@@ -30,7 +37,17 @@ function recordingTerminal(?Closure $onWrite = null, ?Closure $onAfterRow = null
         /** @var array<int, string> */
         public array $events = [];
 
-        public function __construct(private ?Closure $onWrite, private ?Closure $onAfterRow, private ?Closure $onAfterChunk) {}
+        /** @var array<int, array<int, mixed>> */
+        public array $commitChunkCalls = [];
+
+        public function __construct(
+            private ?Closure $onWrite,
+            private ?Closure $onAfterRow,
+            private ?Closure $onAfterChunk,
+            private ?Closure $onCommitChunk,
+            private string $prefix,
+            private bool $runWide,
+        ) {}
 
         public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): mixed
         {
@@ -50,6 +67,24 @@ function recordingTerminal(?Closure $onWrite = null, ?Closure $onAfterRow = null
             if ($this->onAfterRow !== null) {
                 ($this->onAfterRow)($produced);
             }
+        }
+
+        public function commitChunk(array $produced): void
+        {
+            $this->commitChunkCalls[] = $produced;
+            if ($this->onCommitChunk !== null) {
+                ($this->onCommitChunk)($produced);
+            }
+        }
+
+        public function failurePrefix(): string
+        {
+            return $this->prefix;
+        }
+
+        public function usesRunWideIdentifiers(): bool
+        {
+            return $this->runWide;
         }
 
         public function afterChunk(array $produced): void
@@ -461,4 +496,169 @@ it('writeAll takes the identifier from the record when present and strips it fro
         ->and($outcome->hookErrors[0]->identifier)->toBe(5)
         ->and($outcome->hookErrors[0]->reason)->toBe('row hook error: nope')
         ->and($outcome->hookErrors[0]->input)->toBeNull();
+});
+
+it('fails every produced row when commitChunk throws', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(onCommitChunk: fn () => throw new RuntimeException('boom'), prefix: 'handler error: ');
+
+    hookProcessor($terminal, [
+        ['_index' => 0, 'name' => 'A'],
+        ['_index' => 1, 'name' => 'B'],
+        ['_index' => 2, 'name' => 'C'],
+    ], $sink)->process([['x' => 0], ['x' => 1], ['x' => 2]], 10);
+
+    $failures = $sink->failures();
+
+    expect($sink->succeeded())->toBe(0)
+        ->and($terminal->commitChunkCalls)->toBe([['produced:0', 'produced:1', 'produced:2']])
+        ->and($terminal->afterChunkCalls)->toBe([])
+        ->and($failures)->toHaveCount(3)
+        ->and(array_map(fn ($f) => $f->identifier, $failures))->toBe([0, 1, 2])
+        ->and(array_map(fn ($f) => $f->reason, $failures))->toBe(array_fill(0, 3, 'handler error: boom'))
+        ->and(array_map(fn ($f) => $f->input, $failures))->toBe([['x' => 0], ['x' => 1], ['x' => 2]])
+        ->and($sink->hookErrors())->toBe([]);
+});
+
+it('keeps AI failure reasons for rows that never reached commitChunk', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(onCommitChunk: fn () => throw new RuntimeException('boom'), prefix: 'handler error: ');
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => BatchResponse::fromArray([
+            'records' => [['_index' => 0, 'name' => 'A']],
+            'failed' => [['identifier' => 1, 'reason' => 'bad row']],
+        ]),
+        terminal: $terminal,
+        sink: $sink,
+    );
+
+    $processor->process([['x' => 0], ['x' => 1], ['x' => 2]], 10);
+
+    $reasons = [];
+    foreach ($sink->failures() as $failure) {
+        $reasons[$failure->identifier][] = $failure->reason;
+    }
+    ksort($reasons);
+
+    expect($sink->succeeded())->toBe(0)
+        ->and($terminal->commitChunkCalls)->toBe([['produced:0']])
+        ->and($reasons)->toBe([
+            0 => ['handler error: boom'],
+            1 => ['bad row'],
+            2 => ['no response from AI'],
+        ]);
+});
+
+it('uses run-wide identifiers when the terminal asks for them', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(runWide: true);
+    $responses = [
+        ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
+        ['records' => [['_index' => 1, 'name' => 'D']], 'failed' => [['identifier' => 0, 'reason' => 'bad row']]],
+        ['records' => [], 'failed' => []],
+    ];
+    $i = 0;
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: function () use (&$i, $responses): BatchResponse {
+            return BatchResponse::fromArray($responses[$i++]);
+        },
+        terminal: $terminal,
+        sink: $sink,
+    );
+
+    $processor->process([['x' => 0], ['x' => 1], ['x' => 2], ['x' => 3], ['x' => 4]], 2, 10);
+
+    expect(array_column($terminal->writes, 0))->toBe([10, 11, 13])
+        ->and($sink->failures())->toHaveCount(2)
+        ->and($sink->failures()[0]->identifier)->toBe(12)
+        ->and($sink->failures()[0]->reason)->toBe('bad row')
+        ->and($sink->failures()[0]->input)->toBe(['x' => 2])
+        ->and($sink->failures()[1]->identifier)->toBe(14)
+        ->and($sink->failures()[1]->reason)->toBe('no response from AI');
+});
+
+it('uses run-wide identifiers for write, commit and AI-call failures', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(
+        onWrite: function (mixed $identifier): void {
+            if ($identifier === 11) {
+                throw new RuntimeException('nope');
+            }
+        },
+        onCommitChunk: function (array $produced): void {
+            if ($produced === ['produced:12']) {
+                throw new RuntimeException('boom');
+            }
+        },
+        prefix: 'handler error: ',
+        runWide: true,
+    );
+    $responses = [
+        ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
+        ['records' => [['_index' => 0, 'name' => 'C']], 'failed' => []],
+    ];
+    $i = 0;
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: function () use (&$i, $responses): BatchResponse {
+            if ($i === 2) {
+                throw new BatchGenerationException('AI down');
+            }
+
+            return BatchResponse::fromArray($responses[$i++]);
+        },
+        terminal: $terminal,
+        sink: $sink,
+    );
+
+    $processor->process([['x' => 0], ['x' => 1], ['x' => 2], ['x' => 3], ['x' => 4]], 2, 10);
+
+    expect($sink->succeeded())->toBe(1)
+        ->and(array_map(fn ($f) => [$f->identifier, $f->reason], $sink->failures()))->toBe([
+            [11, 'handler error: nope'],
+            [12, 'handler error: boom'],
+            [13, 'no response from AI'],
+            [14, 'AI down'],
+        ]);
+});
+
+it('keeps chunk-local identifiers for write terminals', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal();
+    $responses = [
+        ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
+        ['records' => [['_index' => 0, 'name' => 'C']], 'failed' => [['identifier' => 1, 'reason' => 'bad row']]],
+    ];
+    $i = 0;
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: function () use (&$i, $responses): BatchResponse {
+            return BatchResponse::fromArray($responses[$i++]);
+        },
+        terminal: $terminal,
+        sink: $sink,
+    );
+
+    $processor->process([['x' => 0], ['x' => 1], ['x' => 2], ['x' => 3]], 2, 10);
+
+    expect(array_column($terminal->writes, 0))->toBe([0, 1, 0])
+        ->and($sink->failures())->toHaveCount(1)
+        ->and($sink->failures()[0]->identifier)->toBe(1);
+});
+
+it('uses the terminal failure prefix for writeRow failures', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(
+        onWrite: fn () => throw new RuntimeException('boom'),
+        prefix: 'handler error: ',
+    );
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A']], $sink)->process([['x' => 0]], 10);
+
+    expect($sink->succeeded())->toBe(0)
+        ->and($sink->failures())->toHaveCount(1)
+        ->and($sink->failures()[0]->reason)->toBe('handler error: boom')
+        ->and($terminal->commitChunkCalls)->toBe([]);
 });

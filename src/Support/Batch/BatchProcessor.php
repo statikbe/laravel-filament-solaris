@@ -29,24 +29,29 @@ final class BatchProcessor
 
     /**
      * @param  iterable<int, array<string, mixed>|Model>  $rows
+     * @param  int  $startOffset  run-wide position of the first row (queued chunks start mid-run)
      */
-    public function process(iterable $rows, int $batchSize): void
+    public function process(iterable $rows, int $batchSize, int $startOffset = 0): void
     {
+        $offset = $startOffset;
+
         foreach ($this->chunk($rows, $batchSize) as $batch) {
             try {
-                $outcome = $this->reconcile($batch, ($this->generateResponse)($batch));
+                $outcome = $this->reconcile($batch, ($this->generateResponse)($batch), $offset);
             } catch (BatchGenerationException $e) {
-                $outcome = new BatchOutcome(0, $this->markFailed($batch, $e->getMessage()), []);
+                $outcome = new BatchOutcome(0, $this->markFailed($batch, $e->getMessage(), $offset), []);
             }
 
             $this->sink->record($outcome);
+            $offset += count($batch);
         }
     }
 
     /**
      * @param  array<int, array<string, mixed>|Model>  $batch
+     * @param  int  $offset  run-wide position of the batch's first row; only used when the terminal asks for run-wide identifiers
      */
-    public function reconcile(array $batch, BatchResponse $response): BatchOutcome
+    public function reconcile(array $batch, BatchResponse $response, int $offset = 0): BatchOutcome
     {
         $identifierKey = $this->identifierKey;
 
@@ -82,7 +87,7 @@ final class BatchProcessor
             $attrs = $outputRecord;
             unset($attrs[$identifierKey]);
 
-            $matched[] = [$id, $row, $attrs, $row];
+            $matched[] = [$this->runWideIdentifier($id, $offset), $row, $attrs, $row];
         }
 
         [$succeeded, $failures, $hookErrors] = $this->writeRows($matched);
@@ -94,11 +99,11 @@ final class BatchProcessor
                 $input = $lookup[(string) $id];
                 unset($lookup[(string) $id]);
             }
-            $failures[] = new FailedRecord(identifier: $id, reason: $failure->reason, input: $input);
+            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: $failure->reason, input: $input);
         }
 
         foreach ($lookup as $id => $row) {
-            $failures[] = new FailedRecord(identifier: $id, reason: 'no response from AI', input: $row);
+            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: 'no response from AI', input: $row);
         }
 
         return new BatchOutcome($succeeded, $failures, $discarded, $hookErrors);
@@ -126,10 +131,13 @@ final class BatchProcessor
 
     /**
      * Write each row through the terminal, collect what it produced, and run the
-     * hooks: afterRow() after each successful write, afterChunk() once with every
-     * produced value when at least one row was written. A write that throws is a
-     * FailedRecord; a hook that throws is report()ed and becomes a HookError —
-     * one per written row for a chunk hook — and never changes `succeeded`.
+     * follow-ups: afterRow() after each successful write, then — when at least
+     * one row was written — commitChunk() and afterChunk() once with every
+     * produced value. A write that throws is a FailedRecord; a commitChunk() that
+     * throws fails every written row of the chunk (not report()ed, `succeeded`
+     * 0, afterChunk() skipped); both reasons carry the terminal's failure
+     * prefix. A hook that throws is report()ed and becomes a HookError — one per
+     * written row for a chunk hook — and never changes `succeeded`.
      *
      * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed}>  $rows  [identifier, input, attrs, failure input]
      * @return array{0: int, 1: array<int, FailedRecord>, 2: array<int, HookError>}
@@ -144,12 +152,12 @@ final class BatchProcessor
             try {
                 $produced = $this->terminal->writeRow($identifier, $input, $attrs);
             } catch (\Throwable $e) {
-                $failures[] = new FailedRecord(identifier: $identifier, reason: 'write error: '.$e->getMessage(), input: $failureInput);
+                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput);
 
                 continue;
             }
 
-            $written[] = [$identifier, $input, $produced];
+            $written[] = [$identifier, $input, $produced, $failureInput];
 
             try {
                 $this->terminal->afterRow($produced);
@@ -159,14 +167,28 @@ final class BatchProcessor
             }
         }
 
-        if ($written !== []) {
-            try {
-                $this->terminal->afterChunk(array_column($written, 2));
-            } catch (\Throwable $e) {
-                report($e);
-                foreach ($written as [$identifier, $input]) {
-                    $hookErrors[] = new HookError($identifier, 'chunk hook error: '.$e->getMessage(), $input);
-                }
+        if ($written === []) {
+            return [0, $failures, $hookErrors];
+        }
+
+        $produced = array_column($written, 2);
+
+        try {
+            $this->terminal->commitChunk($produced);
+        } catch (\Throwable $e) {
+            foreach ($written as [$identifier, , , $failureInput]) {
+                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput);
+            }
+
+            return [0, $failures, $hookErrors];
+        }
+
+        try {
+            $this->terminal->afterChunk($produced);
+        } catch (\Throwable $e) {
+            report($e);
+            foreach ($written as [$identifier, $input]) {
+                $hookErrors[] = new HookError($identifier, 'chunk hook error: '.$e->getMessage(), $input);
             }
         }
 
@@ -177,14 +199,28 @@ final class BatchProcessor
      * @param  array<int, array<string, mixed>|Model>  $batch
      * @return array<int, FailedRecord>
      */
-    private function markFailed(array $batch, string $reason): array
+    private function markFailed(array $batch, string $reason, int $offset): array
     {
         $failures = [];
         foreach ($batch as $index => $row) {
-            $failures[] = new FailedRecord(identifier: $this->identifierFor($index, $row), reason: $reason, input: $row);
+            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($this->identifierFor($index, $row), $offset), reason: $reason, input: $row);
         }
 
         return $failures;
+    }
+
+    /**
+     * Shift a chunk-local `_index` identifier to its run-wide position when the
+     * terminal asks for it. Write terminals, and null or non-numeric
+     * identifiers (nothing to shift), pass through unchanged.
+     */
+    private function runWideIdentifier(mixed $identifier, int $offset): mixed
+    {
+        if (! $this->terminal->usesRunWideIdentifiers() || ! is_numeric($identifier)) {
+            return $identifier;
+        }
+
+        return $offset + (int) $identifier;
     }
 
     /**

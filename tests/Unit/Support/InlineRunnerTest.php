@@ -47,6 +47,18 @@ function runInline(InlineRunner $runner, array $responses, array &$written, ?Sol
                 ($this->afterRow)($produced);
             }
 
+            public function commitChunk(array $produced): void {}
+
+            public function failurePrefix(): string
+            {
+                return 'write error: ';
+            }
+
+            public function usesRunWideIdentifiers(): bool
+            {
+                return false;
+            }
+
             public function afterChunk(array $produced): void {}
         },
         run: $run,

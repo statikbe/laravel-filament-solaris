@@ -5,8 +5,8 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Where the records loop hands each reconciled row: write it, then run the
- * per-row and per-chunk follow-ups on what the write produced. The
+ * Where the records loop hands each reconciled row: write it, commit the chunk,
+ * then run the per-row and per-chunk follow-ups on what the write produced. The
  * {@see BatchProcessor} owns the collection and the hook-error capture.
  *
  * @internal
@@ -24,6 +24,20 @@ interface RowTerminal
     /** Per-row follow-up on what writeRow() returned. May throw. */
     public function afterRow(mixed $produced): void;
 
-    /** @param  array<int, mixed>  $produced  what writeRow() returned for the chunk's written rows. May throw. */
+    /**
+     * Commit the chunk's produced rows; throw to fail all of them. Runs after
+     * the per-row step and before afterChunk(). Write terminals: no-op.
+     *
+     * @param  array<int, mixed>  $produced  what writeRow() returned for the chunk's written rows
+     */
+    public function commitChunk(array $produced): void;
+
+    /** Prefix for a writeRow()/commitChunk() failure reason, e.g. 'write error: '. */
+    public function failurePrefix(): string;
+
+    /** True: identifiers handed to writeRow() and failure identifiers are run-wide (offset + _index). */
+    public function usesRunWideIdentifiers(): bool;
+
+    /** @param  array<int, mixed>  $produced  what writeRow() returned for the chunk's committed rows. May throw. */
     public function afterChunk(array $produced): void;
 }
