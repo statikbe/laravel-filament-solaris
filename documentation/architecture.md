@@ -144,6 +144,9 @@ classDiagram
     class RowTerminal {
         <<interface>>
     }
+    class HandlerTerminal {
+        handle row | chunk
+    }
     class RecordWriter {
         create | update
     }
@@ -184,6 +187,7 @@ classDiagram
     FinalizeRun ..> CompletionHandlerRunner
     BatchProcessor ..> RowTerminal : persist row
     RowTerminal <|.. RecordWriter
+    RowTerminal <|.. HandlerTerminal
     BatchProcessor ..> BatchSink : record outcome
     RecordWriter ..> SanitizerExecutor : before write
     BatchSink <|.. DatabaseBatchSink

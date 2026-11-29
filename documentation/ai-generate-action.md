@@ -277,6 +277,36 @@ Key points:
 
 Delivery adapts to the path: **inline** flashes a session toast; **queued** (no session on the worker) sends a Filament **database** notification to the run's initiating user, falling back to a log line if no notifiable resolves. Disable it entirely with `batch_tracking.completion.notify => false`.
 
+### Per-row handlers: `->handleUsing()` / `->handleChunkUsing()` with `->sourceRecords()`
+
+Without `->sourceRecords()`, `->handleUsing()` is the single-call handler described under
+[Handler Contract](#handler-contract) (Closure only, unchanged). With `->sourceRecords()` it runs
+**once per generated row** and receives a `RowResult`; `->handleChunkUsing()` runs once per AI call
+with every matched row of that call. Instead of writing to a model, your code decides what to store.
+
+```php
+AiGenerateAction::make('check')
+    ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required(), 'reason' => $s->string()->required()])
+    ->sourceRecords(fn () => Reading::query())
+    ->batchSize(20)
+    ->handleUsing(fn (array $output, RowResult $result) => Finding::create($output + ['key' => $result->key]))
+    // or per AI call:
+    // ->handleChunkUsing(fn (array $rows, array $userInput) => Finding::insert(array_column($rows, 'output')))
+    // or a class, which also runs with ->queued():
+    // ->handleUsing(StoreFinding::class)
+```
+
+A per-row Closure can take `$result` (the `RowResult`), `$output`, `$source`, `$attachments`,
+`$userInput`, or any parameter typed `RowResult`, plus Filament's usual injections. A chunk Closure
+takes `$rows` and `$userInput`. A class-string must implement `RowHandler` / `ChunkHandler`
+and is the only kind `->queued()` accepts. `->handleChunkUsing()` needs `->sourceRecords()`, and a
+class-string `->handleUsing()` needs it too.
+
+What a `RowResult` holds, handler errors becoming failed rows, and run-wide failure identifiers
+are those of [`Handle` destinations](ai-generator.md#send-results-to-your-code-handleusing--handlebulk).
+A custom `->outputSchema()` works in batched mode. The handler setters are mutually exclusive with
+`->createRecords()` / `->updateRecords()`.
+
 ### Large imports — `->queued()`
 
 For more than ~50 rows, running AI calls synchronously in a web request exceeds timeouts and blocks the UI. `->queued()` flips the records loop onto the queue: the request returns immediately after dispatching a `Bus::batch` of per-chunk jobs, each making one AI call on a worker.
@@ -654,6 +684,11 @@ AiGenerateAction::assertCalledTimes(1);
 
 // Was it never called?
 AiGenerateAction::assertNotCalled();
+
+// Per-row / per-chunk handler Closures (class handlers are not recorded, so they stay queueable):
+AiGenerateAction::assertRowsHandled(function (array $rows) {   // array<int, RowResult>
+    expect($rows)->toHaveCount(2)->and($rows[0]->output['name'])->toBe('Technology');
+});
 
 // Inspect the EXACT value your ->handleUsing() handler received — a BatchResponse
 // in forModel mode, or the raw array in custom-schema mode. Fails if no handler

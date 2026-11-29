@@ -218,6 +218,68 @@ Setting a hook twice, or a class that does not implement the interface, throws a
 `InvalidArgumentException` at the setter. `runQueued()` with a closure hook throws a
 `RuntimeException` before dispatch: use a class.
 
+### Send results to your code: `Handle::using()` / `Handle::bulk()`
+
+Not every run wants write-back. `Handle` hands each generated row (or each AI call's rows) to your
+own code, which decides what to store. `Handle::using()` runs once per row, `Handle::bulk()` once
+per AI call with every matched row of that call. A handler is a closure (inline runs only) or a
+class-string implementing `RowHandler` / `ChunkHandler`, resolved from the container (once per
+run inline, once per job on the queue worker). Return values are ignored.
+
+```php
+AiGenerator::make()
+    ->prompt('Flag implausible values.')
+    ->schema(fn (JsonSchemaTypeFactory $s) => [
+        'plausible' => $s->boolean()->required(),
+        'reason' => $s->string()->required(),
+    ])
+    ->inputRows(Rows::from($fields)->perCall(20)->context(['label', 'value']))
+    ->resultsTo(Handle::using(StoreFinding::class))
+    ->runQueued();
+
+class StoreFinding implements RowHandler
+{
+    public function handle(RowResult $row): mixed
+    {
+        Finding::updateOrCreate(['key' => $row->key], $row->output + ['field_id' => $row->source['id']]);
+
+        return null;
+    }
+}
+
+// Per AI call: receives array<int, RowResult>
+->resultsTo(Handle::bulk(fn (array $rows) => Finding::insert(array_column($rows, 'output'))))
+```
+
+A `Handle` run needs a response schema: either `->schema()` (it works batched: the
+`records[]` / `failed[]` envelope with the identifier wraps your per-record schema; on the queue
+it is resolved once at dispatch) or `->forModel()` (the handler gets the attribute array, nothing
+is written). Without `inputRows()`, one record is generated and handed to the handler. There are
+no `afterWritten()` hooks on `Handle`: the handler is the follow-up.
+
+A `RowResult` carries:
+
+- `output`: the parsed record, sanitized, identifier removed.
+- `source`: the source row as given inline (a `Model` or an array); the plain-array descriptor on
+  the queue worker; `null` for `Rows::generate()`.
+- `attachments`: files sent with this row. Always `[]` for now.
+- `index`: the row's position in the **whole run** (0-based, across AI calls), unlike
+  `WrittenRecord::$identifier` which restarts per call. For `Rows::generate()` it is the
+  generated record's position.
+- `key`: `"{runId}:{index}"`, stable per row, for idempotency. An untracked inline run uses one
+  UUID generated per run as the prefix.
+- `runId`: the `SolarisBatchRun` id of a tracked or queued run, `null` for an untracked inline run.
+- `userInput`: the run's user input (`[]` when none), so a class handler can read per-run options.
+
+A handler that throws fails the row, not the run: per row, that row becomes a failure with reason
+`handler error: <message>`; per chunk, every row passed to the handler does. The run continues,
+failures show in the failure report, and the throw is not `report()`ed (like write errors). Rows
+the AI itself failed never reach the handler. On handler runs, failure identifiers (problem rows,
+failure report) carry the run-wide `index`, so a failed row matches the `key` you may already have
+processed.
+
+`runQueued()` needs a class handler; a closure throws a `RuntimeException` before dispatch.
+
 ### Mistakes that throw
 
 All are `InvalidArgumentException`s, thrown before any AI call (the first two, plus `perCall()` /
@@ -225,12 +287,14 @@ All are `InvalidArgumentException`s, thrown before any AI call (the first two, p
 
 - `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.
 - `inputRows()` without `resultsTo()`: the rows have nowhere to go.
-- `resultsTo()` without `forModel()`.
+- `resultsTo(Create|Update)` without `forModel()`; `resultsTo(Handle)` without `forModel()` or `->schema()`.
 - `Update::records()` without `Rows::from()`.
 - `forModel()` and `->schema()` both set (on any run, not only a single call).
 - `conversational()` combined with `inputRows()` or a destination.
 - `runInline(Inline::make())` on a single call (no `resultsTo()`).
-- `runQueued()` without a `Create` / `Update` destination.
+- `runQueued()` without a `Create` / `Update` / `Handle` destination.
+- `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
+- `runQueued()` with a closure handler (a `RuntimeException`, not an `InvalidArgumentException`).
 - `perCall()` or `Rows::generate()` below 1.
 
 ### Upgrading from the flat setters
