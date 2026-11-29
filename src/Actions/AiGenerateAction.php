@@ -18,6 +18,8 @@ use RuntimeException;
 use Statikbe\FilamentSolaris\Concerns\HasGenerationOptions;
 use Statikbe\FilamentSolaris\Concerns\HasQueuedExecution;
 use Statikbe\FilamentSolaris\Concerns\HasUserInput;
+use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
+use Statikbe\FilamentSolaris\Contracts\AfterWritten;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -80,6 +82,12 @@ class AiGenerateAction extends SolarisAction
     protected Builder|Collection|EloquentCollection|array|Closure|null $source = null;
 
     protected ?string $writeTerminal = null;
+
+    /** @var class-string<AfterWritten>|Closure|null */
+    protected string|Closure|null $afterWritten = null;
+
+    /** @var class-string<AfterChunkWritten>|Closure|null */
+    protected string|Closure|null $afterChunkWritten = null;
 
     protected int $writeTerminalCount = 0;
 
@@ -228,6 +236,32 @@ class AiGenerateAction extends SolarisAction
     {
         $this->writeTerminal = RecordWriter::UPDATE;
         $this->writeTerminalCount++;
+
+        return $this;
+    }
+
+    /**
+     * Run a hook after each record is written (createRecords/updateRecords only).
+     * A class implementing AfterWritten (queue-safe) or a closure (inline only).
+     * Class validation happens when the run builds its Create/Update destination.
+     *
+     * @param  class-string<AfterWritten>|Closure  $hook
+     */
+    public function afterWritten(string|Closure $hook): static
+    {
+        $this->afterWritten = $hook;
+
+        return $this;
+    }
+
+    /**
+     * Run a hook once per AI call with every row of that call that was written.
+     *
+     * @param  class-string<AfterChunkWritten>|Closure  $hook
+     */
+    public function afterChunkWritten(string|Closure $hook): static
+    {
+        $this->afterChunkWritten = $hook;
 
         return $this;
     }
@@ -460,6 +494,27 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
+     * Pass this action's write hooks onto a Create/Update destination.
+     *
+     * @template T of Create|Update
+     *
+     * @param  T  $destination
+     * @return T
+     */
+    protected function withWriteHooks(Create|Update $destination): Create|Update
+    {
+        if ($this->afterWritten !== null) {
+            $destination->afterWritten($this->afterWritten);
+        }
+
+        if ($this->afterChunkWritten !== null) {
+            $destination->afterChunkWritten($this->afterChunkWritten);
+        }
+
+        return $destination;
+    }
+
+    /**
      * Seed-from-scratch create via the headless service. The service throws on an
      * AI failure (wrapped as BatchGenerationException); convert it back to the
      * action's user-facing notification — translated for a real AiException, the
@@ -509,7 +564,7 @@ class AiGenerateAction extends SolarisAction
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
             ->inputRows(Rows::generate($this->resolveRecordCount($userInput))->userInput($userInput))
-            ->resultsTo(Create::records())
+            ->resultsTo($this->withWriteHooks(Create::records()))
             ->prompt($this->wrapFromScratchInstruction())
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())
@@ -864,6 +919,10 @@ class AiGenerateAction extends SolarisAction
             throw new RuntimeException('AiGenerateAction ->count() is incompatible with ->sourceRecords() — the source defines how many rows to process.');
         }
 
+        if (($this->afterWritten !== null || $this->afterChunkWritten !== null) && $this->writeTerminal === null) {
+            throw new RuntimeException('AiGenerateAction ->afterWritten()/->afterChunkWritten() require ->createRecords() or ->updateRecords().');
+        }
+
         // Queued guards — only validate when the flag is statically true.
         // A Closure-gated queued flag is deferred to execution time.
         $queued = $this->queued === true;
@@ -961,7 +1020,7 @@ class AiGenerateAction extends SolarisAction
                     ->context($this->promptContextColumns)
                     ->userInput($userInput),
             )
-            ->resultsTo($this->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records())
+            ->resultsTo($this->withWriteHooks($this->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records()))
             ->prompt($this->wrapBatchInstruction())
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())

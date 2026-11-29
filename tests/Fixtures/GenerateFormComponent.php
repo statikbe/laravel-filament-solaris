@@ -471,6 +471,58 @@ class GenerateFormComponent extends FormsComponent
             ->createRecords();
     }
 
+    public function hookedImportAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('hookedImport')
+            ->forModel(SeedCategory::class)
+            ->prompt('Create the records below.')
+            ->sourceRecords([['name' => 'A', 'slug' => 'a'], ['name' => 'B', 'slug' => 'b']])
+            ->batchSize(10)
+            ->createRecords()
+            ->afterWritten(RecordingAfterWritten::class);
+    }
+
+    public function hookedChunkUpdateAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('hookedChunkUpdate')
+            ->forModel(SeedCategory::class)
+            ->prompt('Update the records below.')
+            ->sourceRecords(fn () => SeedCategory::all())
+            ->batchSize(10)
+            ->updateRecords()
+            ->afterChunkWritten(RecordingAfterChunkWritten::class);
+    }
+
+    public function hookedFromScratchAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('hookedFromScratch')
+            ->prompt('Generate categories.')
+            ->forModel(SeedCategory::class)
+            ->count(2)
+            ->createRecords()
+            ->afterWritten(RecordingAfterWritten::class);
+    }
+
+    public function hookWithoutTerminalAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('hookWithoutTerminal')
+            ->prompt('x')
+            ->forModel(SeedCategory::class)
+            ->handleUsing(fn () => null)
+            ->afterWritten(RecordingAfterWritten::class);
+    }
+
+    public function queuedClosureHookAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('queuedClosureHook')
+            ->forModel(SeedCategory::class)
+            ->prompt('x')
+            ->sourceRecords([['name' => 'A', 'slug' => 'a']])
+            ->queued()
+            ->createRecords()
+            ->afterWritten(fn () => null);
+    }
+
     public function queuedHandlerAction(): AiGenerateAction
     {
         return AiGenerateAction::make('queuedHandler')
