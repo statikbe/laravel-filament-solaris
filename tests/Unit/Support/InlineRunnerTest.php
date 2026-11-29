@@ -1,11 +1,13 @@
 <?php
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Event;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingHandler;
 
@@ -25,8 +27,22 @@ function runInline(InlineRunner $runner, array $responses, array &$written, ?Sol
         generateResponse: function () use (&$i, $responses): BatchResponse {
             return BatchResponse::fromArray($responses[$i++] ?? ['records' => [], 'failed' => []]);
         },
-        persistRecord: function (mixed $source, array $attrs) use (&$written): void {
+        terminal: new class(function (array $attrs) use (&$written): void {
             $written[] = $attrs;
+        }) implements RowTerminal
+        {
+            public function __construct(private Closure $record) {}
+
+            public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): mixed
+            {
+                ($this->record)($attrs);
+
+                return null;
+            }
+
+            public function afterRow(mixed $produced): void {}
+
+            public function afterChunk(array $produced): void {}
         },
         run: $run,
         completionHandlers: $handlers,

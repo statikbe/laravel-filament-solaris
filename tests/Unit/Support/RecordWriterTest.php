@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
+use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
@@ -65,3 +66,43 @@ it('re-fetches and updates by pk when the row is a plain descriptor (worker path
 it('throws when an update target no longer exists', function () {
     (new RecordWriter(SeedCategory::class, RecordWriter::UPDATE))->write(['id' => 999999], ['name' => 'X']);
 })->throws(RuntimeException::class, 'no longer exists');
+
+it('returns the created model', function () {
+    $model = (new RecordWriter(SeedCategory::class, RecordWriter::CREATE))->write(['_index' => 0], ['name' => 'Fresh']);
+
+    expect($model)->toBeInstanceOf(SeedCategory::class)
+        ->and($model->exists)->toBeTrue()
+        ->and($model->name)->toBe('Fresh');
+});
+
+it('returns the updated model', function () {
+    $live = SeedCategory::create(['name' => 'Old']);
+
+    $returned = (new RecordWriter(SeedCategory::class, RecordWriter::UPDATE))->write($live, ['name' => 'New']);
+    $refetched = (new RecordWriter(SeedCategory::class, RecordWriter::UPDATE))->write(['id' => $live->id], ['name' => 'Newer']);
+
+    expect($returned)->toBe($live)
+        ->and($returned->name)->toBe('New')
+        ->and($refetched)->toBeInstanceOf(SeedCategory::class)
+        ->and($refetched->is($live))->toBeTrue()
+        ->and($refetched->name)->toBe('Newer');
+});
+
+it('writeRow returns a WrittenRecord with identifier, model, input and empty metadata', function () {
+    $live = SeedCategory::create(['name' => 'Old']);
+
+    $written = (new RecordWriter(SeedCategory::class, RecordWriter::UPDATE))->writeRow($live->id, $live, ['name' => 'New']);
+
+    expect($written)->toBeInstanceOf(WrittenRecord::class)
+        ->and($written->identifier)->toBe($live->id)
+        ->and($written->model)->toBe($live)
+        ->and($written->model->name)->toBe('New')
+        ->and($written->input)->toBe($live)
+        ->and($written->metadata)->toBe([]);
+
+    $created = (new RecordWriter(SeedCategory::class, RecordWriter::CREATE))->writeRow(0, null, ['name' => 'Fresh']);
+
+    expect($created->identifier)->toBe(0)
+        ->and($created->input)->toBeNull()
+        ->and($created->model->name)->toBe('Fresh');
+});

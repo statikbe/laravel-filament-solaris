@@ -67,7 +67,7 @@ class ProcessChunkJob implements ShouldQueue
             $processor = new BatchProcessor(
                 $this->config->identifierKey,
                 fn (array $batch): BatchResponse => $this->generate(),
-                fn (mixed $row, array $attrs) => $this->writeRow($row, $attrs),
+                $this->writer(),
                 $sink,
             );
 
@@ -108,7 +108,7 @@ class ProcessChunkJob implements ShouldQueue
             unset($attrs[$key]);
 
             try {
-                $this->writeRow($record, $attrs);
+                $this->writer()->write($record, $attrs);
                 $succeeded++;
             } catch (\Throwable $e) {
                 $failures[] = new FailedRecord($record[$key] ?? $index, 'write error: '.$e->getMessage(), $record);
@@ -163,8 +163,7 @@ class ProcessChunkJob implements ShouldQueue
         )));
     }
 
-    /** @param  array<string, mixed>  $attrs */
-    private function writeRow(mixed $row, array $attrs): void
+    private function writer(): RecordWriter
     {
         $modelClass = $this->config->modelClass;
         $terminal = $this->config->writeTerminal;
@@ -173,7 +172,7 @@ class ProcessChunkJob implements ShouldQueue
             throw new \RuntimeException('ProcessChunkJob requires a model class + write terminal for write-back.');
         }
 
-        (new RecordWriter($modelClass, $terminal, $this->config->sanitizers))->write($row, $attrs);
+        return new RecordWriter($modelClass, $terminal, $this->config->sanitizers);
     }
 
     /** @return Closure(JsonSchemaTypeFactory): array<string, mixed> */

@@ -1,10 +1,67 @@
 <?php
 
+use Illuminate\Database\Eloquent\Model;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
+use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+
+/**
+ * A RowTerminal test double: records every writeRow() call (identifier, input,
+ * attrs) and every hook call in order. Optional closures make writeRow /
+ * afterRow / afterChunk throw. writeRow() returns "produced:<identifier>".
+ */
+function recordingTerminal(?Closure $onWrite = null, ?Closure $onAfterRow = null, ?Closure $onAfterChunk = null): RowTerminal
+{
+    return new class($onWrite, $onAfterRow, $onAfterChunk) implements RowTerminal
+    {
+        /** @var array<int, array{0: mixed, 1: mixed, 2: array<string, mixed>}> */
+        public array $writes = [];
+
+        /** @var array<int, mixed> */
+        public array $afterRowCalls = [];
+
+        /** @var array<int, array<int, mixed>> */
+        public array $afterChunkCalls = [];
+
+        /** @var array<int, string> */
+        public array $events = [];
+
+        public function __construct(private ?Closure $onWrite, private ?Closure $onAfterRow, private ?Closure $onAfterChunk) {}
+
+        public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): mixed
+        {
+            if ($this->onWrite !== null) {
+                ($this->onWrite)($identifier, $input, $attrs);
+            }
+            $this->writes[] = [$identifier, $input, $attrs];
+            $this->events[] = 'write:'.$identifier;
+
+            return 'produced:'.$identifier;
+        }
+
+        public function afterRow(mixed $produced): void
+        {
+            $this->afterRowCalls[] = $produced;
+            $this->events[] = 'afterRow:'.$produced;
+            if ($this->onAfterRow !== null) {
+                ($this->onAfterRow)($produced);
+            }
+        }
+
+        public function afterChunk(array $produced): void
+        {
+            $this->afterChunkCalls[] = $produced;
+            $this->events[] = 'afterChunk';
+            if ($this->onAfterChunk !== null) {
+                ($this->onAfterChunk)($produced);
+            }
+        }
+    };
+}
 
 /**
  * Build a processor whose AI call returns the given canned responses (one per
@@ -21,9 +78,9 @@ function makeProcessor(string $identifierKey, array $responses, array &$written,
         generateResponse: function () use (&$i, $responses): BatchResponse {
             return BatchResponse::fromArray($responses[$i++] ?? ['records' => [], 'failed' => []]);
         },
-        persistRecord: function (mixed $source, array $attributes) use (&$written): void {
+        terminal: recordingTerminal(function (mixed $identifier, mixed $input, array $attributes) use (&$written): void {
             $written[] = $attributes;
-        },
+        }),
         sink: $sink ?? new InMemoryBatchSink,
     );
 }
@@ -52,11 +109,11 @@ it('records a write error as a FailedRecord without aborting the batch', functio
             'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']],
             'failed' => [],
         ]),
-        persistRecord: function (mixed $source, array $attributes): void {
+        terminal: recordingTerminal(function (mixed $identifier, mixed $input, array $attributes): void {
             if (($attributes['name'] ?? null) === 'B') {
                 throw new RuntimeException('boom');
             }
-        },
+        }),
         sink: $sink,
     );
 
@@ -188,7 +245,7 @@ it('marks a whole batch failed when generateResponse throws BatchGenerationExcep
 
             return BatchResponse::fromArray(['records' => [['_index' => 0, 'name' => 'C']], 'failed' => []]);
         },
-        persistRecord: fn () => null,
+        terminal: recordingTerminal(),
         sink: $sink,
     );
 
@@ -203,7 +260,7 @@ it('lets a non-BatchGenerationException throwable propagate (aborts the run)', f
     $processor = new BatchProcessor(
         identifierKey: '_index',
         generateResponse: fn () => throw new RuntimeException('genuine bug'),
-        persistRecord: fn () => null,
+        terminal: recordingTerminal(),
         sink: new InMemoryBatchSink,
     );
 
@@ -219,9 +276,9 @@ it('resolves a pk identifier from a plain array descriptor (worker path)', funct
             records: [['id' => 7, 'name' => 'Seven']],
             failed: [],
         ),
-        persistRecord: function (mixed $row, array $attrs) use (&$written) {
+        terminal: recordingTerminal(function (mixed $identifier, mixed $row, array $attrs) use (&$written): void {
             $written[] = [$row, $attrs];
-        },
+        }),
         sink: $sink = new InMemoryBatchSink,
     );
 
@@ -231,4 +288,177 @@ it('resolves a pk identifier from a plain array descriptor (worker path)', funct
     expect($written)->toHaveCount(1)
         ->and($written[0][0])->toBe(['id' => 7])
         ->and($written[0][1])->toBe(['name' => 'Seven']);
+});
+
+/**
+ * @param  array<int, array<string, mixed>>  $records
+ */
+function hookProcessor(RowTerminal $terminal, array $records, InMemoryBatchSink $sink): BatchProcessor
+{
+    return new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => BatchResponse::fromArray(['records' => $records, 'failed' => []]),
+        terminal: $terminal,
+        sink: $sink,
+    );
+}
+
+it('passes each written row to afterRow and the chunk to afterChunk once', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal();
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], $sink)
+        ->process([['x' => 0], ['x' => 1]], 10);
+
+    expect($terminal->afterRowCalls)->toBe(['produced:0', 'produced:1'])
+        ->and($terminal->afterChunkCalls)->toBe([['produced:0', 'produced:1']])
+        ->and($terminal->events)->toBe(['write:0', 'afterRow:produced:0', 'write:1', 'afterRow:produced:1', 'afterChunk'])
+        ->and($sink->hookErrors())->toBe([]);
+});
+
+it('excludes rows whose write failed from afterChunk', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(function (mixed $identifier, mixed $input, array $attrs): void {
+        if ($attrs['name'] === 'B') {
+            throw new RuntimeException('boom');
+        }
+    });
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], $sink)
+        ->process([['x' => 0], ['x' => 1]], 10);
+
+    expect($terminal->afterRowCalls)->toBe(['produced:0'])
+        ->and($terminal->afterChunkCalls)->toBe([['produced:0']])
+        ->and($sink->failures())->toHaveCount(1)
+        ->and($sink->failures()[0]->reason)->toBe('write error: boom');
+});
+
+it('does not call afterChunk when no row was written', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal();
+
+    hookProcessor($terminal, [], $sink)->process([['x' => 0]], 10);
+
+    expect($terminal->afterChunkCalls)->toBe([])
+        ->and($terminal->afterRowCalls)->toBe([]);
+});
+
+it('records a per-row hook error and keeps the row succeeded', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(onAfterRow: function (mixed $produced): void {
+        if ($produced === 'produced:0') {
+            throw new RuntimeException('nope');
+        }
+    });
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], $sink)
+        ->process([['x' => 0], ['x' => 1]], 10);
+
+    expect($sink->succeeded())->toBe(2)
+        ->and($sink->failures())->toBe([])
+        ->and($sink->hookErrors())->toHaveCount(1)
+        ->and($sink->hookErrors()[0]->reason)->toBe('row hook error: nope')
+        ->and($sink->hookErrors()[0]->identifier)->toBe(0)
+        ->and($sink->hookErrors()[0]->input)->toBe(['x' => 0])
+        ->and($terminal->afterChunkCalls)->toBe([['produced:0', 'produced:1']]);
+});
+
+it('records a chunk hook error once per written row', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(
+        onWrite: function (mixed $identifier, mixed $input, array $attrs): void {
+            if ($attrs['name'] === 'B') {
+                throw new RuntimeException('boom');
+            }
+        },
+        onAfterChunk: fn () => throw new RuntimeException('chunk down'),
+    );
+
+    hookProcessor($terminal, [
+        ['_index' => 0, 'name' => 'A'],
+        ['_index' => 1, 'name' => 'B'],
+        ['_index' => 2, 'name' => 'C'],
+    ], $sink)->process([['x' => 0], ['x' => 1], ['x' => 2]], 10);
+
+    $errors = $sink->hookErrors();
+
+    expect($sink->succeeded())->toBe(2)
+        ->and($sink->failures())->toHaveCount(1)
+        ->and($errors)->toHaveCount(2)
+        ->and(array_map(fn ($e) => $e->identifier, $errors))->toBe([0, 2])
+        ->and(array_map(fn ($e) => $e->reason, $errors))->toBe(['chunk hook error: chunk down', 'chunk hook error: chunk down'])
+        ->and(array_map(fn ($e) => $e->input, $errors))->toBe([['x' => 0], ['x' => 2]]);
+});
+
+it('records both a row and a chunk hook error for the same row', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(
+        onAfterRow: fn () => throw new RuntimeException('row down'),
+        onAfterChunk: fn () => throw new RuntimeException('chunk down'),
+    );
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A']], $sink)->process([['x' => 0]], 10);
+
+    $errors = $sink->hookErrors();
+
+    expect($sink->succeeded())->toBe(1)
+        ->and($errors)->toHaveCount(2)
+        ->and($errors[0]->identifier)->toBe(0)
+        ->and($errors[0]->reason)->toBe('row hook error: row down')
+        ->and($errors[1]->identifier)->toBe(0)
+        ->and($errors[1]->reason)->toBe('chunk hook error: chunk down');
+});
+
+it('writeAll writes from-scratch records with input null and runs the hooks', function () {
+    $terminal = recordingTerminal(function (mixed $identifier, mixed $input, array $attrs): void {
+        if ($attrs['name'] === 'C') {
+            throw new RuntimeException('boom');
+        }
+    });
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => throw new LogicException('writeAll must not call the AI'),
+        terminal: $terminal,
+        sink: new InMemoryBatchSink,
+    );
+
+    $outcome = $processor->writeAll(new BatchResponse(
+        records: [['name' => 'A'], ['name' => 'B'], ['name' => 'C']],
+        failed: [new FailedRecord('x', 'AI said no')],
+    ));
+
+    // The double records successful writes only; C threw before being recorded.
+    expect($terminal->writes)->toBe([
+        [0, null, ['name' => 'A']],
+        [1, null, ['name' => 'B']],
+    ])
+        ->and($terminal->afterRowCalls)->toBe(['produced:0', 'produced:1'])
+        ->and($terminal->afterChunkCalls)->toBe([['produced:0', 'produced:1']])
+        ->and($outcome->succeeded)->toBe(2)
+        ->and($outcome->failures)->toHaveCount(2)
+        ->and($outcome->failures[0]->identifier)->toBe('x')
+        ->and($outcome->failures[0]->reason)->toBe('AI said no')
+        ->and($outcome->failures[1]->identifier)->toBe(2)
+        ->and($outcome->failures[1]->reason)->toBe('write error: boom')
+        ->and($outcome->failures[1]->input)->toBe(['name' => 'C'])
+        ->and($outcome->hookErrors)->toBe([]);
+});
+
+it('writeAll takes the identifier from the record when present and strips it from attrs', function () {
+    $terminal = recordingTerminal(onAfterRow: fn () => throw new RuntimeException('nope'));
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => throw new LogicException('unused'),
+        terminal: $terminal,
+        sink: new InMemoryBatchSink,
+    );
+
+    $outcome = $processor->writeAll(new BatchResponse(records: [['_index' => 5, 'name' => 'A']], failed: []));
+
+    expect($terminal->writes)->toBe([[5, null, ['name' => 'A']]])
+        ->and($outcome->succeeded)->toBe(1)
+        ->and($outcome->hookErrors)->toHaveCount(1)
+        ->and($outcome->hookErrors[0]->identifier)->toBe(5)
+        ->and($outcome->hookErrors[0]->reason)->toBe('row hook error: nope')
+        ->and($outcome->hookErrors[0]->input)->toBeNull();
 });

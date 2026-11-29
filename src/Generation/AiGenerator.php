@@ -625,8 +625,7 @@ class AiGenerator
             return $this->runFromScratch();
         }
 
-        $modelClass = $this->modelClass;
-        $writeTerminal = $this->writeTerminal();
+        $writer = new RecordWriter($this->modelClass, $this->writeTerminal(), $this->resolveSanitizers());
 
         $run = $this->isTracked()
             ? $this->createTrackedRun(is_countable($rows) ? count($rows) : null)
@@ -638,7 +637,7 @@ class AiGenerator
             batchSize: $this->perCall(),
             identifierKey: $this->resolveIdentifierKey(),
             generateResponse: $this->responseGeneratorOverride ?? $this->buildBatchResponseGenerator(),
-            persistRecord: fn (mixed $source, array $attrs) => (new RecordWriter($modelClass, $writeTerminal, $this->resolveSanitizers()))->write($source, $attrs),
+            terminal: $writer,
             run: $run,
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),

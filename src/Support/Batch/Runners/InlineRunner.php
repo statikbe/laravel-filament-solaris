@@ -14,6 +14,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
@@ -25,14 +26,14 @@ use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
  * finalize (failure manifest + completion handlers).
  *
  * The inline sibling of {@see QueuedRunner}: the caller resolves config to plain
- * values and the per-batch AI-call + write-back closures; this owns the lifecycle.
+ * values, the per-batch AI-call closure and the write-back {@see RowTerminal};
+ * this owns the lifecycle.
  */
 final class InlineRunner
 {
     /**
      * @param  iterable<int, array<string, mixed>|Model>  $rows
      * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generateResponse
-     * @param  Closure(mixed, array<string, mixed>): void  $persistRecord
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
      */
@@ -42,7 +43,7 @@ final class InlineRunner
         int $batchSize,
         string $identifierKey,
         Closure $generateResponse,
-        Closure $persistRecord,
+        RowTerminal $terminal,
         ?SolarisBatchRun $run,
         array $completionHandlers,
         array $userInput,
@@ -52,7 +53,7 @@ final class InlineRunner
             ? $collector
             : new CompositeBatchSink([$collector, new DatabaseBatchSink($run->id)]);
 
-        $processor = new BatchProcessor($identifierKey, $generateResponse, $persistRecord, $sink);
+        $processor = new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink);
         $processor->process($rows, $batchSize);
 
         foreach ($collector->discarded() as $drop) {

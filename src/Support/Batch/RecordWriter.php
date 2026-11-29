@@ -14,7 +14,7 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *
  * Reused by the inline batch path and the queued worker.
  */
-class RecordWriter
+class RecordWriter implements RowTerminal
 {
     public const CREATE = 'create';
 
@@ -31,24 +31,40 @@ class RecordWriter
     ) {}
 
     /**
+     * @param  array<string, mixed>|Model|null  $input
+     * @param  array<string, mixed>  $attrs
+     */
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): WrittenRecord
+    {
+        // The create terminal ignores the row, so the from-scratch path's null input is safe.
+        return new WrittenRecord($identifier, $this->write($input ?? [], $attrs), $input);
+    }
+
+    public function afterRow(mixed $produced): void {}
+
+    /** @param  array<int, mixed>  $produced */
+    public function afterChunk(array $produced): void {}
+
+    /**
+     * Create or update the record and return the written model: the created
+     * model, the live model that was updated, or (worker path) the re-fetched one.
+     *
      * @param  array<string, mixed>|Model  $row
      * @param  array<string, mixed>  $attrs
      */
-    public function write(array|Model $row, array $attrs): void
+    public function write(array|Model $row, array $attrs): Model
     {
         $attrs = $this->sanitizers?->execute($attrs) ?? $attrs;
 
         if ($this->terminal === self::CREATE) {
-            $this->modelClass::create($attrs);
-
-            return;
+            return $this->modelClass::create($attrs);
         }
 
         // UPDATE
         if ($row instanceof Model) {
             $row->update($attrs);
 
-            return;
+            return $row;
         }
 
         // Worker path: descriptor is a plain array carrying the pk. Re-fetch fresh so we
@@ -61,5 +77,7 @@ class RecordWriter
         }
 
         $model->update($attrs);
+
+        return $model;
     }
 }

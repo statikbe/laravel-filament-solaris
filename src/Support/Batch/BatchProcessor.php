@@ -10,19 +10,20 @@ use Illuminate\Support\Collection;
 /**
  * Execution-agnostic records-loop engine: chunk source rows, get the AI's
  * structured response per chunk, reconcile output to input by identifier, write
- * the matches, and emit one BatchOutcome per batch to the sink. No logging, no
- * config, no Livewire — pure enough to unit-test with plain arrays.
+ * the matches through a {@see RowTerminal} (collecting what each write produced
+ * for the per-row and per-chunk hooks), and emit one BatchOutcome per batch to
+ * the sink. No logging, no config, no Livewire — pure enough to unit-test with
+ * plain arrays.
  */
 final class BatchProcessor
 {
     /**
      * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generateResponse  real or faked; throws BatchGenerationException on an AI-call failure
-     * @param  Closure(mixed, array<string, mixed>): void  $persistRecord  create/update the record
      */
     public function __construct(
         private string $identifierKey,
         private Closure $generateResponse,
-        private Closure $persistRecord,
+        private RowTerminal $terminal,
         private BatchSink $sink,
     ) {}
 
@@ -54,10 +55,9 @@ final class BatchProcessor
             $lookup[(string) $this->identifierFor($index, $row)] = $row;
         }
 
-        $succeeded = 0;
-        $failures = [];
         $discarded = [];
         $consumed = [];
+        $matched = [];
 
         foreach ($response->records as $outputRecord) {
             $id = $outputRecord[$identifierKey] ?? null;
@@ -82,13 +82,10 @@ final class BatchProcessor
             $attrs = $outputRecord;
             unset($attrs[$identifierKey]);
 
-            try {
-                ($this->persistRecord)($row, $attrs);
-                $succeeded++;
-            } catch (\Throwable $e) {
-                $failures[] = new FailedRecord(identifier: $id, reason: 'write error: '.$e->getMessage(), input: $row);
-            }
+            $matched[] = [$id, $row, $attrs, $row];
         }
+
+        [$succeeded, $failures, $hookErrors] = $this->writeRows($matched);
 
         foreach ($response->failed as $failure) {
             $id = $failure->identifier;
@@ -104,7 +101,76 @@ final class BatchProcessor
             $failures[] = new FailedRecord(identifier: $id, reason: 'no response from AI', input: $row);
         }
 
-        return new BatchOutcome($succeeded, $failures, $discarded);
+        return new BatchOutcome($succeeded, $failures, $discarded, $hookErrors);
+    }
+
+    /**
+     * From-scratch path (no input rows to reconcile against): write every
+     * returned record with a null input, run the hooks, and carry the AI's
+     * `failed[]` over. The caller records the returned outcome to its sink.
+     */
+    public function writeAll(BatchResponse $response): BatchOutcome
+    {
+        $rows = [];
+        foreach ($response->records as $index => $record) {
+            $attrs = $record;
+            unset($attrs[$this->identifierKey]);
+
+            $rows[] = [$record[$this->identifierKey] ?? $index, null, $attrs, $record];
+        }
+
+        [$succeeded, $writeFailures, $hookErrors] = $this->writeRows($rows);
+
+        return new BatchOutcome($succeeded, [...$response->failed, ...$writeFailures], [], $hookErrors);
+    }
+
+    /**
+     * Write each row through the terminal, collect what it produced, and run the
+     * hooks: afterRow() after each successful write, afterChunk() once with every
+     * produced value when at least one row was written. A write that throws is a
+     * FailedRecord; a hook that throws is report()ed and becomes a HookError —
+     * one per written row for a chunk hook — and never changes `succeeded`.
+     *
+     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed}>  $rows  [identifier, input, attrs, failure input]
+     * @return array{0: int, 1: array<int, FailedRecord>, 2: array<int, HookError>}
+     */
+    private function writeRows(array $rows): array
+    {
+        $failures = [];
+        $hookErrors = [];
+        $written = [];
+
+        foreach ($rows as [$identifier, $input, $attrs, $failureInput]) {
+            try {
+                $produced = $this->terminal->writeRow($identifier, $input, $attrs);
+            } catch (\Throwable $e) {
+                $failures[] = new FailedRecord(identifier: $identifier, reason: 'write error: '.$e->getMessage(), input: $failureInput);
+
+                continue;
+            }
+
+            $written[] = [$identifier, $input, $produced];
+
+            try {
+                $this->terminal->afterRow($produced);
+            } catch (\Throwable $e) {
+                report($e);
+                $hookErrors[] = new HookError($identifier, 'row hook error: '.$e->getMessage(), $input);
+            }
+        }
+
+        if ($written !== []) {
+            try {
+                $this->terminal->afterChunk(array_column($written, 2));
+            } catch (\Throwable $e) {
+                report($e);
+                foreach ($written as [$identifier, $input]) {
+                    $hookErrors[] = new HookError($identifier, 'chunk hook error: '.$e->getMessage(), $input);
+                }
+            }
+        }
+
+        return [count($written), $failures, $hookErrors];
     }
 
     /**
