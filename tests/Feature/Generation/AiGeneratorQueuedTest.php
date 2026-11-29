@@ -546,3 +546,25 @@ it('checks the closure sanitizer before the handler guard', function () {
 
     Bus::assertNothingBatched();
 });
+
+it('does not send userInput to the worker for a write-back run', function () {
+    Bus::fake();
+
+    AiGenerator::make()
+        ->eventSource('q-create-user-input')
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::from([['name' => 'a']])->userInput(['tone' => 'dry']))
+        ->resultsTo(Create::records())
+        ->runQueued();
+
+    $job = null;
+    Bus::assertBatched(function ($batch) use (&$job): bool {
+        $job = $batch->jobs->first();
+
+        return true;
+    });
+
+    expect($job->config->userInput)->toBe([])
+        ->and($job->config->handler)->toBeNull()
+        ->and($job->config->customSchema)->toBeNull();
+});

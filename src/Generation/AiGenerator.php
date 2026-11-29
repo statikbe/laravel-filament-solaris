@@ -613,20 +613,21 @@ class AiGenerator
             handler: $handler,
             handlerPerChunk: $handle?->isPerChunk() ?? false,
             customSchema: $this->resolveCustomSchemaProperties(),
-            userInput: $this->resolveUserInput(),
+            // Only a Handle run reads userInput on the worker; write-back payloads stay as before.
+            userInput: $handle !== null ? $this->resolveUserInput() : [],
         );
     }
 
     /**
      * The custom ->schema() property map, resolved once for the worker (the
-     * closure cannot serialise; the resolved Type map can). Null when the run
-     * uses the forModel() schema — the same split as resolveBatchSchemaResolver().
+     * closure cannot serialise; the resolved Type map can). Only a Handle run
+     * without forModel() has one; null otherwise.
      *
      * @return array<string, Type>|null
      */
     protected function resolveCustomSchemaProperties(): ?array
     {
-        if ($this->modelClass !== null || $this->schemaResolver === null) {
+        if (! $this->destination instanceof Handle || $this->modelClass !== null || $this->schemaResolver === null) {
             return null;
         }
 
