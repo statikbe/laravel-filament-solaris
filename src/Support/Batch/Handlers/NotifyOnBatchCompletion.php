@@ -80,7 +80,7 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
 
     protected function shouldAttachReport(BatchSummary $summary): bool
     {
-        if ($summary->failed === 0 || $summary->runId === null) {
+        if (($summary->failed === 0 && $summary->hookErrors === 0) || $summary->runId === null) {
             return false;
         }
 

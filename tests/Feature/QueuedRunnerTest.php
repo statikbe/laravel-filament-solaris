@@ -171,3 +171,20 @@ it('marks a run Failed when the batch had job-level failures', function () {
 
     expect($run->refresh()->status)->toBe(BatchRunStatus::Failed);
 });
+
+it('counts hook errors on the queued summary', function () {
+    RecordingHandler::$received = [];
+    $run = SolarisBatchRun::create([
+        'action_name' => 'importCategories', 'status' => BatchRunStatus::Processing,
+        'total' => 3, 'succeeded' => 3, 'failed' => 0,
+        'meta' => ['completionHandlers' => [RecordingHandler::class]],
+    ]);
+    foreach (['1', '2'] as $id) {
+        SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'hook_error', 'identifier' => $id, 'reason' => 'hook boom']);
+    }
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '3', 'reason' => 'x']);
+
+    (new FinalizeRun($run->id, 'importCategories'))->handle();
+
+    expect(RecordingHandler::$received[0]->hookErrors)->toBe(2);
+});

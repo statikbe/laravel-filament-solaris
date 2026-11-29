@@ -113,6 +113,19 @@ it('omits download actions when there are no failures', function () {
     expect(collect($data['actions'] ?? [])->pluck('url')->filter())->toBeEmpty();
 });
 
+it('attaches the failure report when only hooks failed, still as a success notification', function () {
+    $user = NotifiableUser::create(['name' => 'H', 'email' => 'h@x.test', 'password' => 'x']);
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'user_id' => (string) $user->getKey(), 'status' => BatchRunStatus::Completed, 'succeeded' => 3, 'failed' => 0]);
+
+    app(NotifyOnBatchCompletion::class)->handle(
+        new BatchSummary('x', $run->id, 3, 0, 0, BatchRunStatus::Completed, queued: true, hookErrors: 1),
+    );
+
+    $data = $user->fresh()->notifications()->first()->data;
+    expect(collect($data['actions'] ?? [])->pluck('name'))->toContain('download_failures_csv')
+        ->and($data['status'])->toBe('success');
+});
+
 it('omits download actions when attach_failure_report is off', function () {
     config()->set('filament-solaris.batch_tracking.completion.failure_report', false);
     $user = NotifiableUser::create(['name' => 'C', 'email' => 'c@x.test', 'password' => 'x']);
