@@ -5,16 +5,16 @@
 > numbered specs in this directory. Architecture diagrams live in
 > [`../documentation/architecture.md`](../documentation/architecture.md).
 >
-> **Last reviewed:** 2026-11-25.
+> **Last reviewed:** 2026-11-29.
 
 ## Repo state
 
 | | |
 |---|---|
-| Suite | 992 Pest tests, PHPStan level 5 |
-| Numbered specs | 50 in `specs/` |
+| Suite | 1042 Pest tests, PHPStan level 5 |
+| Numbered specs | 51 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | `main` is ahead of `origin/main`: docs commits, spec 47 (merged 2026-11-22), specs 48 and 49 (merged 2026-11-23), spec 50 (merged 2026-11-25) |
+| Unpushed | `main` is ahead of `origin/main`: docs commits, spec 47 (merged 2026-11-22), specs 48 and 49 (merged 2026-11-23), spec 50 (merged 2026-11-25); spec 51 is on branch `feature/after-written-hooks`, not merged |
 
 ---
 
@@ -24,7 +24,9 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
 
 1. **Terminal + config redesign** — per-row collection in `BatchProcessor`, the terminal set
    (write / handler / fan-out), mode-scoped config objects ([spec 41](41-handler-terminal-and-agent-reuse.md)
-   §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook.
+   §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook (done in spec 51).
+   Progress: spec 50 ✅, spec 51 ✅; 52 (`Handle` destinations + one call per row) and 53
+   (retries, result collection, queue targeting) remain.
 2. **Release 0.5.**
 3. **[Spec 39](39-conversational-preview-exploration.md)** — shared conversational + preview, staging store.
 4. **Guidance re-run seam** (spec 41 §7 step 7) and **presets parity on the generate side**
@@ -59,6 +61,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Reusable generators — `setUp()` hook + reuse docs ([spec 43](43-reusable-generators.md)) | ✅ merged | Replaces the reversed split. No breaking change |
 | Single-call `forModel()` / `sanitize()` + batch-only guard ([spec 49](49-single-call-formodel-sanitize.md)) | ✅ merged (2026-11-23, not pushed) | Closes the open "`runInline()` without a write terminal silently ignores `forModel()`/`sanitize()`" question (found in the spec 43 review). Guard is a stopgap for spec 41 §4.6 (mode-scoped config objects) |
 | `AiGenerator` run API: `inputRows(Rows)` / `resultsTo(Create\|Update)` / `Inline` / `Queued` ([spec 50](50-generator-run-api.md)) | ✅ merged (2026-11-25, not pushed) | Roadmap step 1, first of specs 50–53. Breaking for `AiGenerator`; `AiGenerateAction` API unchanged. Replaces spec 49's guard |
+| Per-row collection + `afterWritten()` / `afterChunkWritten()` ([spec 51](51-per-row-collection-and-after-written.md)) | ✅ implemented (2026-11-29, branch feature/after-written-hooks, not merged) | Roadmap step 1, second of specs 50–53; also spec 42 step 5. `BatchProcessor` collects per-row results through a `RowTerminal`; hooks on `Create` / `Update` and `AiGenerateAction`, inline and queued; `hook_error` problems in the report |
 | ~~Headless docs for the batch + queued surface~~ | ✅ done in [spec 50](50-generator-run-api.md) | `documentation/ai-generator.md` now documents the batch + queued run API |
 | Service-native `AiGenerator::fake()` | deferred | Option 2 from spec 37. Today the fake plugs in through the `responseGenerator()` seam |
 

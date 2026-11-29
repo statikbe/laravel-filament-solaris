@@ -1,6 +1,12 @@
 # 51 — Per-row collection + `afterWritten()` / `afterChunkWritten()`
 
-> **Status:** Design approved (2026-11-28), not implemented.
+> **Status:** Implemented (2026-11-29).
+>
+> **Deviations from the design:**
+> - A tracked inline from-scratch run now persists its counts and problem rows (it did not before). The from-scratch inline loop moved into `InlineRunner::runFromScratch()`.
+> - `InlineRunner::finalize()` takes the hook-error list (not a count), so the failure manifest log can include the details.
+> - The worker builds its `RecordWriter` before the AI call, so a job missing its model class or write terminal fails as a whole (unreachable via `runQueued()`).
+> - Hook-error reasons are `row hook error: <message>` / `chunk hook error: <message>` (the spec's `afterWritten hook error: ...` was an example).
 >
 > **Date:** 2026-11-28.
 > **Context:** Second implementation spec of roadmap step 1 in [`status.md`](status.md)

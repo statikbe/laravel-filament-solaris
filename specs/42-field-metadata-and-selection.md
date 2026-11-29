@@ -228,6 +228,8 @@ on the Livewire host. This design closes both gaps:
 
 ## 5. The write-back hook
 
+> **Superseded by [spec 51](51-per-row-collection-and-after-written.md):** per-row `afterWritten` + per-chunk `afterChunkWritten` on `Create` / `Update`, instead of the per-chunk-only `afterRecordsWritten` below.
+
 `createRecords()` / `updateRecords()` build models straight from returned values, so an app
 using declarative write-back can never see the metadata. Rather than forbidding the
 combination, write-back gains a per-chunk hook:

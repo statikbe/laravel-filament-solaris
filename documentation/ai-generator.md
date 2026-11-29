@@ -152,6 +152,69 @@ $run = $generator->runQueued(
 Queued runs need a `Create` / `Update` destination, and a closure sanitizer cannot be
 serialised to the worker: use a `Sanitizer` class instead.
 
+### Act on what was written: `afterWritten()` / `afterChunkWritten()`
+
+`Create` and `Update` take two hooks, one of each kind per destination. `afterWritten()` runs
+once per successfully written row, `afterChunkWritten()` once per AI call with the rows of that
+call that were written (never with an empty list; for a from-scratch create the whole response
+is one chunk). A hook is a closure or a class-string implementing `AfterWritten` /
+`AfterChunkWritten`; classes are resolved from the container (constructor injection works, a
+fresh instance per call).
+
+```php
+$generator->resultsTo(
+    Create::records()
+        // once per written row, e.g. write a related row next to the new model
+        ->afterWritten(function (WrittenRecord $record) {
+            $record->model->decisions()->create(['source' => $record->identifier]);
+        })
+        // once per AI call, e.g. invalidate a cache
+        ->afterChunkWritten(function (array $written) {
+            Cache::forget('proposals');
+        })
+);
+```
+
+Or as classes (required for queued runs):
+
+```php
+class RecordFieldDecisions implements AfterWritten
+{
+    public function __construct(private DecisionWriter $writer) {}
+
+    public function handle(WrittenRecord $record): void
+    {
+        $this->writer->for($record->model);
+    }
+}
+
+Create::records()->afterWritten(RecordFieldDecisions::class);
+```
+
+A `WrittenRecord` carries:
+
+- `identifier`: the primary key for `Update`; the `_index` for `Create` with source rows;
+  `$record[$identifierKey] ?? $index` for a from-scratch create.
+- `model`: the model after the write (created or updated).
+- `input`: the source row. A live `Model` inline, the plain-array descriptor on the queued
+  worker; `null` for a from-scratch create.
+- `metadata`: always `[]` on the generate side for now.
+
+Order is per row `write` then `afterWritten`, then `afterChunkWritten` once for the chunk. There
+is no transaction around a write and its hook. A row whose `afterWritten` threw is still passed
+to `afterChunkWritten`, as it was written.
+
+A hook that throws never fails the row: it stays written and counted as succeeded. The throw is
+`report()`ed (it is a bug in your code), and recorded as a `hook_error` problem
+(`row hook error: <message>` / `chunk hook error: <message>`; a chunk error once per row of the
+chunk). It shows in the failure report and in the log manifest, and `BatchSummary::$hookErrors`
+carries the count. The completion notification offers the report link when there are hook
+errors, but stays green when nothing failed.
+
+Setting a hook twice, or a class that does not implement the interface, throws an
+`InvalidArgumentException` at the setter. `runQueued()` with a closure hook throws a
+`RuntimeException` before dispatch: use a class.
+
 ### Mistakes that throw
 
 All are `InvalidArgumentException`s, thrown before any AI call (the first two, plus `perCall()` /

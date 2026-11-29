@@ -210,6 +210,24 @@ Failures are surfaced two ways, layered for different audiences:
 
 > **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed AI call or a throwing `->handleUsing()` handler. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
 
+### Write hooks: `->afterWritten()` / `->afterChunkWritten()`
+
+With `->createRecords()` / `->updateRecords()` you can act on what was written:
+
+```php
+AiGenerateAction::make('import')
+    ->forModel(Proposal::class)
+    ->createRecords()
+    ->afterWritten(fn (WrittenRecord $record) => $record->model->decisions()->create([...]))  // per row
+    ->afterChunkWritten(fn (array $written) => Cache::forget('proposals'));                   // per AI call
+```
+
+Same signatures, `WrittenRecord` and hook-error behaviour as on the
+[`Create` / `Update` destinations](ai-generator.md#act-on-what-was-written-afterwritten--afterchunkwritten).
+With `->queued()` pass a class implementing `AfterWritten` / `AfterChunkWritten` (closures cannot be
+serialised). Without `->createRecords()` / `->updateRecords()` they throw a `RuntimeException` at
+execution. Hook errors count in `BatchSummary::$hookErrors` and appear in the failure report.
+
 ### Completion handlers
 
 When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`).
