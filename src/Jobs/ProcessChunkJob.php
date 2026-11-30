@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Jobs;
 
 use Closure;
+use DateTimeInterface;
 use Illuminate\Bus\Batchable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -10,10 +11,15 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
+use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
@@ -40,12 +46,28 @@ use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
  * A Handle run (spec 52) hands rows to the handler class through a
  * HandlerTerminal keyed on the run id; `chunkOffset` (rows before this chunk)
  * keeps its RowResult indexes run-wide across jobs.
+ *
+ * A throttled job (spec 54) passes the shared `solaris` RateLimited middleware
+ * (skipped on `sync`). A release counts as an attempt, so it lives until
+ * retryUntil() (now + the throttle window) with maxExceptions = 1. A crashed job
+ * may be picked up again inside that window: safe up to the AI call, so a
+ * "writing started" cache marker is set just before the first write, and a
+ * re-run that finds it fails instead of writing twice.
  */
 class ProcessChunkJob implements ShouldQueue
 {
     use Batchable, Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 1;
+
+    /** 1 for a throttled job (a real exception still fails it at once); null otherwise. */
+    public ?int $maxExceptions = null;
+
+    /** Unix timestamp a throttled job may be retried until (fixed at construction). */
+    private ?int $retryUntilTimestamp = null;
+
+    /** Stable across attempts: keys the "writing started" marker. */
+    private string $markerId;
 
     /**
      * @param  array<int, array<string, mixed>>  $rowDescriptors
@@ -60,12 +82,45 @@ class ProcessChunkJob implements ShouldQueue
         public array $attachments = [],
         public int $chunkOffset = 0,
         public array $rowAttachments = [],
-    ) {}
+    ) {
+        $this->markerId = (string) Str::uuid();
+
+        if ($this->isThrottled()) {
+            $this->maxExceptions = 1;
+            $this->retryUntilTimestamp = now()->addMinutes(FilamentSolaris::config()->getThrottleWindowMinutes())->getTimestamp();
+        }
+    }
+
+    /** @return array<int, object> */
+    public function middleware(): array
+    {
+        if (! $this->isThrottled()) {
+            return [];
+        }
+
+        $connection = $this->connection ?? config('queue.default');
+
+        return config("queue.connections.{$connection}.driver") === 'sync' ? [] : [new RateLimited('solaris')];
+    }
+
+    public function retryUntil(): ?DateTimeInterface
+    {
+        return $this->retryUntilTimestamp === null ? null : Carbon::createFromTimestamp($this->retryUntilTimestamp);
+    }
+
+    public function markerId(): string
+    {
+        return $this->markerId;
+    }
 
     public function handle(): void
     {
         if ($this->batch()?->cancelled()) {
             return;
+        }
+
+        if ($this->isThrottled() && Cache::has($this->markerKey())) {
+            throw new \RuntimeException('Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
         }
 
         $collector = new InMemoryBatchSink;
@@ -131,6 +186,8 @@ class ProcessChunkJob implements ShouldQueue
                 throw new BatchGenerationException($fake->getErrorMessage());
             }
 
+            $this->markWritingStarted();
+
             return BatchResponse::fromArray($raw);
         }
 
@@ -145,6 +202,8 @@ class ProcessChunkJob implements ShouldQueue
         } catch (\Throwable $e) {
             throw new BatchGenerationException($e->getMessage());
         }
+
+        $this->markWritingStarted();
 
         return BatchResponse::fromArray($response->toArray());
     }
@@ -171,6 +230,8 @@ class ProcessChunkJob implements ShouldQueue
                 throw new \RuntimeException($fake->getErrorMessage());
             }
 
+            $this->markWritingStarted();
+
             return $raw;
         }
 
@@ -180,7 +241,32 @@ class ProcessChunkJob implements ShouldQueue
             ->withMaxSteps($this->config->maxSteps)
             ->withTopP($this->config->topP);
 
-        return $agent->prompt($this->prompt, $files, $this->config->provider, $this->config->model, $this->config->timeout)->toArray();
+        $response = $agent->prompt($this->prompt, $files, $this->config->provider, $this->config->model, $this->config->timeout)->toArray();
+
+        $this->markWritingStarted();
+
+        return $response;
+    }
+
+    private function isThrottled(): bool
+    {
+        return $this->config->throttlePerMinute !== null;
+    }
+
+    private function markerKey(): string
+    {
+        return 'solaris:job:'.$this->markerId.':writing';
+    }
+
+    /**
+     * Throttled only: set right after a successful AI response, before the first
+     * write / handler call — from here on a re-run would write twice.
+     */
+    private function markWritingStarted(): void
+    {
+        if ($this->isThrottled()) {
+            Cache::add($this->markerKey(), true, FilamentSolaris::config()->getThrottleWindowMinutes() * 60);
+        }
     }
 
     /**
