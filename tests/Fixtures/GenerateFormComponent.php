@@ -685,6 +685,120 @@ class GenerateFormComponent extends FormsComponent
             ->handleUsing(fn ($row) => null);
     }
 
+    // ── Spec 53: one call per row ────────────────────────────────
+
+    public function proposeBookingsAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('proposeBookings')
+            ->prompt('Propose a booking for this invoice.')
+            ->outputSchema(fn ($s) => [
+                'account' => $s->string()->required(),
+                'amount' => $s->number()->required(),
+            ])
+            ->attachments(fn () => Document::fromString('vat rules', 'text/plain'))
+            ->sourceRecords(fn (array $userInput) => collect(['invoices/a.pdf', 'invoices/b.pdf'])->map(fn ($path) => ['path' => $path]))
+            ->onePerCall()
+            ->rowAttachments(fn (array $source) => [Document::fromStorage($source['path'], 'local')])
+            ->handleUsing(function (RowResult $result) {
+                self::$handled[] = $result;
+            });
+    }
+
+    public function queuedProposeBookingsAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('queuedProposeBookings')
+            ->prompt('Propose a booking for this invoice.')
+            ->outputSchema(fn ($s) => [
+                'account' => $s->string()->required(),
+                'amount' => $s->number()->required(),
+            ])
+            ->sourceRecords(fn (array $userInput) => collect(['invoices/a.pdf', 'invoices/b.pdf', 'invoices/c.pdf'])->map(fn ($path) => ['path' => $path]))
+            ->onePerCall()
+            ->rowAttachments(fn (array $source) => [Document::fromStorage($source['path'], 'local')])
+            ->handleUsing(RecordingRowHandler::class)
+            ->queued();
+    }
+
+    public function rowAttachmentsInjectionsAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowAttachmentsInjections')
+            ->prompt('x')
+            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
+            ->userInput(UserInput::make()->fields([Textarea::make('note')]))
+            ->sourceRecords([['label' => 'A'], ['label' => 'B']])
+            ->onePerCall()
+            ->rowAttachments(function (array $source, array $userInput) {
+                self::$handled[] = compact('source', 'userInput');
+
+                return Document::fromString('doc-'.$source['label'], 'text/plain');
+            })
+            ->handleUsing(fn ($result) => null);
+    }
+
+    public function onePerCallCreateAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('onePerCallCreate')
+            ->prompt('Name it.')
+            ->forModel(SeedCategory::class)
+            ->sourceRecords([['name' => 'a'], ['name' => 'b']])
+            ->onePerCall()
+            ->createRecords();
+    }
+
+    public function closureOnePerCallAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('closureOnePerCall')
+            ->prompt('x')
+            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
+            ->userInput(UserInput::make()->fields([Textarea::make('note')]))
+            ->sourceRecords([['label' => 'A'], ['label' => 'B']])
+            ->onePerCall(fn (array $userInput) => ($userInput['note'] ?? null) === 'each')
+            ->handleUsing(function (RowResult $result) {
+                self::$handled[] = $result;
+            });
+    }
+
+    public function onePerCallWithBatchSizeAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('onePerCallWithBatchSize')
+            ->prompt('x')
+            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
+            ->sourceRecords([['label' => 'A']])
+            ->batchSize(5)
+            ->onePerCall()
+            ->handleUsing(fn ($result) => null);
+    }
+
+    public function onePerCallWithoutSourceAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('onePerCallWithoutSource')
+            ->prompt('x')
+            ->forModel(SeedCategory::class)
+            ->onePerCall()
+            ->createRecords();
+    }
+
+    public function rowAttachmentsWithoutOnePerCallAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowAttachmentsWithoutOnePerCall')
+            ->prompt('x')
+            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
+            ->sourceRecords([['label' => 'A']])
+            ->rowAttachments(fn (array $source) => [])
+            ->handleUsing(fn ($result) => null);
+    }
+
+    public function rowAttachmentsRowParamAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('rowAttachmentsRowParam')
+            ->prompt('x')
+            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
+            ->sourceRecords([['label' => 'A']])
+            ->onePerCall()
+            ->rowAttachments(fn (array $row) => [])
+            ->handleUsing(fn ($result) => null);
+    }
+
     public function render(): string
     {
         return '<div>{{ $this->form }}</div>';

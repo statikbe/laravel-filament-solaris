@@ -30,8 +30,10 @@ use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Inline;
+use Statikbe\FilamentSolaris\Generation\PerRowSource;
 use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\SourceRows;
 use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
@@ -103,6 +105,12 @@ class AiGenerateAction extends SolarisAction
     protected array $promptContextColumns = [];
 
     protected int|Closure $batchSize = 10;
+
+    protected bool $batchSizeExplicit = false;
+
+    protected bool|Closure $onePerCall = false;
+
+    protected ?Closure $rowAttachments = null;
 
     protected bool|Closure|null $tracked = null;
 
@@ -356,6 +364,34 @@ class AiGenerateAction extends SolarisAction
     public function batchSize(int|Closure $size): static
     {
         $this->batchSize = $size;
+        $this->batchSizeExplicit = true;
+
+        return $this;
+    }
+
+    /**
+     * One AI call per source row instead of batching rows into a call: no
+     * records envelope, the response schema as-is, the row's own files via
+     * ->rowAttachments(). Needs ->sourceRecords(); excludes ->batchSize(). A
+     * Closure is evaluated at execution with `$userInput`.
+     */
+    public function onePerCall(bool|Closure $condition = true): static
+    {
+        $this->onePerCall = $condition;
+
+        return $this;
+    }
+
+    /**
+     * The files of one row in a ->onePerCall() run, sent with that row's call
+     * after the run-level ->attachments() and handed to a handler as
+     * `$attachments`. Evaluated per row with Filament DI (`$source`,
+     * `$userInput`); returns a File or File[]. Runs in-request (at dispatch
+     * when queued), so it may be a Closure on a queued action.
+     */
+    public function rowAttachments(Closure $perRow): static
+    {
+        $this->rowAttachments = $perRow;
 
         return $this;
     }
@@ -494,8 +530,10 @@ class AiGenerateAction extends SolarisAction
         $this->validateConfiguration();
         $this->guardClosureArgs();
 
+        $onePerCall = $this->resolveOnePerCall($userInput);
+
         if ($this->source !== null) {
-            $this->executeRecordsLoop($userInput);
+            $this->executeRecordsLoop($userInput, $onePerCall);
 
             return;
         }
@@ -864,6 +902,33 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
+     * Resolve the (possibly closure-gated) ->onePerCall() flag with `$userInput`
+     * and enforce its rules on the resolved value.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function resolveOnePerCall(array $userInput): bool
+    {
+        $onePerCall = $this->onePerCall instanceof Closure
+            ? (bool) $this->evaluate($this->onePerCall, ['userInput' => $userInput])
+            : $this->onePerCall;
+
+        if (! $onePerCall) {
+            return false;
+        }
+
+        if ($this->batchSizeExplicit) {
+            throw new RuntimeException('AiGenerateAction ->onePerCall() and ->batchSize() are mutually exclusive.');
+        }
+
+        if ($this->source === null) {
+            throw new RuntimeException('AiGenerateAction ->onePerCall() needs ->sourceRecords().');
+        }
+
+        return true;
+    }
+
+    /**
      * @return Closure(JsonSchemaTypeFactory): array<string, Type>
      */
     protected function resolveSchemaResolver(): Closure
@@ -958,6 +1023,11 @@ class AiGenerateAction extends SolarisAction
             throw new RuntimeException('AiGenerateAction ->count() is incompatible with ->sourceRecords() — the source defines how many rows to process.');
         }
 
+        // A closure-gated ->onePerCall() that resolves false simply leaves the files unused.
+        if ($this->rowAttachments !== null && $this->onePerCall === false) {
+            throw new RuntimeException('AiGenerateAction ->rowAttachments() needs ->onePerCall().');
+        }
+
         if (($this->afterWritten !== null || $this->afterChunkWritten !== null) && $this->writeTerminal === null) {
             throw new RuntimeException('AiGenerateAction ->afterWritten()/->afterChunkWritten() require ->createRecords() or ->updateRecords().');
         }
@@ -984,6 +1054,7 @@ class AiGenerateAction extends SolarisAction
             $this->handler instanceof Closure ? $this->handler : null,
             $this->chunkHandler instanceof Closure ? $this->chunkHandler : null,
             $this->source instanceof Closure ? $this->source : null,
+            $this->rowAttachments,
         ]);
 
         foreach ($closures as $closure) {
@@ -1023,9 +1094,9 @@ class AiGenerateAction extends SolarisAction
     /**
      * @param  array<string, mixed>  $userInput
      */
-    protected function executeRecordsLoop(array $userInput = []): void
+    protected function executeRecordsLoop(array $userInput = [], bool $onePerCall = false): void
     {
-        $generator = $this->makeBatchGenerator($userInput);
+        $generator = $this->makeBatchGenerator($userInput, $onePerCall);
 
         if ($this->isQueued($userInput)) {
             $generator->runQueued($this->queuedRunOptions());
@@ -1044,7 +1115,7 @@ class AiGenerateAction extends SolarisAction
      *
      * @param  array<string, mixed>  $userInput
      */
-    protected function makeBatchGenerator(array $userInput): AiGenerator
+    protected function makeBatchGenerator(array $userInput, bool $onePerCall = false): AiGenerator
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         $attachments = $this->resolveAttachments($userInput);
@@ -1055,12 +1126,7 @@ class AiGenerateAction extends SolarisAction
             ->except($this->exceptColumns)
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
-            ->inputRows(
-                Rows::from($this->resolveRecordsSource($userInput))
-                    ->perCall($this->resolveBatchSize($userInput))
-                    ->context($this->promptContextColumns)
-                    ->userInput($userInput),
-            )
+            ->inputRows($this->makeSourceRows($userInput, $onePerCall))
             ->resultsTo($this->resolveBatchDestination($userInput))
             ->prompt($this->wrapBatchInstruction())
             ->provider($provider, $model)
@@ -1080,12 +1146,42 @@ class AiGenerateAction extends SolarisAction
         $this->applySanitizersTo($generator);
 
         if (AiGenerateActionFake::isActive()) {
-            $generator->responseGenerator(
-                $this->makeFakeResponseGenerator($userInput, $attachments, $provider, $model),
-            );
+            $onePerCall
+                ? $generator->rowResponseGenerator($this->makeFakeRowResponseGenerator($userInput, $provider, $model))
+                : $generator->responseGenerator($this->makeFakeResponseGenerator($userInput, $attachments, $provider, $model));
         }
 
         return $generator;
+    }
+
+    /**
+     * The records-loop input: batched rows (->batchSize() per call), or one call
+     * per row with the ->rowAttachments() closure wrapped for Filament DI.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function makeSourceRows(array $userInput, bool $onePerCall): SourceRows|PerRowSource
+    {
+        $rows = Rows::from($this->resolveRecordsSource($userInput))
+            ->context($this->promptContextColumns)
+            ->userInput($userInput);
+
+        if (! $onePerCall) {
+            return $rows->perCall($this->resolveBatchSize($userInput));
+        }
+
+        $perRow = $rows->onePerCall();
+
+        if ($this->rowAttachments !== null) {
+            $resolver = $this->rowAttachments;
+
+            $perRow->attachments(fn (array|Model $row): mixed => $this->evaluate($resolver, [
+                'source' => $row,
+                'userInput' => $userInput,
+            ]));
+        }
+
+        return $perRow;
     }
 
     /**
@@ -1227,6 +1323,35 @@ class AiGenerateAction extends SolarisAction
             $this->dispatchFakeResponseReceived($provider, $model);
 
             return BatchResponse::fromArray($rawResponse);
+        };
+    }
+
+    /**
+     * Fake one-call-per-row generator injected under a fake: each canned
+     * response is the single object for one row. Records the call with the
+     * call's files (run-level + row) and the row; a simulated error throws so
+     * the row fails with `AI call error:`.
+     *
+     * @param  array<string, mixed>  $userInput
+     * @return Closure(string, array<int, File>, array<string, mixed>|Model): array<string, mixed>
+     */
+    protected function makeFakeRowResponseGenerator(array $userInput, mixed $provider, ?string $model): Closure
+    {
+        return function (string $prompt, array $files, array|Model $row) use ($userInput, $provider, $model): array {
+            $fake = AiGenerateActionFake::getInstance();
+            $rawResponse = $fake->getResponse();
+
+            $fake->recordCall($this->getName(), $rawResponse, $userInput, $files, [$row]);
+
+            if ($fake->shouldSimulateError()) {
+                $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
+
+                throw new RuntimeException($fake->getErrorMessage());
+            }
+
+            $this->dispatchFakeResponseReceived($provider, $model);
+
+            return $rawResponse;
         };
     }
 
