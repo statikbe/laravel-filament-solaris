@@ -304,3 +304,15 @@ it('renders the rich editor toolbar button when the panel plugin is enabled', fu
     expect($plugin->getEnabledToolbarButtons())->toBe(['solarisDictation'])
         ->and($plugin->getDisabledToolbarButtons())->toBe([]);
 });
+
+it('overrides the queue and connection via the plugin', function () {
+    config()->set('filament-solaris.batch_tracking.queue.name', 'cfg');
+    config()->set('filament-solaris.batch_tracking.queue.connection', 'cfg-conn');
+
+    expect(FilamentSolaris::config()->getQueueName())->toBe('cfg');
+
+    registerSolarisPlugin()->queue('panel-queue')->queueConnection('panel-conn');
+
+    expect(FilamentSolaris::config()->getQueueName())->toBe('panel-queue')
+        ->and(FilamentSolaris::config()->getQueueConnection())->toBe('panel-conn');
+});

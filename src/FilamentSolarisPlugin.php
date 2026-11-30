@@ -219,6 +219,20 @@ class FilamentSolarisPlugin implements Plugin
     }
 
     // ──────────────────────────────────────────────────────────────
+    //  Queue
+    // ──────────────────────────────────────────────────────────────
+
+    public function queue(?string $queue): static
+    {
+        return $this->override('batch_tracking.queue.name', $queue);
+    }
+
+    public function queueConnection(?string $connection): static
+    {
+        return $this->override('batch_tracking.queue.connection', $connection);
+    }
+
+    // ──────────────────────────────────────────────────────────────
     //  Logging
     // ──────────────────────────────────────────────────────────────
 

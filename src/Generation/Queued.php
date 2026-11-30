@@ -2,12 +2,22 @@
 
 namespace Statikbe\FilamentSolaris\Generation;
 
+use InvalidArgumentException;
+
 final class Queued
 {
     /** @var array<int, class-string> */
     protected array $completionHandlers = [];
 
     protected bool $attachFailureReport = true;
+
+    protected ?string $queue = null;
+
+    protected ?string $connection = null;
+
+    protected ?int $throttlePerMinute = null;
+
+    protected string $throttleKey = 'solaris';
 
     public static function make(): self
     {
@@ -29,6 +39,63 @@ final class Queued
         $this->attachFailureReport = $attach;
 
         return $this;
+    }
+
+    /**
+     * Run the batch, its jobs and the finalizer on this queue.
+     */
+    public function on(string $queue): static
+    {
+        $this->queue = $queue;
+
+        return $this;
+    }
+
+    public function queue(string $queue): static
+    {
+        return $this->on($queue);
+    }
+
+    public function connection(string $connection): static
+    {
+        $this->connection = $connection;
+
+        return $this;
+    }
+
+    /**
+     * Cap the run at $perMinute jobs per minute; runs sharing a $key share the cap.
+     */
+    public function throttle(int $perMinute, string $key = 'solaris'): static
+    {
+        if ($perMinute < 1) {
+            throw new InvalidArgumentException('AiGenerator: Queued::throttle() needs at least 1 job per minute.');
+        }
+
+        $this->throttlePerMinute = $perMinute;
+        $this->throttleKey = $key;
+
+        return $this;
+    }
+
+    public function getQueue(): ?string
+    {
+        return $this->queue;
+    }
+
+    public function getConnection(): ?string
+    {
+        return $this->connection;
+    }
+
+    /**
+     * @return array{perMinute: int, key: string}|null
+     */
+    public function getThrottle(): ?array
+    {
+        return $this->throttlePerMinute === null
+            ? null
+            : ['perMinute' => $this->throttlePerMinute, 'key' => $this->throttleKey];
     }
 
     /**

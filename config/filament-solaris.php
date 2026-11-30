@@ -232,6 +232,11 @@ return [
             'notify' => true,
             'failure_report' => true,
         ],
+        'queue' => [
+            'name' => null, // queue for the batch, its jobs and the finalizer; null = app default
+            'connection' => null, // queue connection; null = app default
+            'throttle_window' => 1440, // minutes the Queued::throttle() limiter keeps its counter
+        ],
         'live_updates' => [
             'poll_interval' => '3s',
             'broadcast' => null, // null = auto (on when broadcasting.default !== 'null'); or true/false

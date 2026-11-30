@@ -656,6 +656,8 @@ class AiGenerator
             throw new LogicException('AiGenerator::buildRunConfig() received a closure handler; runQueued() should have rejected it.');
         }
 
+        $queued = $this->runOptions instanceof Queued ? $this->runOptions : null;
+
         return new BatchRunConfig(
             actionName: $this->sourceName,
             modelClass: $this->modelClass,
@@ -682,6 +684,10 @@ class AiGenerator
             // Only a Handle run reads userInput on the worker; write-back payloads stay as before.
             userInput: $handle !== null ? $this->resolveUserInput() : [],
             onePerCall: $this->inputRows instanceof PerRowSource,
+            queue: $queued?->getQueue() ?? FilamentSolaris::config()->getQueueName(),
+            connection: $queued?->getConnection() ?? FilamentSolaris::config()->getQueueConnection(),
+            throttlePerMinute: $queued?->getThrottle()['perMinute'] ?? null,
+            throttleKey: $queued?->getThrottle()['key'] ?? 'solaris',
         );
     }
 

@@ -101,3 +101,24 @@ it('carries the onePerCall flag (default false) through serialize()', function (
     expect((new BatchRunConfig(...$args))->onePerCall)->toBeFalse()
         ->and(unserialize(serialize(new BatchRunConfig(...$args, onePerCall: true)))->onePerCall)->toBeTrue();
 });
+
+it('carries queue, connection and throttle (defaults none) through serialize()', function () {
+    $args = [
+        'actionName' => 'a', 'modelClass' => null, 'onlyColumns' => [], 'exceptColumns' => [],
+        'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => 'create',
+        'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
+        'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+    ];
+
+    $default = new BatchRunConfig(...$args);
+    $set = unserialize(serialize(new BatchRunConfig(...$args, queue: 'ai', connection: 'redis', throttlePerMinute: 20, throttleKey: 'openai')));
+
+    expect($default->queue)->toBeNull()
+        ->and($default->connection)->toBeNull()
+        ->and($default->throttlePerMinute)->toBeNull()
+        ->and($default->throttleKey)->toBe('solaris')
+        ->and($set->queue)->toBe('ai')
+        ->and($set->connection)->toBe('redis')
+        ->and($set->throttlePerMinute)->toBe(20)
+        ->and($set->throttleKey)->toBe('openai');
+});

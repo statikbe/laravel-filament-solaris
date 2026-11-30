@@ -138,12 +138,44 @@ final class QueuedRunner
         $runId = $run->id;
         $actionName = $config->actionName;
 
-        Bus::batch($jobs)
+        $queue = $config->queue;
+        $connection = $config->connection;
+
+        foreach ($jobs as $job) {
+            if ($queue !== null) {
+                $job->onQueue($queue);
+            }
+
+            if ($connection !== null) {
+                $job->onConnection($connection);
+            }
+        }
+
+        $pending = Bus::batch($jobs)
             ->name('solaris:'.$runId)
             ->allowFailures()
-            ->finally(function (Batch $batch) use ($runId, $actionName) {
-                FinalizeRun::dispatch($runId, $actionName, $batch->cancelled(), $batch->hasFailures());
-            })
-            ->dispatch();
+            ->finally(function (Batch $batch) use ($runId, $actionName, $queue, $connection) {
+                $finalize = new FinalizeRun($runId, $actionName, $batch->cancelled(), $batch->hasFailures());
+
+                if ($queue !== null) {
+                    $finalize->onQueue($queue);
+                }
+
+                if ($connection !== null) {
+                    $finalize->onConnection($connection);
+                }
+
+                dispatch($finalize);
+            });
+
+        if ($queue !== null) {
+            $pending->onQueue($queue);
+        }
+
+        if ($connection !== null) {
+            $pending->onConnection($connection);
+        }
+
+        $pending->dispatch();
     }
 }

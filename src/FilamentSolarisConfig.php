@@ -292,6 +292,25 @@ class FilamentSolarisConfig
         return (int) $this->resolveConfig('batch_tracking.database.pruning.chunk', 500);
     }
 
+    public function getQueueName(): ?string
+    {
+        $name = $this->resolveConfig('batch_tracking.queue.name');
+
+        return $name === null ? null : (string) $name;
+    }
+
+    public function getQueueConnection(): ?string
+    {
+        $connection = $this->resolveConfig('batch_tracking.queue.connection');
+
+        return $connection === null ? null : (string) $connection;
+    }
+
+    public function getThrottleWindowMinutes(): int
+    {
+        return (int) $this->resolveConfig('batch_tracking.queue.throttle_window', 1440);
+    }
+
     public function getBatchLiveUpdatesPollInterval(): string
     {
         return (string) $this->resolveConfig('batch_tracking.live_updates.poll_interval', '3s');

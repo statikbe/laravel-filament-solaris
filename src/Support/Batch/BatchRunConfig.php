@@ -69,5 +69,9 @@ final readonly class BatchRunConfig
         public ?array $customSchema = null,
         public array $userInput = [],
         public bool $onePerCall = false,
+        public ?string $queue = null,
+        public ?string $connection = null,
+        public ?int $throttlePerMinute = null,
+        public string $throttleKey = 'solaris',
     ) {}
 }
