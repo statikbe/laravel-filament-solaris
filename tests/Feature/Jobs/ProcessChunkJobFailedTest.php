@@ -152,3 +152,16 @@ it('does not record rows twice when a listener throws after the outcome was reco
         ->and(SolarisBatchProblem::count())->toBe(0);
     Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'listener boom');
 });
+
+it('does not record rows again from a fresh instance after the outcome was recorded', function () {
+    $run = failedRun(1);
+    $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0, 'name' => 'A']]);
+    $copy = unserialize(serialize($job));
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+
+    $job->handle();
+    $copy->failed(new RuntimeException('x'));
+
+    $run->refresh();
+    expect($run->succeeded)->toBe(1)->and($run->failed)->toBe(0);
+});
