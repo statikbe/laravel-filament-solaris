@@ -226,3 +226,44 @@ it('records one outcome per row', function () {
         ->and(array_map(fn (BatchOutcome $o) => $o->succeeded, $outcomes))->toBe([1, 0, 1])
         ->and(array_map(fn (BatchOutcome $o) => count($o->failures), $outcomes))->toBe([0, 1, 0]);
 });
+
+it('fails the row whose call returns a non-empty JSON list', function () {
+    $terminal = eachTerminal();
+    $sink = new InMemoryBatchSink;
+
+    eachProcessor($terminal, $sink)->processEach(
+        [['n' => 'a']],
+        fn (array|Model $row): array => [],
+        fn (array|Model $row, array $rowFiles): array => [['out' => 'A'], ['out' => 'B']],
+    );
+
+    expect($terminal->writes)->toBe([])
+        ->and($sink->succeeded())->toBe(0)
+        ->and($sink->failures())->toHaveCount(1)
+        ->and($sink->failures()[0]->identifier)->toBe(0)
+        ->and($sink->failures()[0]->reason)->toBe('AI call error: expected a JSON object, got a JSON list');
+});
+
+it('renders each prompt outside the guarded call so a prompt bug propagates', function () {
+    $terminal = eachTerminal();
+    $sink = new InMemoryBatchSink;
+    $prompts = [];
+
+    expect(function () use ($terminal, $sink, &$prompts): void {
+        eachProcessor($terminal, $sink)->processEach(
+            [['n' => 'a'], ['n' => 'b'], ['n' => 'c']],
+            fn (array|Model $row): array => [],
+            function (array|Model $row, array $rowFiles, mixed $prompt) use (&$prompts): array {
+                $prompts[] = $prompt;
+
+                return ['ok' => true];
+            },
+            renderPrompt: fn (array|Model $row): string => $row['n'] === 'b'
+                ? throw new RuntimeException('bad prompt')
+                : 'prompt-'.$row['n'],
+        );
+    })->toThrow(RuntimeException::class, 'bad prompt');
+
+    expect($prompts)->toBe(['prompt-a'])
+        ->and($sink->failures())->toBe([]);
+});

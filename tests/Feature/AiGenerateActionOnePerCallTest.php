@@ -1,10 +1,12 @@
 <?php
 
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Files\StoredDocument;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
@@ -170,9 +172,49 @@ it('rejects rowAttachments without onePerCall', function () {
         ->toThrow(RuntimeException::class, 'AiGenerateAction ->rowAttachments() needs ->onePerCall().');
 });
 
-it('still rejects a $row closure parameter', function () {
+it('rejects a $row parameter on rowAttachments with its own message', function () {
     AiGenerateAction::fake([]);
 
     expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('rowAttachmentsRowParam'))
-        ->toThrow(LogicException::class, 'AiGenerateAction closures must declare `$rows` (plural), not `$row`.');
+        ->toThrow(LogicException::class, 'AiGenerateAction ->rowAttachments() closures receive $source (the source row) and $userInput, not $row.');
+});
+
+it('propagates a prompt that throws on the fake per-row path', function () {
+    AiGenerateAction::fakeEach([['plausible' => true], ['plausible' => true]]);
+
+    expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('onePerCallThrowingPrompt'))
+        ->toThrow(RuntimeException::class, 'bad prompt');
+
+    expect(GenerateFormComponent::$handled)->toHaveCount(1);
+});
+
+describe('queued notifications', function () {
+    beforeEach(function () {
+        foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+            $migration = include $file;
+            $migration->down();
+            $migration->up();
+        }
+        config()->set('queue.batching.database', config('database.default'));
+        if (! Schema::hasTable('job_batches')) {
+            foreach (glob(dirname(__DIR__, 2).'/vendor/orchestra/testbench-core/laravel/migrations/*_create_jobs_table.php') as $file) {
+                (include $file)->up();
+            }
+        }
+        Bus::fake();
+    });
+
+    it('sends the queued-started notification when rows are dispatched', function () {
+        Livewire::test(GenerateFormComponent::class)
+            ->callAction('queuedProposeBookings')
+            ->assertNotified(filament_solaris_trans('notifications.batch_queued'));
+    });
+
+    it('skips the queued-started notification when every row fails at dispatch', function () {
+        Livewire::test(GenerateFormComponent::class)
+            ->callAction('queuedAllRowsFailAtDispatch')
+            ->assertNotNotified(filament_solaris_trans('notifications.batch_queued'));
+
+        expect(SolarisBatchRun::sole()->status)->toBe(BatchRunStatus::Completed);
+    });
 });

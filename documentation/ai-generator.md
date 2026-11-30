@@ -324,8 +324,12 @@ only, not the run-level ones.
 **Failures.** A row fails, and only that row, with reason:
 
 - `attachments error: <message>`: its files could not be resolved; no AI call is made.
-- `AI call error: <message>`: the call threw, or returned no JSON object.
+- `AI call error: <message>`: the call threw, or returned no JSON object (a non-empty JSON list
+  counts as none).
 - `write error: …` / `handler error: …`: the destination failed, as in batched mode.
+
+A prompt closure or View that throws is not a row failure: it is a bug in your code, so it
+propagates out of `runInline()` / `runQueued()`, as in batched mode.
 
 An empty object (`{}`) is a valid result, not a failure. The model cannot mark a row as failed in
 this mode (there is no `failed[]` list): a handler that wants to reject a result throws.
@@ -335,9 +339,12 @@ serialised (a throwing closure, a non-serialisable file, a `local-*` path) fails
 `attachments error:`; the other rows are still dispatched. If every row fails that way, no job
 runs and the run is finalised immediately with status Completed and 0 succeeded (row failures never
 mark a run Failed: that status means cancelled or a job-level failure). A problem with the run-level
-attachments still aborts `runQueued()`. The jobs and their serialised row files are collected and
-sent in one `Bus::batch`, so base64 row files are held in memory until dispatch; prefer disk-backed
-files for large documents.
+attachments still aborts `runQueued()`, as does a prompt closure or View that throws: every row's
+prompt is rendered before the run row is created, so neither leaves a run behind. The jobs and their
+serialised row files are collected and sent in one `Bus::batch`, so base64 row files are held in
+memory until dispatch; prefer disk-backed files for large documents. Run-level `->attachments()`
+are copied into every per-row job's payload: on large runs keep them disk-backed rather than
+base64, or each job may exceed the queue's message size limit (SQS allows 256 KB).
 
 ### Mistakes that throw
 

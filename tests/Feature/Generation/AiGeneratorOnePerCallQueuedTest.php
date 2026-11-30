@@ -379,3 +379,47 @@ it('leaves no run row behind when a run-level attachment aborts', function () {
 
     expect(SolarisBatchRun::query()->count())->toBe(0);
 });
+
+it('aborts before creating a run when a row prompt throws', function () {
+    Bus::fake();
+
+    expect(fn () => AiGenerator::make()
+        ->eventSource('q-each-bad-prompt')
+        ->prompt(fn (array $rows): string => $rows[0]['name'] === 'b' ? throw new RuntimeException('bad prompt') : 'Check.')
+        ->schema(perRowQueuedSchema())
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']])->onePerCall())
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->runQueued())
+        ->toThrow(RuntimeException::class, 'bad prompt');
+
+    Bus::assertNothingBatched();
+
+    expect(SolarisBatchRun::query()->count())->toBe(0);
+});
+
+it('counts dispatch-time failures with the worker results on a sync run', function () {
+    config()->set('queue.default', 'sync');
+
+    AiGenerateActionFake::fakeEach([['verdict' => 'x'], ['verdict' => 'y']]);
+
+    $run = AiGenerator::make()
+        ->eventSource('q-each-mixed')
+        ->schema(perRowQueuedSchema())
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])
+            ->onePerCall()
+            ->attachments(fn (array $row) => $row['name'] === 'b'
+                ? Document::fromPath('/tmp/b.pdf')
+                : Document::fromString('pdf', 'application/pdf')))
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->runQueued(Queued::make()->onCompletion([RecordingHandler::class]));
+
+    $run->refresh();
+
+    expect($run->status)->toBe(BatchRunStatus::Completed)
+        ->and($run->succeeded)->toBe(2)
+        ->and($run->failed)->toBe(1)
+        ->and(RecordingHandler::$received)->toHaveCount(1)
+        ->and(RecordingHandler::$received[0]->succeeded)->toBe(2)
+        ->and(RecordingHandler::$received[0]->failed)->toBe(1)
+        ->and(RecordingHandler::$received[0]->status)->toBe(BatchRunStatus::Completed);
+});

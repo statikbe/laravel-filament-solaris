@@ -55,26 +55,36 @@ final class BatchProcessor
      * whatever the terminal's usesRunWideIdentifiers() says — there is no
      * chunk-local `_index` here. One BatchOutcome per row goes to the sink. A
      * row whose files or call fail becomes a FailedRecord (not report()ed) and
-     * the run continues; an empty array response is a valid (empty) result.
+     * the run continues; an empty array response is a valid (empty) result, a
+     * non-empty JSON list is not (no attribute object).
+     *
+     * The row's prompt is rendered by `$renderPrompt` OUTSIDE the guarded call:
+     * a prompt closure/View that throws is a developer bug and propagates out
+     * of the run (as the batched path's prompt build does) instead of becoming
+     * a per-row `AI call error:`. Without `$renderPrompt` (the worker, whose
+     * prompt is already rendered) `$callOne` gets a null prompt.
      *
      * @param  iterable<int, array<string, mixed>|Model>  $rows
      * @param  Closure(array<string, mixed>|Model): array<int, File>  $resolveAttachments  the row's own files; throws on failure
-     * @param  Closure(array<string, mixed>|Model, array<int, File>): mixed  $callOne  the parsed response object for the row; throws on failure
+     * @param  Closure(array<string, mixed>|Model, array<int, File>, ?string): mixed  $callOne  the parsed response object for the row; throws on failure
      * @param  int  $startOffset  run-wide position of the first row (queued chunks start mid-run)
+     * @param  (Closure(array<string, mixed>|Model): string)|null  $renderPrompt  the row's prompt; a throw propagates
      */
-    public function processEach(iterable $rows, Closure $resolveAttachments, Closure $callOne, int $startOffset = 0): void
+    public function processEach(iterable $rows, Closure $resolveAttachments, Closure $callOne, int $startOffset = 0, ?Closure $renderPrompt = null): void
     {
         $identifier = $startOffset;
 
         foreach ($rows as $row) {
-            $this->sink->record($this->processOne($identifier++, $row, $resolveAttachments, $callOne));
+            $prompt = $renderPrompt === null ? null : $renderPrompt($row);
+
+            $this->sink->record($this->processOne($identifier++, $row, $prompt, $resolveAttachments, $callOne));
         }
     }
 
     /**
      * @param  array<string, mixed>|Model  $row
      */
-    private function processOne(int $identifier, array|Model $row, Closure $resolveAttachments, Closure $callOne): BatchOutcome
+    private function processOne(int $identifier, array|Model $row, ?string $prompt, Closure $resolveAttachments, Closure $callOne): BatchOutcome
     {
         try {
             $files = $resolveAttachments($row);
@@ -83,9 +93,12 @@ final class BatchProcessor
         }
 
         try {
-            $attrs = $callOne($row, $files);
+            $attrs = $callOne($row, $files, $prompt);
             if (! is_array($attrs)) {
                 throw new \UnexpectedValueException('expected a JSON object, got '.get_debug_type($attrs));
+            }
+            if ($attrs !== [] && array_is_list($attrs)) {
+                throw new \UnexpectedValueException('expected a JSON object, got a JSON list');
             }
         } catch (\Throwable $e) {
             return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row)]);

@@ -799,6 +799,30 @@ class GenerateFormComponent extends FormsComponent
             ->handleUsing(fn ($result) => null);
     }
 
+    public function onePerCallThrowingPromptAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('onePerCallThrowingPrompt')
+            ->prompt(fn (array $rows): string => $rows[0]['label'] === 'B' ? throw new \RuntimeException('bad prompt') : 'x')
+            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
+            ->sourceRecords([['label' => 'A'], ['label' => 'B']])
+            ->onePerCall()
+            ->handleUsing(function (RowResult $result) {
+                self::$handled[] = $result;
+            });
+    }
+
+    public function queuedAllRowsFailAtDispatchAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('queuedAllRowsFailAtDispatch')
+            ->prompt('x')
+            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
+            ->sourceRecords([['label' => 'A'], ['label' => 'B']])
+            ->onePerCall()
+            ->rowAttachments(fn (array $source) => throw new \RuntimeException('no pdf'))
+            ->handleUsing(RecordingRowHandler::class)
+            ->queued();
+    }
+
     public function render(): string
     {
         return '<div>{{ $this->form }}</div>';

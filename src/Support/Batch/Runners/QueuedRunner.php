@@ -63,29 +63,27 @@ final class QueuedRunner
      * position. Rows are prepared one by one; a row whose files cannot be resolved
      * or serialised is not dispatched but recorded on the run as a failed row
      * (`attachments error: …`). When no row is left to dispatch, the run is
-     * finalised right away, as {@see FinalizeRun} would after the last job.
+     * finalised right away, as {@see FinalizeRun} would after the last job, and
+     * `$run` is refreshed so the caller sees it completed.
      *
-     * @param  iterable<int, array<string, mixed>|Model>  $rows
+     * Prompts and descriptors arrive pre-rendered (the caller renders them
+     * before creating the run, so a throwing prompt leaves no run behind).
+     *
+     * @param  array<int, array{0: array<string, mixed>|Model, 1: string, 2: array<string, mixed>}>  $rows  [row, prompt, descriptor] in source order
      * @param  Closure(array<string, mixed>|Model): array<int, array<string, mixed>>  $serializeRowFiles  may throw
-     * @param  Closure(array<string, mixed>|Model): string  $renderPrompt
-     * @param  Closure(array<string, mixed>|Model): array<string, mixed>  $buildDescriptor
      * @param  array<int, array<string, mixed>>  $attachments  run-level files, sent with every call
      */
     public function dispatchEach(
         SolarisBatchRun $run,
         BatchRunConfig $config,
-        iterable $rows,
+        array $rows,
         Closure $serializeRowFiles,
-        Closure $renderPrompt,
-        Closure $buildDescriptor,
         array $attachments = [],
     ): void {
         $sink = new DatabaseBatchSink($run->id);
         $jobs = [];
-        $position = 0;
 
-        foreach ($rows as $row) {
-            $offset = $position++;
+        foreach (array_values($rows) as $offset => [$row, $prompt, $descriptor]) {
 
             try {
                 $rowAttachments = $serializeRowFiles($row);
@@ -97,8 +95,8 @@ final class QueuedRunner
 
             $jobs[] = new ProcessChunkJob(
                 config: $config,
-                prompt: $renderPrompt($row),
-                rowDescriptors: [$buildDescriptor($row)],
+                prompt: $prompt,
+                rowDescriptors: [$descriptor],
                 attachments: $attachments,
                 chunkOffset: $offset,
                 rowAttachments: $rowAttachments,
@@ -107,6 +105,7 @@ final class QueuedRunner
 
         if ($jobs === []) {
             (new FinalizeRun($run->id, $config->actionName))->handle();
+            $run->refresh();
 
             return;
         }

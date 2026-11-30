@@ -334,3 +334,20 @@ it('rejects the batched response seam on a per-row run', function () {
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray(['records' => [], 'failed' => []]))
         ->runInline();
 })->throws(LogicException::class, 'rowResponseGenerator');
+
+it('propagates a prompt that throws instead of failing the row', function () {
+    $calls = [];
+
+    expect(function () use (&$calls): void {
+        AiGenerator::make()
+            ->prompt(fn (array $rows): string => $rows[0]['name'] === 'b' ? throw new RuntimeException('bad prompt') : 'Check.')
+            ->schema(perRowVerdictSchema())
+            ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->onePerCall())
+            ->resultsTo(Handle::using(fn () => null))
+            ->rowResponseGenerator(recordingRowSeam($calls, fn (): array => ['verdict' => 'ok']))
+            ->runInline(Inline::make()->track());
+    })->toThrow(RuntimeException::class, 'bad prompt');
+
+    expect($calls)->toHaveCount(1)
+        ->and(SolarisBatchProblem::query()->where('reason', 'like', 'AI call error:%')->count())->toBe(0);
+});

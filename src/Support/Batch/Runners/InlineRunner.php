@@ -62,11 +62,12 @@ final class InlineRunner
     /**
      * One call per row: {@see BatchProcessor::processEach()} into the same sinks
      * and lifecycle as {@see run()}. Rows run in source order; each row's files are
-     * resolved just before its call.
+     * resolved just before its call. A throwing `$renderPrompt` propagates.
      *
      * @param  iterable<int, array<string, mixed>|Model>  $rows
+     * @param  Closure(array<string, mixed>|Model): string  $renderPrompt
      * @param  Closure(array<string, mixed>|Model): array<int, File>  $resolveAttachments
-     * @param  Closure(array<string, mixed>|Model, array<int, File>): mixed  $callOne
+     * @param  Closure(array<string, mixed>|Model, array<int, File>, ?string): mixed  $callOne
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
      */
@@ -74,6 +75,7 @@ final class InlineRunner
         string $actionName,
         iterable $rows,
         string $identifierKey,
+        Closure $renderPrompt,
         Closure $resolveAttachments,
         Closure $callOne,
         RowTerminal $terminal,
@@ -86,7 +88,7 @@ final class InlineRunner
         // processEach() never calls the batched response closure; it is only required by the constructor.
         $unused = static fn (): never => throw new LogicException('InlineRunner::runEach() makes no batched AI call.');
 
-        (new BatchProcessor($identifierKey, $unused, $terminal, $sink))->processEach($rows, $resolveAttachments, $callOne);
+        (new BatchProcessor($identifierKey, $unused, $terminal, $sink))->processEach($rows, $resolveAttachments, $callOne, renderPrompt: $renderPrompt);
 
         return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
     }

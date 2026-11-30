@@ -327,8 +327,8 @@ AiGenerateAction::make('proposeBookings')
 ```
 
 - `->rowAttachments(Closure)` is evaluated with Filament DI per row, with `$source` (the source row,
-  as in `RowResult::$source`) and `$userInput`. A closure declaring `$row` still throws (see
-  [Batching](#batching)). It runs inline just before the call, or at dispatch when queued, so files
+  as in `RowResult::$source`) and `$userInput`. A closure declaring `$row` throws a
+  `LogicException` (declare `$source` instead). It runs inline just before the call, or at dispatch when queued, so files
   must be disk-backed or base64 when queued.
 - `->onePerCall()` accepts `bool|Closure`; a closure is evaluated with `$userInput` (e.g. a
   checkbox in the modal). When it resolves false the run is batched as usual and

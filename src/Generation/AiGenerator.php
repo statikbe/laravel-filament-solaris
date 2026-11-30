@@ -590,29 +590,35 @@ class AiGenerator
     }
 
     /**
-     * One job per row (spec 53). Run-level files are serialised first, so a
-     * problem there aborts before any run row exists; each row's files are then
-     * resolved and serialised at dispatch, and a problem fails only that row.
+     * One job per row (spec 53). Run-level files are serialised and every row's
+     * prompt and descriptor rendered first, so a problem there (a bad run-level
+     * file, a throwing prompt closure/View) aborts before any run row exists.
+     * Each row's own files are then resolved and serialised at dispatch (they
+     * need the run's sink), and a problem there fails only that row.
      *
      * @param  iterable<int, array<string, mixed>|Model>  $rows
      */
     protected function dispatchQueuedEach(PerRowSource $source, iterable $rows): SolarisBatchRun
     {
         $attachments = $this->serializeAttachments($this->attachments);
-        $run = $this->createTrackedRun(is_countable($rows) ? count($rows) : null);
         $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
         $userInput = $this->resolveUserInput();
+
+        $prepared = [];
+        foreach ($rows as $row) {
+            $prepared[] = [$row, $promptBuilder->buildSingle($this->prompt, $row, $userInput), $this->buildChunkDescriptors([$row])[0]];
+        }
+
+        $run = $this->createTrackedRun(count($prepared));
         $resolver = $source->getAttachmentsResolver();
 
         (new QueuedRunner)->dispatchEach(
             run: $run,
             config: $this->buildRunConfig($run),
-            rows: $rows,
+            rows: $prepared,
             serializeRowFiles: fn (array|Model $row): array => $resolver === null
                 ? []
                 : $this->serializeAttachments($this->normalizeRowFiles($resolver($row))),
-            renderPrompt: fn (array|Model $row): string => $promptBuilder->buildSingle($this->prompt, $row, $userInput),
-            buildDescriptor: fn (array|Model $row): array => $this->buildChunkDescriptors([$row])[0],
             attachments: $attachments,
         );
 
@@ -787,11 +793,14 @@ class AiGenerator
             : null;
 
         $resolver = $source->getAttachmentsResolver();
+        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
+        $userInput = $this->resolveUserInput();
 
         return (new InlineRunner)->runEach(
             actionName: $this->sourceName,
             rows: $rows,
             identifierKey: $this->resolveIdentifierKey(),
+            renderPrompt: fn (array|Model $row): string => $promptBuilder->buildSingle($this->prompt, $row, $userInput),
             resolveAttachments: fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
             callOne: $this->buildRowCaller(),
             terminal: $this->buildTerminal($run),
@@ -827,20 +836,20 @@ class AiGenerator
     }
 
     /**
-     * The per-row AI call: single-record prompt, envelope-free schema, run-level
-     * files then the row's own. Goes through the {@see rowResponseGenerator()}
-     * seam when set, else the real agent (an AiException propagates and fails the row).
+     * The per-row AI call: the row's prompt (rendered beforehand, outside the
+     * failure guard — see {@see BatchProcessor::processEach()}), envelope-free
+     * schema, run-level files then the row's own. Goes through the
+     * {@see rowResponseGenerator()} seam when set, else the real agent (an
+     * AiException propagates and fails the row).
      *
-     * @return Closure(array<string, mixed>|Model, array<int, File>): array<string, mixed>
+     * @return Closure(array<string, mixed>|Model, array<int, File>, ?string): array<string, mixed>
      */
     protected function buildRowCaller(): Closure
     {
-        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
         $schemaResolver = $this->resolvePerRowSchemaResolver();
-        $userInput = $this->resolveUserInput();
 
-        return function (array|Model $row, array $rowFiles) use ($promptBuilder, $schemaResolver, $userInput): array {
-            $instruction = $promptBuilder->buildSingle($this->prompt, $row, $userInput);
+        return function (array|Model $row, array $rowFiles, ?string $instruction) use ($schemaResolver): array {
+            $instruction = (string) $instruction;
             $files = [...array_values($this->attachments), ...$rowFiles];
 
             if ($this->rowResponseGeneratorOverride !== null) {

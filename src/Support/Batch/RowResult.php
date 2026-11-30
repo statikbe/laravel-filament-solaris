@@ -7,9 +7,10 @@ use Laravel\Ai\Files\File;
 /**
  * One generated row handed to a Handle destination.
  *
- * Serialisable (plain data only) and always built by Solaris. `attachments`
- * holds the row's own files in one-call-per-row mode (run-level files are not
- * repeated) and is [] in batched mode. `index` is run-wide; `key` is "{runId}:{index}"
+ * Always built by Solaris. `attachments` holds the row's own files as laravel/ai
+ * `File` objects in one-call-per-row mode (run-level files are not repeated) and
+ * is [] in batched mode; they serialise with PHP serialize(), and
+ * `File::toArray()` is their portable form. `index` is run-wide; `key` is "{runId}:{index}"
  * (a per-run UUID stands in for runId when the run is untracked).
  */
 final readonly class RowResult

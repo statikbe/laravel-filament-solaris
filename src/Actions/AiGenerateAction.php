@@ -1049,26 +1049,39 @@ class AiGenerateAction extends SolarisAction
      */
     protected function guardClosureArgs(): void
     {
+        // ->rowAttachments() runs per source row (Filament DI: $source, $userInput),
+        // so the spec 27 "declare $rows" advice does not apply to it.
+        if ($this->rowAttachments !== null && self::declaresRowParam($this->rowAttachments)) {
+            throw new LogicException('AiGenerateAction ->rowAttachments() closures receive $source (the source row) and $userInput, not $row.');
+        }
+
         $closures = array_filter([
             $this->instruction instanceof Closure ? $this->instruction : null,
             $this->handler instanceof Closure ? $this->handler : null,
             $this->chunkHandler instanceof Closure ? $this->chunkHandler : null,
             $this->source instanceof Closure ? $this->source : null,
-            $this->rowAttachments,
         ]);
 
         foreach ($closures as $closure) {
-            $reflection = new \ReflectionFunction($closure);
-            foreach ($reflection->getParameters() as $param) {
-                if ($param->getName() === 'row') {
-                    throw new LogicException(
-                        'AiGenerateAction closures must declare `$rows` (plural), not `$row`. '.
-                        'The single-row code path was removed in spec 27; even at batchSize=1, '.
-                        'closures receive a batch (array of rows). See documentation/ai-generate-action.md#batching.'
-                    );
-                }
+            if (self::declaresRowParam($closure)) {
+                throw new LogicException(
+                    'AiGenerateAction closures must declare `$rows` (plural), not `$row`. '.
+                    'The single-row code path was removed in spec 27; even at batchSize=1, '.
+                    'closures receive a batch (array of rows). See documentation/ai-generate-action.md#batching.'
+                );
             }
         }
+    }
+
+    private static function declaresRowParam(Closure $closure): bool
+    {
+        foreach ((new \ReflectionFunction($closure))->getParameters() as $param) {
+            if ($param->getName() === 'row') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1099,8 +1112,13 @@ class AiGenerateAction extends SolarisAction
         $generator = $this->makeBatchGenerator($userInput, $onePerCall);
 
         if ($this->isQueued($userInput)) {
-            $generator->runQueued($this->queuedRunOptions());
-            $this->sendQueuedStartedNotification();
+            $run = $generator->runQueued($this->queuedRunOptions());
+
+            // Every row failed at dispatch: the run was finalised on the spot and its
+            // completion notification already went out — "started" would come after it.
+            if ($run->status === BatchRunStatus::Processing) {
+                $this->sendQueuedStartedNotification();
+            }
 
             return;
         }

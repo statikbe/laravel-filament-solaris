@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| Suite | 1161 Pest tests (observed 2026-11-30), PHPStan level 5 |
+| Suite | 1169 Pest tests (observed 2026-11-30), PHPStan level 5 |
 | Numbered specs | 53 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
 | Unpushed | spec 52 is merged to `main` but not pushed; spec 53's implementation is on branch `feature/one-call-per-row`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
@@ -25,8 +25,9 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
 1. **Terminal + config redesign** — per-row collection in `BatchProcessor`, the terminal set
    (write / handler / fan-out), mode-scoped config objects ([spec 41](41-handler-terminal-and-agent-reuse.md)
    §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook (done in spec 51).
-   Progress: specs 50-53 ✅ (54 remains, then release 0.5); spec 50 ✅, spec 51 ✅, spec 52 ✅ (`Handle` destinations; spec 41 §7 steps 3-4 partly
-   done: handler terminal and per-row `RowResult`). Renumbered 2026-11-29: 53 = one call per row +
+   Progress: spec 50 ✅, spec 51 ✅, spec 52 ✅ (`Handle` destinations; spec 41 §7 steps 3-4 partly
+   done: handler terminal and per-row `RowResult`), spec 53 ✅ (one call per row); 54 remains, then
+   release 0.5. Renumbered 2026-11-29: 53 = one call per row +
    per-row attachments + per-row queued jobs; 54 = retries / idempotency / `collectResults` / queue
    options / `completionMessage`. Release 0.5 after 54.
 2. **Release 0.5.**

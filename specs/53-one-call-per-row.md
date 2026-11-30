@@ -8,7 +8,6 @@
 > - Queued per-row runs serialise the run-level files before creating the run row, so a run-level abort leaves no orphan run.
 > - A closure-gated `->onePerCall()` that resolves false ignores `->rowAttachments()`.
 >
->
 > **Date:** 2026-11-30.
 > **Context:** Fourth implementation spec of roadmap step 1 in [`status.md`](status.md), after
 > [52](52-handle-destinations.md) (handler destinations). Builds the fan-out mode decided in
