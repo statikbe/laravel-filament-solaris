@@ -596,7 +596,7 @@ class AiGenerateAction extends SolarisAction
         $generator = $this->makeFromScratchGenerator($userInput);
 
         if ($this->isQueued($userInput)) {
-            $generator->runQueued($this->queuedRunOptions());
+            $generator->runQueued($this->queuedRunOptions($userInput));
             $this->sendQueuedStartedNotification();
 
             return;
@@ -664,11 +664,17 @@ class AiGenerateAction extends SolarisAction
             ->failureReport($this->resolveAttachFailureReport());
     }
 
-    protected function queuedRunOptions(): Queued
+    /**
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function queuedRunOptions(array $userInput = []): Queued
     {
-        return Queued::make()
-            ->onCompletion($this->resolveCompletionHandlers())
-            ->failureReport($this->resolveAttachFailureReport());
+        return $this->applyQueueOptions(
+            Queued::make()
+                ->onCompletion($this->resolveCompletionHandlers())
+                ->failureReport($this->resolveAttachFailureReport()),
+            $userInput,
+        );
     }
 
     /**
@@ -1112,7 +1118,7 @@ class AiGenerateAction extends SolarisAction
         $generator = $this->makeBatchGenerator($userInput, $onePerCall);
 
         if ($this->isQueued($userInput)) {
-            $run = $generator->runQueued($this->queuedRunOptions());
+            $run = $generator->runQueued($this->queuedRunOptions($userInput));
 
             // Every row failed at dispatch: the run was finalised on the spot and its
             // completion notification already went out — "started" would come after it.
