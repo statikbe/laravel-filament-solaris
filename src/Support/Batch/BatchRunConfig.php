@@ -74,4 +74,24 @@ final readonly class BatchRunConfig
         public ?int $throttlePerMinute = null,
         public string $throttleKey = 'solaris',
     ) {}
+
+    /**
+     * Restore every property from the payload, giving a field the payload lacks
+     * its constructor default: a job queued by an older release (e.g. 0.4.1,
+     * which ended at `sanitizers`) still runs after an upgrade.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function __unserialize(array $data): void
+    {
+        foreach ((new \ReflectionMethod(self::class, '__construct'))->getParameters() as $parameter) {
+            $name = $parameter->getName();
+
+            if (array_key_exists($name, $data)) {
+                $this->{$name} = $data[$name];
+            } elseif ($parameter->isDefaultValueAvailable()) {
+                $this->{$name} = $parameter->getDefaultValue();
+            }
+        }
+    }
 }

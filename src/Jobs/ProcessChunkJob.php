@@ -56,7 +56,9 @@ use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
  */
 class ProcessChunkJob implements ShouldQueue
 {
-    use Batchable, Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    use Batchable, Dispatchable, InteractsWithQueue, Queueable, SerializesModels {
+        SerializesModels::__unserialize as restoreSerializedProperties;
+    }
 
     public int $tries = 1;
 
@@ -86,6 +88,30 @@ class ProcessChunkJob implements ShouldQueue
         $this->markerId = (string) Str::uuid();
 
         if ($this->isThrottled()) {
+            $this->maxExceptions = 1;
+            $this->retryUntilTimestamp = now()->addMinutes(FilamentSolaris::config()->getThrottleWindowMinutes())->getTimestamp();
+        }
+    }
+
+    /**
+     * Restore through SerializesModels, then default every property added since
+     * 0.4.1 that an older payload lacks, so a job queued before an upgrade runs.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    public function __unserialize(array $values): void
+    {
+        $this->restoreSerializedProperties($values);
+
+        $defaults = ['attachments' => [], 'chunkOffset' => 0, 'rowAttachments' => [], 'markerId' => (string) Str::uuid()];
+
+        foreach ($defaults as $property => $default) {
+            if (! (new \ReflectionProperty($this, $property))->isInitialized($this)) {
+                $this->{$property} = $default;
+            }
+        }
+
+        if ($this->isThrottled() && $this->retryUntilTimestamp === null) {
             $this->maxExceptions = 1;
             $this->retryUntilTimestamp = now()->addMinutes(FilamentSolaris::config()->getThrottleWindowMinutes())->getTimestamp();
         }
