@@ -204,6 +204,22 @@ Defaults for `ImageGenerationAction`. When `null`, the `laravel/ai` default for 
 
 The `disk`, `directory`, and `visibility` settings are only used as fallback when the target field is not a `FileUpload` component (e.g. `TextInput`). For `FileUpload` and `SpatieMediaLibraryFileUpload`, the image is stored as a Livewire temporary upload and the component's own disk/directory configuration is used on save.
 
+## Queue
+
+Where queued runs go. A run option or the action's `->queue()` / `->queueConnection()` wins over these.
+
+```php
+'batch_tracking' => [
+    'queue' => [
+        'name' => null,             // queue for the batch, its jobs and the finalizer; null = app default
+        'connection' => null,       // queue connection; null = app default
+        'throttle_window' => 1440,  // minutes a throttled job may be retried
+    ],
+],
+```
+
+See [AiGenerator](ai-generator.md#queue-connection-and-throttle) for throttling.
+
 ## Per-Preset Provider Overrides
 
 Route specific preset types to different providers, models, and timeouts. Useful for sending cheap tasks (classification) to cheaper/faster models while using capable models for complex tasks (generation).
@@ -259,6 +275,7 @@ $panel->plugin(
 Available setters (every Tier-1/2 config key has one):
 
 - **Provider/model/timeout:** `defaultProvider()`, `defaultModel()`, `defaultTimeout()`
+- **Queue:** `queue()`, `queueConnection()` (default queue and connection of queued runs)
 - **Text-gen options:** `defaultTemperature()`, `defaultMaxTokens()`, `defaultMaxSteps()`, `defaultTopP()`
 - **Transcription:** `defaultTranscriptionProvider()`, `defaultTranscriptionModel()`, `defaultTranscriptionTimeout()`
 - **Image generation:** `defaultImageProvider()`, `defaultImageModel()`, `defaultImageTimeout()`, `defaultImageSize()`, `defaultImageQuality()`, `defaultImageDisk()`, `defaultImageDirectory()`, `defaultImageVisibility()`

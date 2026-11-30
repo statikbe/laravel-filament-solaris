@@ -1,6 +1,11 @@
 # 54 — Queue plumbing: queue choice, throttling, upgrade-safe jobs
 
-> **Status:** Design approved (2026-11-30), not implemented.
+> **Status:** Implemented (2026-11-30), branch `feature/queue-plumbing`, not merged.
+>
+> **Deviations from the design:**
+> 1. The writing marker key uses a construction-time UUID (`solaris:job:{markerId}:writing`) rather than the queue job uuid.
+> 2. A second cache marker `solaris:job:{markerId}:recorded` prevents a finished job's rows being recorded twice by `failed()` (Laravel calls `failed()` on a fresh unserialized instance, so an in-memory flag cannot work).
+> 3. The `SolarisBatchProgressed` dispatch is wrapped so a listener error cannot fail a finished job.
 >
 > **Date:** 2026-11-30.
 > **Context:** Fifth implementation spec of roadmap step 1 in [`status.md`](status.md), after

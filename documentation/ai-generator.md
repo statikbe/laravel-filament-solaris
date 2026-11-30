@@ -152,6 +152,27 @@ $run = $generator->runQueued(
 Queued runs need a `Create` / `Update` destination or a `Handle` destination with a class handler, and a closure sanitizer cannot be
 serialised to the worker: use a `Sanitizer` class instead.
 
+### Queue, connection and throttle
+
+By default every job (the chunk jobs and the finalizer) lands on the app's default queue and connection. Choose them per run:
+
+```php
+Queued::make()
+    ->on('imports')            // or ->queue('imports')
+    ->connection('redis')
+    ->throttle(perMinute: 10, key: 'openai');
+```
+
+Resolution order, first match wins: the run option, then the action (`->queue()` / `->queueConnection()`), then the panel plugin (`->queue()` / `->queueConnection()`), then `batch_tracking.queue.name` / `.connection` in `config/filament-solaris.php`, then the app default. The choice applies to all chunk jobs and to `FinalizeRun`. Inline runs ignore it.
+
+`throttle()` is a **shared rate limit**: all throttled runs using the same `key` (default `solaris`) share one limit, because provider limits are per API key, not per run. Each job checks its own `perMinute`, so use the same value for every run that shares a key. The limit is skipped on the `sync` connection.
+
+A throttled job gets a retry window instead of a single attempt: it may be released and picked up again until `batch_tracking.queue.throttle_window` minutes (default 1440) have passed. A throttled job that crashed before it wrote anything may therefore run again within the window. Once it started writing, a reappearance fails with `Solaris job interrupted after writing started; not re-run to avoid duplicate writes.`; rows written just before such a crash exist but are counted as failed (rare). These markers live in the cache, so the cache store must be shared by all workers (not `array`, not a per-host `file` store).
+
+Job-level failures (window exceeded, the guard above, a crash on the last attempt) record the job's rows as failed with `job failed: <message>`, so counts add up and the failure report lists them. A finished job's rows are never counted twice, and a `SolarisBatchProgressed` listener that throws no longer fails a finished job. Jobs queued before an upgrade still run: fields they lack get defaults.
+
+Run-level attachments are copied into every job; prefer disk-backed files for large queued runs. Honouring provider retry headers (`Retry-After`) is a possible future improvement.
+
 ### Act on what was written: `afterWritten()` / `afterChunkWritten()`
 
 `Create` and `Update` take two hooks, one of each kind per destination. `afterWritten()` runs

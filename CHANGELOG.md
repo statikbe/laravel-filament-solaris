@@ -26,6 +26,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Added
 
+- Queue plumbing: `queue()`, `connection()` and `throttle(perMinute, key: 'solaris')` on `Queued`, `queue()` / `queueConnection()` / `throttle()` on `AiGenerateAction`, `queue()` / `queueConnection()` on `FilamentSolarisPlugin`, and `batch_tracking.queue.{name,connection,throttle_window}` config. Throttling is a shared rate limit per key. See [AiGenerator](documentation/ai-generator.md#queue-connection-and-throttle) and [spec 54](specs/54-queue-plumbing.md).
 - One call per row: `Rows::from(...)->onePerCall()` with per-row `->attachments(fn ($row) => ...)` on `AiGenerator`, and `->onePerCall()` / `->rowAttachments()` on `AiGenerateAction`. Each row gets its own AI call and its own files, with every destination (`Create`, `Update`, `Handle`), inline or queued (one job per row; a per-row file problem fails only that row). See [AiGenerator](documentation/ai-generator.md#one-call-per-row-onepercall) and [spec 53](specs/53-one-call-per-row.md).
 - `AiGenerateAction::handleUsing()` now accepts `string|Closure` (a `RowHandler` class for per-row runs), and the protected `$handler` property type is widened to match. Subclasses overriding either with the old `Closure` types must update their signatures.
 - `Handle::using()` / `Handle::bulk()` destinations for `AiGenerator::resultsTo()`, and per-row `->handleUsing()` / `->handleChunkUsing()` on `AiGenerateAction` (with `->sourceRecords()`): hand generated rows to your own code, inline or queued (class handlers). Handlers receive a `RowResult` (output, source, run-wide index, idempotency key, run id, user input); a throwing handler fails the row, not the run. A custom `->schema()` now works in batched mode. See [AiGenerator](documentation/ai-generator.md#send-results-to-your-code-handleusing--handlebulk) and [spec 52](specs/52-handle-destinations.md).
@@ -96,6 +97,9 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Fixed
 
+- Queued jobs serialised before an upgrade still run: fields they lack get defaults.
+- A queued job that fails as a whole (retry window exceeded, crash on its last attempt) now records its rows as failed (`job failed: <message>`) instead of leaving them uncounted.
+- A throwing `SolarisBatchProgressed` listener no longer fails a job that already finished.
 - Compatible with Filament 5.12: `InteractsWithSolarisPreview::unmountAction()` matches the new `bool|string|null $cancelParentActions = null` signature (before, loading a component that uses it was a fatal error on 5.12) and forwards the argument as given, so each Filament version keeps its own default. The `$set` lookup uses `skipComponentsChildSchemasWhileSearching()` where available (renamed in 5.12).
 - Preview Accept writes only the action's target fields. The preview data round-trips through the browser, so before this a tampered request could set any form field.
 - The preview state (`solarisPreviewData`) is now `#[Locked]`: the browser can no longer change the values, labels, metadata or image paths that Accept writes. The field selection moved to its own client-editable property, `solarisPreviewSelected`.
