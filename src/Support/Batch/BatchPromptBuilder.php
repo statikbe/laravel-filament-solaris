@@ -56,6 +56,34 @@ class BatchPromptBuilder
     }
 
     /**
+     * One-call-per-row prompt: same instruction/user-context handling as build(),
+     * then a `## Record` block with the row's context columns. No identifier and no
+     * batch/`failed[]` instructions: the response is the row's own structured output.
+     * A closure instruction receives a one-element filtered `$rows` list.
+     *
+     * @param  string|View|Closure(array<int, array<string, mixed>>, array<string, mixed>): (string|View)  $instruction
+     * @param  array<string, mixed>|Model  $row
+     * @param  array<string, mixed>  $userInput
+     */
+    public function buildSingle(string|View|Closure $instruction, array|Model $row, array $userInput): string
+    {
+        $context = $this->contextForRow($row);
+
+        if ($instruction instanceof Closure) {
+            $instruction = $instruction([$context], $userInput);
+        }
+
+        if ($instruction instanceof View) {
+            $instruction = $instruction->render();
+        }
+
+        $instruction = self::appendUserContext((string) $instruction, $userInput);
+        $json = json_encode($context, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+
+        return trim($instruction)."\n\n## Record\n```json\n{$json}\n```";
+    }
+
+    /**
      * Enrich a batch into the keyed rows the AI sees: each context row plus its
      * identifier (positional `_index`, or the model key for updates).
      *

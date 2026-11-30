@@ -63,3 +63,42 @@ it('enriches a batch with positional _index identifiers', function () {
             ['name' => 'B', '_index' => 1],
         ]);
 });
+
+it('renders a single Record block without identifier or batch instructions', function () {
+    $out = (new BatchPromptBuilder('_index'))->buildSingle('Check it.', ['name' => 'Alice'], ['locale' => 'fr']);
+
+    expect($out)->toContain('Check it.')
+        ->toContain('## User context')
+        ->toContain("## Record\n")
+        ->not->toContain('## Records')
+        ->toContain('"name": "Alice"')
+        ->not->toContain('_index')
+        ->not->toContain('## Instructions')
+        ->not->toContain('failed');
+});
+
+it('passes a one-element $rows to a closure instruction', function () {
+    $seen = null;
+    $out = (new BatchPromptBuilder('_index'))->buildSingle(
+        function (array $rows, array $userInput) use (&$seen): string {
+            $seen = [$rows, $userInput];
+
+            return 'Process one';
+        },
+        ['name' => 'A'],
+        ['tone' => 'formal'],
+    );
+
+    expect($out)->toContain('Process one')
+        ->and($seen)->toBe([[['name' => 'A']], ['tone' => 'formal']]);
+});
+
+it('filters context columns in the Record block', function () {
+    $out = (new BatchPromptBuilder('_index', promptContextColumns: ['name']))->buildSingle(
+        'x',
+        ['name' => 'Alice', 'secret' => 'hidden'],
+        [],
+    );
+
+    expect($out)->toContain('"name": "Alice"')->not->toContain('hidden');
+});

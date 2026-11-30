@@ -963,6 +963,21 @@ class AiGenerator
         );
     }
 
+    /**
+     * Schema for one call per row: the response is the row's own output, so no
+     * `records`/`failed` envelope. Identical to the single-call schema (custom
+     * ->schema() as-is, or the forModel() property map), so it reuses it.
+     *
+     * @return Closure(JsonSchemaTypeFactory): array<string, Type>
+     */
+    protected function resolvePerRowSchemaResolver(): Closure
+    {
+        $resolver = $this->resolveSingleCallSchemaResolver();
+        assert($resolver !== null, 'A per-row run needs ->schema() or ->forModel().');
+
+        return $resolver;
+    }
+
     protected function runSingleStructuredCall(): GenerationResult
     {
         $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
