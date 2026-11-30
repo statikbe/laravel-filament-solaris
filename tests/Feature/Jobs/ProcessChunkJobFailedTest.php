@@ -1,0 +1,132 @@
+<?php
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
+use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
+use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+
+beforeEach(function () {
+    AiGenerateActionFake::reset();
+    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+        $migration = include $file;
+        $migration->down();
+        $migration->up();
+    }
+    Schema::dropIfExists('seed_categories');
+    Schema::create('seed_categories', function ($table) {
+        $table->id();
+        $table->string('name');
+        $table->string('slug');
+        $table->timestamps();
+    });
+});
+
+afterEach(function () {
+    AiGenerateActionFake::reset();
+    Schema::dropIfExists('seed_categories');
+    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+        (include $file)->down();
+    }
+});
+
+function failedRun(int $total): SolarisBatchRun
+{
+    return SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => $total]);
+}
+
+function failedConfig(string $runId, array $overrides = []): BatchRunConfig
+{
+    return new BatchRunConfig(...[...get_object_vars(makeRunConfig($runId)), ...$overrides]);
+}
+
+it('records every row of a failed batched job', function () {
+    $run = failedRun(3);
+    $rows = [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B'], ['_index' => 2, 'name' => 'C']];
+    $job = new ProcessChunkJob(failedConfig($run->id), 'p', $rows);
+
+    $job->failed(new RuntimeException('boom'));
+
+    $problems = SolarisBatchProblem::where('batch_run_id', $run->id)->orderBy('identifier')->get();
+    expect($run->refresh()->failed)->toBe(3)
+        ->and($problems->pluck('reason')->unique()->all())->toBe(['job failed: boom'])
+        ->and($problems->pluck('identifier')->all())->toBe(['0', '1', '2'])
+        ->and($problems[1]->input)->toBe($rows[1]);
+});
+
+it('uses the descriptor key as identifier for a keyed batched job', function () {
+    $run = failedRun(2);
+    $job = new ProcessChunkJob(failedConfig($run->id, ['identifierKey' => 'id', 'writeTerminal' => 'update']), 'p', [['id' => 41], ['id' => 42]]);
+
+    $job->failed(new RuntimeException('boom'));
+
+    expect(SolarisBatchProblem::where('batch_run_id', $run->id)->orderBy('identifier')->pluck('identifier')->all())->toBe(['41', '42']);
+});
+
+it('uses run-wide identifiers for a failed per-row job', function () {
+    $run = failedRun(10);
+    $job = new ProcessChunkJob(failedConfig($run->id, ['onePerCall' => true]), 'p', [['_index' => 0, 'name' => 'A']], chunkOffset: 7);
+
+    $job->failed(new RuntimeException('boom'));
+
+    expect(SolarisBatchProblem::where('batch_run_id', $run->id)->pluck('identifier')->all())->toBe(['7'])
+        ->and($run->refresh()->failed)->toBe(1);
+});
+
+it('records one run-level failure for a from-scratch job', function () {
+    $run = failedRun(1);
+    $job = new ProcessChunkJob(failedConfig($run->id), 'p', []);
+
+    $job->failed(new RuntimeException('boom'));
+
+    $problem = SolarisBatchProblem::where('batch_run_id', $run->id)->sole();
+    expect($problem->identifier)->toBeNull()
+        ->and($problem->reason)->toBe('job failed: boom')
+        ->and($problem->input)->toBeNull()
+        ->and($run->refresh()->failed)->toBe(1);
+});
+
+it('records the re-run guard failure per row', function () {
+    $run = failedRun(2);
+    $config = failedConfig($run->id, ['throttlePerMinute' => 10]);
+    $job = new ProcessChunkJob($config, 'p', [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]);
+    Cache::put('solaris:job:'.$job->markerId().':writing', true, 60);
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+
+    try {
+        $job->handle();
+        $this->fail('expected the re-run guard to throw');
+    } catch (RuntimeException $e) {
+        $job->failed($e);
+    }
+
+    expect(SeedCategory::count())->toBe(0)
+        ->and($run->refresh()->failed)->toBe(2)
+        ->and(SolarisBatchProblem::where('batch_run_id', $run->id)->pluck('reason')->unique()->all())
+        ->toBe(['job failed: Solaris job interrupted after writing started; not re-run to avoid duplicate writes.']);
+});
+
+it('keeps totals adding up when a job fails', function () {
+    $run = failedRun(5);
+    $run->update(['succeeded' => 2]);
+    $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0], ['_index' => 1], ['_index' => 2]]);
+
+    $job->failed(new RuntimeException('boom'));
+
+    $run->refresh();
+    expect($run->succeeded + $run->failed + $run->discarded)->toBe(5);
+});
+
+it('never throws from failed()', function () {
+    Schema::dropIfExists('solaris_batch_problems');
+    $job = new ProcessChunkJob(failedConfig('missing'), 'p', [['_index' => 0]]);
+
+    $job->failed(new RuntimeException('boom'));
+
+    expect(true)->toBeTrue();
+});

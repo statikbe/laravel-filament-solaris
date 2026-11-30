@@ -158,6 +158,46 @@ class ProcessChunkJob implements ShouldQueue
     }
 
     /**
+     * The job failed as a whole (throttle window exceeded, the re-run guard, a
+     * crash on its last attempt): record every row as failed so the run's counts
+     * add up and the failure report shows them. The outcome is only recorded at
+     * the end of handle(), so a job that fails never recorded any. Never throws.
+     */
+    public function failed(\Throwable $e): void
+    {
+        try {
+            $reason = 'job failed: '.$e->getMessage();
+
+            $failures = $this->rowDescriptors === []
+                ? [new FailedRecord(null, $reason, null)]
+                : $this->failedRows($reason);
+
+            (new DatabaseBatchSink($this->config->runId))->record(new BatchOutcome(0, $failures));
+        } catch (\Throwable $internal) {
+            report($internal);
+        }
+    }
+
+    /** @return array<int, FailedRecord> */
+    private function failedRows(string $reason): array
+    {
+        $runWide = $this->config->onePerCall || $this->config->handler !== null;
+        $failures = [];
+
+        foreach (array_values($this->rowDescriptors) as $position => $descriptor) {
+            $identifier = match (true) {
+                $runWide => $this->chunkOffset + $position,
+                $this->config->identifierKey === '_index' => $position,
+                default => $descriptor[$this->config->identifierKey] ?? null,
+            };
+
+            $failures[] = new FailedRecord($identifier, $reason, $descriptor);
+        }
+
+        return $failures;
+    }
+
+    /**
      * Single-call / from-scratch (no input rows): generate once and write every
      * returned record (with the destination's hooks) through the shared
      * BatchProcessor, recording the outcome to the sink instead of notifying.
