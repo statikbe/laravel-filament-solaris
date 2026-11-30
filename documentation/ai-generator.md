@@ -157,19 +157,22 @@ serialised to the worker: use a `Sanitizer` class instead.
 By default every job (the chunk jobs and the finalizer) lands on the app's default queue and connection. Choose them per run:
 
 ```php
-Queued::make()
-    ->on('imports')            // or ->queue('imports')
+Queued::on('imports')          // or Queued::make()->queue('imports')
     ->connection('redis')
     ->throttle(perMinute: 10, key: 'openai');
 ```
 
 Resolution order, first match wins: the run option, then the action (`->queue()` / `->queueConnection()`), then the panel plugin (`->queue()` / `->queueConnection()`), then `batch_tracking.queue.name` / `.connection` in `config/filament-solaris.php`, then the app default. The choice applies to all chunk jobs and to `FinalizeRun`. Inline runs ignore it.
 
-`throttle()` is a **shared rate limit**: all throttled runs using the same `key` (default `solaris`) share one limit, because provider limits are per API key, not per run. Each job checks its own `perMinute`, so use the same value for every run that shares a key. The limit is skipped on the `sync` connection.
+`throttle()` is a **shared rate limit**: all throttled runs using the same `key` (default `solaris`) share one limit, because provider limits are per API key, not per run. Each job checks its own `perMinute`, so use the same value for every run that shares a key. The limit is skipped when a job runs synchronously (the `sync`, `deferred` and `background` drivers, and `failover` falling back to sync). Give throttled runs a dedicated queue, so their waiting jobs do not hold up other work.
 
-A throttled job gets a retry window instead of a single attempt: it may be released and picked up again until `batch_tracking.queue.throttle_window` minutes (default 1440) have passed. A throttled job that crashed before it wrote anything may therefore run again within the window. Once it started writing, a reappearance fails with `Solaris job interrupted after writing started; not re-run to avoid duplicate writes.`; rows written just before such a crash exist but are counted as failed (rare). These markers live in the cache, so the cache store must be shared by all workers (not `array`, not a per-host `file` store).
+A throttled job gets a retry window instead of a single attempt: it may be released and picked up again until the window has passed. The window counts from dispatch: `batch_tracking.queue.throttle_window` minutes (default 1440), stretched per run to cover its size (`ceil(jobs / perMinute) + 60` minutes when that is longer). The run's jobs are also spread out at dispatch (job *i* waits `i / perMinute` minutes), so they do not all hit the limit at once.
 
-Job-level failures (window exceeded, the guard above, a crash on the last attempt) record the job's rows as failed with `job failed: <message>`, so counts add up and the failure report lists them. A finished job's rows are never counted twice, and a `SolarisBatchProgressed` listener that throws no longer fails a finished job. Jobs queued before an upgrade still run: fields they lack get defaults.
+A real exception, including a timeout, still fails a throttled job at once (`maxExceptions = 1`). Only a hard crash (out of memory, SIGKILL) can make it run again within the window: safe as long as it had not written anything yet. Once it started writing, a reappearance fails with `Solaris job interrupted after writing started; not re-run to avoid duplicate writes.`; rows written just before such a crash exist but are counted as failed (rare).
+
+Job-level failures (window exceeded, the guard above, a crash on the last attempt, any exception thrown while the job runs) record the job's rows as failed with `job failed: <message>`, so counts add up and the failure report lists them. A failure thrown while the job runs is recorded before Laravel's batch bookkeeping, so the completion summary and notification include it. Failures the worker decides on (retry window exceeded, hard crash) are recorded by the job's `failed()` hook, which Laravel may run after the run was finalised: the run row's counts still end correct, but the completion summary and notification may not include those rows.
+
+The re-run guard and the "already recorded" marker (which stops a job's rows being counted twice) live in the cache, so for every queued run, throttled or not, the cache store must be shared by all workers (not `array`, not a per-host `file` store). A finished job's rows are never counted twice, and a `SolarisBatchProgressed` listener that throws no longer fails a finished job. Jobs queued before an upgrade still run: fields they lack get defaults.
 
 Run-level attachments are copied into every job; prefer disk-backed files for large queued runs. Honouring provider retry headers (`Retry-After`) is a possible future improvement.
 

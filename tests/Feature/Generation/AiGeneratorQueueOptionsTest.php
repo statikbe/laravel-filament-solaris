@@ -68,7 +68,7 @@ function queueOptionsBatch(): array
 it('puts the batch and every job on the chosen queue and connection', function () {
     Bus::fake();
 
-    queueOptionsGenerator()->runQueued(Queued::make()->on('ai')->connection('redis'));
+    queueOptionsGenerator()->runQueued(Queued::on('ai')->connection('redis'));
 
     [$batch, $jobs] = queueOptionsBatch();
 
@@ -119,7 +119,7 @@ it('prefers Queued over config', function () {
     Bus::fake();
     config()->set('filament-solaris.batch_tracking.queue.name', 'cfg-queue');
 
-    queueOptionsGenerator()->runQueued(Queued::make()->on('mine'));
+    queueOptionsGenerator()->runQueued(Queued::on('mine'));
 
     [$batch] = queueOptionsBatch();
 
@@ -178,4 +178,78 @@ it('reads the throttle window from config', function () {
     config()->set('filament-solaris.batch_tracking.queue.throttle_window', 60);
 
     expect(FilamentSolaris::config()->getThrottleWindowMinutes())->toBe(60);
+});
+
+it('starts a fresh Queued from the static on()', function () {
+    expect(Queued::on('ai')->getQueue())->toBe('ai')
+        ->and(Queued::make()->queue('ai')->getQueue())->toBe('ai');
+});
+
+function throttledRowsGenerator(int $rows): AiGenerator
+{
+    return AiGenerator::make()
+        ->eventSource('q-window')
+        ->prompt('Name it.')
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::from(array_map(fn (int $i) => ['name' => 'r'.$i], range(1, $rows)))->perCall(1))
+        ->resultsTo(Create::records());
+}
+
+it('stretches the throttle window to cover the run', function () {
+    Bus::fake();
+    config()->set('filament-solaris.batch_tracking.queue.throttle_window', 10);
+
+    throttledRowsGenerator(5)->runQueued(Queued::make()->throttle(2));
+
+    [, $jobs] = queueOptionsBatch();
+
+    // ceil(5 jobs / 2 per minute) + 60 = 63 > 10
+    expect($jobs)->toHaveCount(5)
+        ->and($jobs[0]->config->throttleWindowMinutes)->toBe(63);
+});
+
+it('keeps the config throttle window when it already covers the run', function () {
+    Bus::fake();
+
+    throttledRowsGenerator(5)->runQueued(Queued::make()->throttle(2));
+
+    [, $jobs] = queueOptionsBatch();
+
+    expect($jobs[0]->config->throttleWindowMinutes)->toBe(1440);
+});
+
+it('carries no throttle window for an unthrottled run', function () {
+    Bus::fake();
+
+    throttledRowsGenerator(2)->runQueued();
+
+    [, $jobs] = queueOptionsBatch();
+
+    expect($jobs[0]->config->throttleWindowMinutes)->toBeNull();
+});
+
+it('spreads the initial dispatch of a throttled run over minutes', function () {
+    Bus::fake();
+    $this->travelTo(now()->startOfMinute());
+
+    throttledRowsGenerator(5)->runQueued(Queued::make()->throttle(2));
+
+    [, $jobs] = queueOptionsBatch();
+
+    $minutes = array_map(
+        fn (ProcessChunkJob $job): int => $job->delay === null ? 0 : (int) now()->diffInMinutes($job->delay),
+        $jobs,
+    );
+
+    expect($minutes)->toBe([0, 0, 1, 1, 2]);
+});
+
+it('does not delay the jobs of an unthrottled run', function () {
+    Bus::fake();
+
+    throttledRowsGenerator(3)->runQueued();
+
+    [, $jobs] = queueOptionsBatch();
+
+    expect(array_map(fn (ProcessChunkJob $job) => $job->delay, $jobs))->toBe([null, null, null]);
 });

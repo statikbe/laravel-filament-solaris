@@ -6,6 +6,9 @@
 > 1. The writing marker key uses a construction-time UUID (`solaris:job:{markerId}:writing`) rather than the queue job uuid.
 > 2. A second cache marker `solaris:job:{markerId}:recorded` prevents a finished job's rows being recorded twice by `failed()` (Laravel calls `failed()` on a fresh unserialized instance, so an in-memory flag cannot work).
 > 3. The `SolarisBatchProgressed` dispatch is wrapped so a listener error cannot fail a finished job.
+> 4. The retry window is per run: `max(throttle_window, ceil(jobs / perMinute) + 60)` minutes, computed at dispatch and carried in `BatchRunConfig::$throttleWindowMinutes` (null → config); it also sets the marker TTLs. A throttled run's jobs get initial delays (job *i* waits `intdiv(i, perMinute)` minutes) to cut release churn.
+> 5. A job that throws inside `handle()` records its rows as failed (`job failed: …`) and sets the recorded marker **before rethrowing**, because Laravel's batch bookkeeping (which may run `FinalizeRun`) runs before `failed()`. `failed()` dedups via the marker; failures only the worker decides on (window exceeded, hard crash) can still land after finalisation.
+> 6. The sync skip checks the job instance (`$this->job instanceof SyncJob`) instead of the driver name, covering `sync`, `deferred`, `background` and `failover`-to-sync.
 >
 > **Date:** 2026-11-30.
 > **Context:** Fifth implementation spec of roadmap step 1 in [`status.md`](status.md), after
@@ -83,15 +86,17 @@ never needs the panel.
   attempt. A throttled job therefore uses `retryUntil()` (now + a window; default 24 hours, config
   `batch_tracking.queue.throttle_window` in minutes) and `$maxExceptions = 1`, so a real exception
   still fails it on the first one, exactly as today. Un-throttled jobs keep `$tries = 1`.
-- **Re-run guard (decision 4):** inside the window a crashed/timed-out job can be picked up again.
-  That is safe up to and including the AI call. Just before its first write / handler call the job
+- **Re-run guard (decision 4):** a timeout or any other exception fails a throttled job immediately
+  (`maxExceptions = 1`); only a hard crash (OOM / SIGKILL) can make it be picked up again inside the
+  window. That is safe up to and including the AI call. Just before its first write / handler call the job
   sets a "writing started" marker (`Cache::add('solaris:job:{job uuid}:writing', true, $window)`);
   a job that starts with the marker already set fails immediately
   (`RuntimeException('Solaris job interrupted after writing started; not re-run to avoid duplicate writes.')`).
   Rows written just before such a crash exist but are counted as failed (documented edge case).
   Applies only to throttled jobs (un-throttled jobs are never re-run).
-- **Sync connection:** the throttle is **skipped** on a `sync` connection (`RateLimited` releasing a
-  `SyncJob` would silently drop it). *(My call, from the builder check.)*
+- **Sync connection:** the throttle is **skipped** when the job runs as a `SyncJob` (`sync`,
+  `deferred`, `background`, `failover` falling back to sync; `RateLimited` releasing a `SyncJob` would
+  silently drop it). *(My call, from the builder check.)*
 - **Shared key, different limits:** each job checks its own `perMinute`; runs sharing a key should use
   the same value (documented). *(My call.)*
 - `FinalizeRun` is not throttled.

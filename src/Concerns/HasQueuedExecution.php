@@ -73,22 +73,27 @@ trait HasQueuedExecution
     }
 
     /**
-     * Applies only what the action set, so plugin/config defaults still win otherwise.
+     * Applies only what the action set, so plugin/config defaults still win
+     * otherwise. A closure returning null counts as not set.
      *
      * @param  array<string, mixed>  $userInput
      */
     protected function applyQueueOptions(Queued $queued, array $userInput): Queued
     {
-        if ($this->queueName !== null) {
-            $queued->on((string) $this->evaluate($this->queueName, ['userInput' => $userInput]));
+        $queue = $this->evaluate($this->queueName, ['userInput' => $userInput]);
+        $connection = $this->evaluate($this->queueConnectionName, ['userInput' => $userInput]);
+        $perMinute = $this->evaluate($this->throttlePerMinute, ['userInput' => $userInput]);
+
+        if ($queue !== null) {
+            $queued->queue((string) $queue);
         }
 
-        if ($this->queueConnectionName !== null) {
-            $queued->connection((string) $this->evaluate($this->queueConnectionName, ['userInput' => $userInput]));
+        if ($connection !== null) {
+            $queued->connection((string) $connection);
         }
 
-        if ($this->throttlePerMinute !== null) {
-            $queued->throttle((int) $this->evaluate($this->throttlePerMinute, ['userInput' => $userInput]), $this->throttleKey);
+        if ($perMinute !== null) {
+            $queued->throttle((int) $perMinute, $this->throttleKey);
         }
 
         return $queued;

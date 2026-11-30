@@ -131,6 +131,10 @@ final class QueuedRunner
     }
 
     /**
+     * A throttled run's jobs are spread over minutes at dispatch (job i waits
+     * i / perMinute minutes), so they do not all hit the limiter and churn through
+     * releases at once. The sync queue ignores the delay.
+     *
      * @param  array<int, ProcessChunkJob>  $jobs
      */
     private function dispatchBatch(SolarisBatchRun $run, BatchRunConfig $config, array $jobs): void
@@ -140,14 +144,21 @@ final class QueuedRunner
 
         $queue = $config->queue;
         $connection = $config->connection;
+        $perMinute = $config->throttlePerMinute;
 
-        foreach ($jobs as $job) {
+        foreach (array_values($jobs) as $position => $job) {
             if ($queue !== null) {
                 $job->onQueue($queue);
             }
 
             if ($connection !== null) {
                 $job->onConnection($connection);
+            }
+
+            $minutes = $perMinute === null ? 0 : intdiv($position, $perMinute);
+
+            if ($minutes > 0) {
+                $job->delay(now()->addMinutes($minutes));
             }
         }
 

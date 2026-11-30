@@ -29,6 +29,9 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * `onePerCall` (spec 53) marks a one-call-per-row run: each job carries one row,
  * and the worker sends the schema as-is (custom map or forModel property map)
  * with no records envelope.
+ *
+ * `throttleWindowMinutes` (spec 54) is the throttled run's retry window, fixed at
+ * dispatch and stretched to cover the run's size; null falls back to config.
  */
 final readonly class BatchRunConfig
 {
@@ -73,6 +76,7 @@ final readonly class BatchRunConfig
         public ?string $connection = null,
         public ?int $throttlePerMinute = null,
         public string $throttleKey = 'solaris',
+        public ?int $throttleWindowMinutes = null,
     ) {}
 
     /**

@@ -13,6 +13,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGenerateActionFakeException;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
@@ -164,4 +165,28 @@ it('does not record rows again from a fresh instance after the outcome was recor
 
     $run->refresh();
     expect($run->succeeded)->toBe(1)->and($run->failed)->toBe(0);
+});
+
+it('never throws from failed() when the cache is unreachable', function () {
+    Exceptions::fake();
+    $job = new ProcessChunkJob(failedConfig('run-x'), 'p', [['_index' => 0]]);
+    Cache::shouldReceive('has')->andThrow(new RuntimeException('cache down'));
+
+    $job->failed(new RuntimeException('boom'));
+
+    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'cache down');
+});
+
+it('records the rows of a job that throws inside handle() before rethrowing', function () {
+    $run = failedRun(2);
+    $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]);
+    AiGenerateAction::fakeEach([]);
+
+    expect(fn () => $job->handle())->toThrow(AiGenerateActionFakeException::class);
+    expect($run->refresh()->failed)->toBe(2);
+
+    // Laravel's failed() afterwards does not count them again.
+    $job->failed(new RuntimeException('late'));
+
+    expect($run->refresh()->failed)->toBe(2);
 });

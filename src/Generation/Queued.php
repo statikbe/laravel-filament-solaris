@@ -42,18 +42,21 @@ final class Queued
     }
 
     /**
+     * Start options that run the batch, its jobs and the finalizer on this queue.
+     */
+    public static function on(string $queue): self
+    {
+        return self::make()->queue($queue);
+    }
+
+    /**
      * Run the batch, its jobs and the finalizer on this queue.
      */
-    public function on(string $queue): static
+    public function queue(string $queue): static
     {
         $this->queue = $queue;
 
         return $this;
-    }
-
-    public function queue(string $queue): static
-    {
-        return $this->on($queue);
     }
 
     public function connection(string $connection): static

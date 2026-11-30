@@ -235,7 +235,7 @@ return [
         'queue' => [
             'name' => null, // queue for the batch, its jobs and the finalizer; null = app default
             'connection' => null, // queue connection; null = app default
-            'throttle_window' => 1440, // minutes the Queued::throttle() limiter keeps its counter
+            'throttle_window' => 1440, // minutes a throttled job may be retried (also the TTL of the re-run markers); stretched per run to cover its size
         ],
         'live_updates' => [
             'poll_interval' => '3s',

@@ -1,13 +1,16 @@
 <?php
 
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\Middleware\RateLimited;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
+use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
@@ -68,11 +71,45 @@ it('adds RateLimited middleware only to throttled jobs', function () {
         ->and($plain)->toBe([]);
 });
 
-it('skips the throttle on the sync connection', function () {
-    config()->set('queue.default', 'sync');
+it('skips the throttle when the job runs as a SyncJob, whatever the driver', function (string $connection) {
+    $job = throttleJob(throttledConfig('run-1'), $connection);
+    $job->setJob(new SyncJob(app(), '{}', $connection, 'default'));
 
-    expect(throttleJob(throttledConfig('run-1'), 'sync')->middleware())->toBe([])
-        ->and(throttleJob(throttledConfig('run-1'), null)->middleware())->toBe([]);
+    expect($job->middleware())->toBe([]);
+})->with(['sync', 'deferred', 'background', 'failover']);
+
+it('runs a throttled job on the sync connection even when the limit is used up', function () {
+    config()->set('queue.default', 'sync');
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    RateLimiter::hit('openai');
+
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    dispatch(throttleJob(throttledConfig($run->id, 1, 'openai'), 'sync'));
+
+    expect(SeedCategory::where('name', 'A')->count())->toBe(1);
+});
+
+it('runs a throttled job on the deferred connection even when the limit is used up', function () {
+    config()->set('queue.connections.deferred', ['driver' => 'deferred']);
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    RateLimiter::hit('openai');
+
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    dispatch(throttleJob(throttledConfig($run->id, 1, 'openai'), 'deferred'));
+    app(DeferredCallbackCollection::class)->invoke();
+
+    expect(SeedCategory::where('name', 'A')->count())->toBe(1);
+});
+
+it('uses the run config throttle window for retryUntil, falling back to config', function () {
+    $this->travelTo(now()->startOfMinute());
+    config()->set('filament-solaris.batch_tracking.queue.throttle_window', 60);
+
+    $stretched = throttleJob(new BatchRunConfig(...[...get_object_vars(throttledConfig('run-1')), 'throttleWindowMinutes' => 500]));
+    $fallback = throttleJob(throttledConfig('run-1'));
+
+    expect($stretched->retryUntil()?->getTimestamp())->toBe(now()->addMinutes(500)->getTimestamp())
+        ->and($fallback->retryUntil()?->getTimestamp())->toBe(now()->addMinutes(60)->getTimestamp());
 });
 
 it('sets retryUntil and maxExceptions for throttled jobs', function () {
@@ -115,10 +152,15 @@ it('re-runs a throttled job that crashed before writing', function () {
     $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
     $job = throttleJob(throttledConfig($run->id));
 
-    // Attempt 1 crashes inside the AI call (exhausted fake queue), before the marker.
+    // Attempt 1 dies inside the AI call (exhausted fake queue), before the marker.
     AiGenerateAction::fakeEach([]);
     expect(fn () => $job->handle())->toThrow(AiGenerateActionFakeException::class);
     expect(Cache::has('solaris:job:'.$job->markerId().':writing'))->toBeFalse();
+
+    // A hard crash (OOM / SIGKILL) records nothing; undo what the caught throw recorded.
+    Cache::forget('solaris:job:'.$job->markerId().':recorded');
+    SolarisBatchProblem::query()->delete();
+    $run->refresh()->update(['failed' => 0]);
 
     // Attempt 2 (same job, same marker id) runs normally.
     AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
@@ -126,6 +168,7 @@ it('re-runs a throttled job that crashed before writing', function () {
 
     expect(SeedCategory::where('name', 'A')->count())->toBe(1)
         ->and($run->refresh()->succeeded)->toBe(1)
+        ->and($run->failed)->toBe(0)
         ->and(Cache::has('solaris:job:'.$job->markerId().':writing'))->toBeTrue();
 });
 

@@ -126,3 +126,18 @@ it('prefers the action over the plugin over config', function () {
     expect($batch->queue())->toBe('mine')
         ->and($batch->connection())->toBe('panel-conn');
 });
+
+it('treats a queue option closure returning null as not set', function () {
+    Bus::fake();
+    config()->set('filament-solaris.batch_tracking.queue.name', 'cfg');
+    config()->set('filament-solaris.batch_tracking.queue.connection', 'cfg-conn');
+
+    $batch = runQueueOptionsAction(fn (AiGenerateAction $a) => $a->queued()
+        ->queue(fn () => null)
+        ->queueConnection(fn () => null)
+        ->throttle(fn () => null));
+
+    expect($batch->queue())->toBe('cfg')
+        ->and($batch->connection())->toBe('cfg-conn')
+        ->and($batch->jobs->first()->config->throttlePerMinute)->toBeNull();
+});

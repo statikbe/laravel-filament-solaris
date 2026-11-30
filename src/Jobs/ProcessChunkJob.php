@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
@@ -48,11 +49,15 @@ use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
  * keeps its RowResult indexes run-wide across jobs.
  *
  * A throttled job (spec 54) passes the shared `solaris` RateLimited middleware
- * (skipped on `sync`). A release counts as an attempt, so it lives until
- * retryUntil() (now + the throttle window) with maxExceptions = 1. A crashed job
- * may be picked up again inside that window: safe up to the AI call, so a
- * "writing started" cache marker is set just before the first write, and a
- * re-run that finds it fails instead of writing twice.
+ * (skipped when it runs as a SyncJob: sync, deferred, background, failover-to-sync).
+ * A release counts as an attempt, so it lives until retryUntil() (now + the run's
+ * throttle window) with maxExceptions = 1. A hard-crashed job may be picked up
+ * again inside that window: safe up to the AI call, so a "writing started" cache
+ * marker is set just before the first write, and a re-run that finds it fails
+ * instead of writing twice.
+ *
+ * A job that throws inside handle() records its rows as failed before rethrowing:
+ * Laravel's batch bookkeeping (which may run FinalizeRun) runs before failed().
  */
 class ProcessChunkJob implements ShouldQueue
 {
@@ -120,20 +125,29 @@ class ProcessChunkJob implements ShouldQueue
     {
         if ($this->isThrottled() && $this->retryUntilTimestamp === null) {
             $this->maxExceptions = 1;
-            $this->retryUntilTimestamp = now()->addMinutes(FilamentSolaris::config()->getThrottleWindowMinutes())->getTimestamp();
+            $this->retryUntilTimestamp = now()->addMinutes($this->throttleWindowMinutes())->getTimestamp();
         }
     }
 
-    /** @return array<int, object> */
+    /** The run's throttle window (stretched at dispatch), or the config value for an older payload. */
+    private function throttleWindowMinutes(): int
+    {
+        return $this->config->throttleWindowMinutes ?? FilamentSolaris::config()->getThrottleWindowMinutes();
+    }
+
+    /**
+     * Read at run time, after the job instance is set. Every SyncQueue-based
+     * driver runs it as a SyncJob, where a release would silently drop it.
+     *
+     * @return array<int, object>
+     */
     public function middleware(): array
     {
-        if (! $this->isThrottled()) {
+        if (! $this->isThrottled() || $this->job instanceof SyncJob) {
             return [];
         }
 
-        $connection = $this->connection ?? config('queue.default');
-
-        return config("queue.connections.{$connection}.driver") === 'sync' ? [] : [new RateLimited('solaris')];
+        return [new RateLimited('solaris')];
     }
 
     public function retryUntil(): ?DateTimeInterface
@@ -152,11 +166,39 @@ class ProcessChunkJob implements ShouldQueue
             return;
         }
 
+        $collector = new InMemoryBatchSink;
+
+        try {
+            $this->process($collector);
+        } catch (\Throwable $e) {
+            // Record now: Laravel's batch bookkeeping may finalise the run before failed() runs.
+            $this->recordJobFailure($e);
+
+            throw $e;
+        }
+
+        // failed() runs on a fresh unserialised instance, so remember this in the cache.
+        Cache::put($this->recordedKey(), true, now()->addMinutes($this->throttleWindowMinutes()));
+
+        try {
+            SolarisBatchProgressed::dispatch(
+                $this->config->runId,
+                $this->config->actionName,
+                $collector->succeeded(),
+                count($collector->failures()),
+                count($collector->discarded()),
+            );
+        } catch (\Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function process(InMemoryBatchSink $collector): void
+    {
         if ($this->isThrottled() && Cache::has($this->markerKey())) {
             throw new \RuntimeException('Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
         }
 
-        $collector = new InMemoryBatchSink;
         $sink = new CompositeBatchSink([$collector, new DatabaseBatchSink($this->config->runId)]);
 
         $processor = new BatchProcessor(
@@ -180,36 +222,30 @@ class ProcessChunkJob implements ShouldQueue
             // One job == one chunk: a batchSize >= count keeps it a single chunk.
             $processor->process($this->rowDescriptors, max(1, count($this->rowDescriptors)), $this->chunkOffset);
         }
-
-        // failed() runs on a fresh unserialised instance, so remember this in the cache.
-        Cache::put($this->recordedKey(), true, now()->addMinutes(FilamentSolaris::config()->getThrottleWindowMinutes()));
-
-        try {
-            SolarisBatchProgressed::dispatch(
-                $this->config->runId,
-                $this->config->actionName,
-                $collector->succeeded(),
-                count($collector->failures()),
-                count($collector->discarded()),
-            );
-        } catch (\Throwable $e) {
-            report($e);
-        }
     }
 
     /**
-     * The job failed as a whole (throttle window exceeded, the re-run guard, a
-     * crash on its last attempt): record every row as failed so the run's counts
-     * add up and the failure report shows them. Skipped once handle() has recorded
-     * the job's outcome (cache marker), so no row is counted twice. Never throws.
+     * The job failed as a whole (throttle window exceeded, a hard crash on its last
+     * attempt; an in-handle throw was already recorded by handle()). Laravel may
+     * call this after the run was finalised. Never throws.
      */
     public function failed(\Throwable $e): void
     {
-        if (Cache::has($this->recordedKey())) {
-            return;
-        }
+        $this->recordJobFailure($e);
+    }
 
+    /**
+     * Record every row as failed so the run's counts add up and the failure report
+     * shows them. Skipped once the job's outcome is recorded (cache marker), so no
+     * row is counted twice. Never throws.
+     */
+    private function recordJobFailure(\Throwable $e): void
+    {
         try {
+            if (Cache::has($this->recordedKey())) {
+                return;
+            }
+
             $reason = 'job failed: '.$e->getMessage();
 
             $failures = $this->rowDescriptors === []
@@ -217,6 +253,8 @@ class ProcessChunkJob implements ShouldQueue
                 : $this->failedRows($reason);
 
             (new DatabaseBatchSink($this->config->runId))->record(new BatchOutcome(0, $failures));
+
+            Cache::put($this->recordedKey(), true, now()->addMinutes($this->throttleWindowMinutes()));
         } catch (\Throwable $internal) {
             report($internal);
         }
@@ -354,7 +392,7 @@ class ProcessChunkJob implements ShouldQueue
     private function markWritingStarted(): void
     {
         if ($this->isThrottled()) {
-            Cache::add($this->markerKey(), true, FilamentSolaris::config()->getThrottleWindowMinutes() * 60);
+            Cache::add($this->markerKey(), true, $this->throttleWindowMinutes() * 60);
         }
     }
 

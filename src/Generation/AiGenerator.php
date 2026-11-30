@@ -572,7 +572,9 @@ class AiGenerator
     protected function dispatchQueuedRecordsLoop(iterable $rows): SolarisBatchRun
     {
         $run = $this->createTrackedRun(is_countable($rows) ? count($rows) : null);
-        $config = $this->buildRunConfig($run);
+        // chunkRows() materialises the rows anyway; the array gives the job count the throttle window needs.
+        $chunks = [...BatchProcessor::chunkRows($rows, $this->perCall())];
+        $config = $this->buildRunConfig($run, count($chunks));
         $attachments = $this->serializeAttachments($this->attachments);
         $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
         $userInput = $this->resolveUserInput();
@@ -580,7 +582,7 @@ class AiGenerator
         (new QueuedRunner)->dispatch(
             run: $run,
             config: $config,
-            chunks: BatchProcessor::chunkRows($rows, $this->perCall()),
+            chunks: $chunks,
             renderPrompt: fn (array $chunk): string => $promptBuilder->build($this->prompt, $chunk, $userInput),
             buildDescriptors: fn (array $chunk): array => $this->buildChunkDescriptors($chunk),
             attachments: $attachments,
@@ -614,7 +616,7 @@ class AiGenerator
 
         (new QueuedRunner)->dispatchEach(
             run: $run,
-            config: $this->buildRunConfig($run),
+            config: $this->buildRunConfig($run, count($prepared)),
             rows: $prepared,
             serializeRowFiles: fn (array|Model $row): array => $resolver === null
                 ? []
@@ -638,7 +640,10 @@ class AiGenerator
         return $run;
     }
 
-    protected function buildRunConfig(SolarisBatchRun $run): BatchRunConfig
+    /**
+     * @param  int  $jobCount  the number of jobs the run dispatches (sizes the throttle window)
+     */
+    protected function buildRunConfig(SolarisBatchRun $run, int $jobCount = 1): BatchRunConfig
     {
         // runQueued() has already rejected closure hooks, so these are class-strings or null.
         $afterWritten = $this->writeDestination()?->getAfterWritten();
@@ -657,6 +662,7 @@ class AiGenerator
         }
 
         $queued = $this->runOptions instanceof Queued ? $this->runOptions : null;
+        $throttle = $queued?->getThrottle();
 
         return new BatchRunConfig(
             actionName: $this->sourceName,
@@ -686,9 +692,19 @@ class AiGenerator
             onePerCall: $this->inputRows instanceof PerRowSource,
             queue: $queued?->getQueue() ?? FilamentSolaris::config()->getQueueName(),
             connection: $queued?->getConnection() ?? FilamentSolaris::config()->getQueueConnection(),
-            throttlePerMinute: $queued?->getThrottle()['perMinute'] ?? null,
-            throttleKey: $queued?->getThrottle()['key'] ?? 'solaris',
+            throttlePerMinute: $throttle['perMinute'] ?? null,
+            throttleKey: $throttle['key'] ?? 'solaris',
+            throttleWindowMinutes: $throttle === null ? null : $this->throttleWindowMinutes($jobCount, $throttle['perMinute']),
         );
+    }
+
+    /**
+     * The configured window, stretched so a large throttled run can drain within
+     * it: its jobs need ceil(jobs / perMinute) minutes, plus an hour of slack.
+     */
+    protected function throttleWindowMinutes(int $jobCount, int $perMinute): int
+    {
+        return max(FilamentSolaris::config()->getThrottleWindowMinutes(), (int) ceil($jobCount / $perMinute) + 60);
     }
 
     /**

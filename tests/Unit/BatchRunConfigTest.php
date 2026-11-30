@@ -111,12 +111,14 @@ it('carries queue, connection and throttle (defaults none) through serialize()',
     ];
 
     $default = new BatchRunConfig(...$args);
-    $set = unserialize(serialize(new BatchRunConfig(...$args, queue: 'ai', connection: 'redis', throttlePerMinute: 20, throttleKey: 'openai')));
+    $set = unserialize(serialize(new BatchRunConfig(...$args, queue: 'ai', connection: 'redis', throttlePerMinute: 20, throttleKey: 'openai', throttleWindowMinutes: 90)));
 
     expect($default->queue)->toBeNull()
         ->and($default->connection)->toBeNull()
         ->and($default->throttlePerMinute)->toBeNull()
         ->and($default->throttleKey)->toBe('solaris')
+        ->and($default->throttleWindowMinutes)->toBeNull()
+        ->and($set->throttleWindowMinutes)->toBe(90)
         ->and($set->queue)->toBe('ai')
         ->and($set->connection)->toBe('redis')
         ->and($set->throttlePerMinute)->toBe(20)
