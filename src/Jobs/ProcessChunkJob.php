@@ -28,6 +28,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
+use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 
 /**
@@ -50,6 +51,7 @@ class ProcessChunkJob implements ShouldQueue
      * @param  array<int, array<string, mixed>>  $rowDescriptors
      * @param  array<int, array<string, mixed>>  $attachments  serialized File::toArray() payloads
      * @param  int  $chunkOffset  run-wide position of this chunk's first row (0 for a single call)
+     * @param  array<int, array<string, mixed>>  $rowAttachments  one call per row: serialized File::toArray() payloads of this job's one row
      */
     public function __construct(
         public BatchRunConfig $config,
@@ -57,6 +59,7 @@ class ProcessChunkJob implements ShouldQueue
         public array $rowDescriptors,
         public array $attachments = [],
         public int $chunkOffset = 0,
+        public array $rowAttachments = [],
     ) {}
 
     public function handle(): void
@@ -75,7 +78,15 @@ class ProcessChunkJob implements ShouldQueue
             $sink,
         );
 
-        if ($this->rowDescriptors === []) {
+        if ($this->config->onePerCall) {
+            // One job == one row: the prompt is that row's, the schema has no envelope.
+            $processor->processEach(
+                $this->rowDescriptors,
+                fn (): array => $this->rehydrate($this->rowAttachments),
+                fn (array $row, array $rowFiles): array => $this->generateOne($row, $rowFiles),
+                $this->chunkOffset,
+            );
+        } elseif ($this->rowDescriptors === []) {
             $this->processFromScratch($processor, $sink);
         } else {
             // One job == one chunk: a batchSize >= count keeps it a single chunk.
@@ -139,13 +150,58 @@ class ProcessChunkJob implements ShouldQueue
     }
 
     /**
+     * One call per row: the row's single object (no records envelope). Files sent
+     * are the run-level ones, then the row's own. A throw fails only this row
+     * (`AI call error: …`, via BatchProcessor::processEach()).
+     *
+     * @param  array<string, mixed>  $row  the row descriptor
+     * @param  array<int, File>  $rowFiles
+     * @return array<string, mixed>
+     */
+    private function generateOne(array $row, array $rowFiles): array
+    {
+        $files = [...$this->rehydrateAttachments(), ...$rowFiles];
+
+        if (AiGenerateActionFake::isActive()) {
+            $fake = AiGenerateActionFake::getInstance();
+            $raw = $fake->getResponse();
+            $fake->recordCall($this->config->actionName, $raw, [], $files, [$row]);
+
+            if ($fake->shouldSimulateError()) {
+                throw new \RuntimeException($fake->getErrorMessage());
+            }
+
+            return $raw;
+        }
+
+        $agent = (new SolarisAgent)->configure($this->prompt, [], $this->schemaResolver());
+        $agent->withTemperature($this->config->temperature)
+            ->withMaxTokens($this->config->maxTokens)
+            ->withMaxSteps($this->config->maxSteps)
+            ->withTopP($this->config->topP);
+
+        return $agent->prompt($this->prompt, $files, $this->config->provider, $this->config->model, $this->config->timeout)->toArray();
+    }
+
+    /**
+     * The run-level files, rehydrated.
+     *
      * @return array<int, File>
      */
     private function rehydrateAttachments(): array
     {
+        return $this->rehydrate($this->attachments);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $payloads  serialized File::toArray() payloads
+     * @return array<int, File>
+     */
+    private function rehydrate(array $payloads): array
+    {
         return array_values(array_filter(array_map(
             static fn (array $data): ?File => File::fromArray($data),
-            $this->attachments,
+            $payloads,
         )));
     }
 
@@ -190,6 +246,10 @@ class ProcessChunkJob implements ShouldQueue
         $config = $this->config;
 
         return function (JsonSchemaTypeFactory $schema) use ($config): array {
+            if ($config->onePerCall) {
+                return $this->perRowSchema($schema);
+            }
+
             if ($config->customSchema !== null) {
                 return (new RecordsSchemaBuilder)->buildFromProperties($schema, $config->customSchema, $config->identifierKey);
             }
@@ -207,5 +267,32 @@ class ProcessChunkJob implements ShouldQueue
                 $config->columnEnums,
             );
         };
+    }
+
+    /**
+     * One call per row: the response schema as-is — the resolved custom map, or
+     * the forModel() property map — with no records/failed envelope.
+     *
+     * @return array<string, mixed>
+     */
+    private function perRowSchema(JsonSchemaTypeFactory $schema): array
+    {
+        $config = $this->config;
+
+        if ($config->customSchema !== null) {
+            return $config->customSchema;
+        }
+
+        /** @var class-string<Model> $modelClass */
+        $modelClass = $config->modelClass;
+
+        return (new ModelSchemaResolver)->resolve(
+            $schema,
+            $modelClass,
+            $config->onlyColumns,
+            $config->exceptColumns,
+            $config->columnHints,
+            $config->columnEnums,
+        );
     }
 }

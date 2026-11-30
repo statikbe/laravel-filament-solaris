@@ -4,11 +4,15 @@ namespace Statikbe\FilamentSolaris\Support\Batch\Runners;
 
 use Closure;
 use Illuminate\Bus\Batch;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Bus;
 use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 
 /**
  * Transport layer for a queued run: turn the action's pre-built plan into a
@@ -49,6 +53,62 @@ final class QueuedRunner
             );
 
             $offset += count($chunk);
+        }
+
+        $this->dispatchBatch($run, $config, $jobs);
+    }
+
+    /**
+     * One call per row (spec 53): one job per row, its offset = the row's run-wide
+     * position. Rows are prepared one by one; a row whose files cannot be resolved
+     * or serialised is not dispatched but recorded on the run as a failed row
+     * (`attachments error: …`). When no row is left to dispatch, the run is
+     * finalised right away, as {@see FinalizeRun} would after the last job.
+     *
+     * @param  iterable<int, array<string, mixed>|Model>  $rows
+     * @param  Closure(array<string, mixed>|Model): array<int, array<string, mixed>>  $serializeRowFiles  may throw
+     * @param  Closure(array<string, mixed>|Model): string  $renderPrompt
+     * @param  Closure(array<string, mixed>|Model): array<string, mixed>  $buildDescriptor
+     * @param  array<int, array<string, mixed>>  $attachments  run-level files, sent with every call
+     */
+    public function dispatchEach(
+        SolarisBatchRun $run,
+        BatchRunConfig $config,
+        iterable $rows,
+        Closure $serializeRowFiles,
+        Closure $renderPrompt,
+        Closure $buildDescriptor,
+        array $attachments = [],
+    ): void {
+        $sink = new DatabaseBatchSink($run->id);
+        $jobs = [];
+        $position = 0;
+
+        foreach ($rows as $row) {
+            $offset = $position++;
+
+            try {
+                $rowAttachments = $serializeRowFiles($row);
+            } catch (\Throwable $e) {
+                $sink->record(new BatchOutcome(0, [new FailedRecord($offset, 'attachments error: '.$e->getMessage(), $row)]));
+
+                continue;
+            }
+
+            $jobs[] = new ProcessChunkJob(
+                config: $config,
+                prompt: $renderPrompt($row),
+                rowDescriptors: [$buildDescriptor($row)],
+                attachments: $attachments,
+                chunkOffset: $offset,
+                rowAttachments: $rowAttachments,
+            );
+        }
+
+        if ($jobs === []) {
+            (new FinalizeRun($run->id, $config->actionName))->handle();
+
+            return;
         }
 
         $this->dispatchBatch($run, $config, $jobs);

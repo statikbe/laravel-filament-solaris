@@ -25,6 +25,10 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * per-row / per-chunk flag (a closure handler is rejected at dispatch). A custom
  * ->schema() closure is resolved at dispatch into its `array<string, Type>`
  * property map, which serialises; the worker wraps it in the records envelope.
+ *
+ * `onePerCall` (spec 53) marks a one-call-per-row run: each job carries one row,
+ * and the worker sends the schema as-is (custom map or forModel property map)
+ * with no records envelope.
  */
 final readonly class BatchRunConfig
 {
@@ -64,5 +68,6 @@ final readonly class BatchRunConfig
         public bool $handlerPerChunk = false,
         public ?array $customSchema = null,
         public array $userInput = [],
+        public bool $onePerCall = false,
     ) {}
 }

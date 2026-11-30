@@ -89,3 +89,15 @@ it('carries the handler, custom schema and userInput (defaulted) through seriali
         ->and($restored->userInput)->toBe(['tone' => 'dry'])
         ->and($toJson($restored->customSchema))->toBe($toJson($schema));
 });
+
+it('carries the onePerCall flag (default false) through serialize()', function () {
+    $args = [
+        'actionName' => 'a', 'modelClass' => null, 'onlyColumns' => [], 'exceptColumns' => [],
+        'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => null,
+        'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
+        'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+    ];
+
+    expect((new BatchRunConfig(...$args))->onePerCall)->toBeFalse()
+        ->and(unserialize(serialize(new BatchRunConfig(...$args, onePerCall: true)))->onePerCall)->toBeTrue();
+});

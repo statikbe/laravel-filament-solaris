@@ -536,10 +536,6 @@ class AiGenerator
     {
         $this->validateRun(queued: true, options: $options);
 
-        if ($this->inputRows instanceof PerRowSource) {
-            throw new LogicException('AiGenerator ->runQueued() does not support one call per row yet; use ->runInline().');
-        }
-
         $this->runOptions = $options;
 
         if ($this->resolveSanitizers()?->isSerializable() === false) {
@@ -560,8 +556,12 @@ class AiGenerator
 
         $rows = $this->sourceRows();
 
-        return $rows === null
-            ? $this->dispatchQueuedFromScratch()
+        if ($rows === null) {
+            return $this->dispatchQueuedFromScratch();
+        }
+
+        return $this->inputRows instanceof PerRowSource
+            ? $this->dispatchQueuedEach($this->inputRows, $rows)
             : $this->dispatchQueuedRecordsLoop($rows);
     }
 
@@ -582,6 +582,36 @@ class AiGenerator
             chunks: BatchProcessor::chunkRows($rows, $this->perCall()),
             renderPrompt: fn (array $chunk): string => $promptBuilder->build($this->prompt, $chunk, $userInput),
             buildDescriptors: fn (array $chunk): array => $this->buildChunkDescriptors($chunk),
+            attachments: $attachments,
+        );
+
+        return $run;
+    }
+
+    /**
+     * One job per row (spec 53). Run-level files are serialised first, so a
+     * problem there aborts before any run row exists; each row's files are then
+     * resolved and serialised at dispatch, and a problem fails only that row.
+     *
+     * @param  iterable<int, array<string, mixed>|Model>  $rows
+     */
+    protected function dispatchQueuedEach(PerRowSource $source, iterable $rows): SolarisBatchRun
+    {
+        $attachments = $this->serializeAttachments($this->attachments);
+        $run = $this->createTrackedRun(is_countable($rows) ? count($rows) : null);
+        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
+        $userInput = $this->resolveUserInput();
+        $resolver = $source->getAttachmentsResolver();
+
+        (new QueuedRunner)->dispatchEach(
+            run: $run,
+            config: $this->buildRunConfig($run),
+            rows: $rows,
+            serializeRowFiles: fn (array|Model $row): array => $resolver === null
+                ? []
+                : $this->serializeAttachments($this->normalizeRowFiles($resolver($row))),
+            renderPrompt: fn (array|Model $row): string => $promptBuilder->buildSingle($this->prompt, $row, $userInput),
+            buildDescriptor: fn (array|Model $row): array => $this->buildChunkDescriptors([$row])[0],
             attachments: $attachments,
         );
 
@@ -644,6 +674,7 @@ class AiGenerator
             customSchema: $this->resolveCustomSchemaProperties(),
             // Only a Handle run reads userInput on the worker; write-back payloads stay as before.
             userInput: $handle !== null ? $this->resolveUserInput() : [],
+            onePerCall: $this->inputRows instanceof PerRowSource,
         );
     }
 

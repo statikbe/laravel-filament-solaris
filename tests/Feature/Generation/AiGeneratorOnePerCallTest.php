@@ -15,7 +15,6 @@ use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
-use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingRowHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
@@ -335,12 +334,3 @@ it('rejects the batched response seam on a per-row run', function () {
         ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray(['records' => [], 'failed' => []]))
         ->runInline();
 })->throws(LogicException::class, 'rowResponseGenerator');
-
-it('does not yet queue a per-row run', function () {
-    AiGenerator::make()
-        ->prompt('Check.')
-        ->schema(perRowVerdictSchema())
-        ->inputRows(Rows::from([['name' => 'a']])->onePerCall())
-        ->resultsTo(Handle::using(RecordingRowHandler::class))
-        ->runQueued();
-})->throws(LogicException::class);
