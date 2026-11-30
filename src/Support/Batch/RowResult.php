@@ -2,6 +2,8 @@
 
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
+use Laravel\Ai\Files\File;
+
 /**
  * One generated row handed to a Handle destination.
  *
@@ -13,7 +15,7 @@ final readonly class RowResult
 {
     /**
      * @param  array<string, mixed>  $output
-     * @param  array<int, mixed>  $attachments
+     * @param  array<int, File>  $attachments
      * @param  array<string, mixed>  $userInput
      */
     public function __construct(

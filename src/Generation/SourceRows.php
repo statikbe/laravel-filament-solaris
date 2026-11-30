@@ -8,6 +8,8 @@ final class SourceRows extends Rows
 {
     protected int $perCall = 10;
 
+    protected bool $perCallExplicit = false;
+
     /** @var array<int, string> */
     protected array $context = [];
 
@@ -23,8 +25,21 @@ final class SourceRows extends Rows
         }
 
         $this->perCall = $n;
+        $this->perCallExplicit = true;
 
         return $this;
+    }
+
+    /**
+     * One AI call per row instead of batching rows into a call.
+     */
+    public function onePerCall(): PerRowSource
+    {
+        if ($this->perCallExplicit) {
+            throw new InvalidArgumentException('AiGenerator: ->onePerCall() and ->perCall() are mutually exclusive.');
+        }
+
+        return new PerRowSource($this->source, $this->context, $this->userInput);
     }
 
     /**
