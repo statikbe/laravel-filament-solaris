@@ -1,5 +1,6 @@
 <?php
 
+use Laravel\Ai\Files\Base64Image;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
@@ -101,4 +102,13 @@ it('reports handler error as its failure prefix and run-wide identifiers', funct
         ->and($terminal->usesRunWideIdentifiers())->toBeTrue();
     $terminal->afterRow(null);
     $terminal->afterChunk([]);
+});
+
+it('puts the row files in RowResult attachments', function () {
+    $image = new Base64Image(base64_encode('png-bytes'), 'image/png');
+    $terminal = new HandlerTerminal(Handle::using(fn () => null), 'k', null, []);
+
+    $row = $terminal->writeRow(3, ['id' => 1], ['a' => 1], [$image]);
+
+    expect($row->attachments)->toBe([$image]);
 });

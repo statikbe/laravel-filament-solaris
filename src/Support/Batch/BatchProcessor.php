@@ -6,6 +6,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Laravel\Ai\Files\File;
 
 /**
  * Execution-agnostic records-loop engine: chunk source rows, get the AI's
@@ -45,6 +46,54 @@ final class BatchProcessor
             $this->sink->record($outcome);
             $offset += count($batch);
         }
+    }
+
+    /**
+     * One-call-per-row mode: resolve each row's own files, make one AI call for
+     * the row, and write its response through the terminal as a one-row chunk.
+     * Identifiers are always run-wide positions (`$startOffset + position`),
+     * whatever the terminal's usesRunWideIdentifiers() says — there is no
+     * chunk-local `_index` here. One BatchOutcome per row goes to the sink. A
+     * row whose files or call fail becomes a FailedRecord (not report()ed) and
+     * the run continues; an empty array response is a valid (empty) result.
+     *
+     * @param  iterable<int, array<string, mixed>|Model>  $rows
+     * @param  Closure(array<string, mixed>|Model): array<int, File>  $resolveAttachments  the row's own files; throws on failure
+     * @param  Closure(array<string, mixed>|Model, array<int, File>): mixed  $callOne  the parsed response object for the row; throws on failure
+     * @param  int  $startOffset  run-wide position of the first row (queued chunks start mid-run)
+     */
+    public function processEach(iterable $rows, Closure $resolveAttachments, Closure $callOne, int $startOffset = 0): void
+    {
+        $identifier = $startOffset;
+
+        foreach ($rows as $row) {
+            $this->sink->record($this->processOne($identifier++, $row, $resolveAttachments, $callOne));
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|Model  $row
+     */
+    private function processOne(int $identifier, array|Model $row, Closure $resolveAttachments, Closure $callOne): BatchOutcome
+    {
+        try {
+            $files = $resolveAttachments($row);
+        } catch (\Throwable $e) {
+            return new BatchOutcome(0, [new FailedRecord($identifier, 'attachments error: '.$e->getMessage(), $row)]);
+        }
+
+        try {
+            $attrs = $callOne($row, $files);
+            if (! is_array($attrs)) {
+                throw new \UnexpectedValueException('expected a JSON object, got '.get_debug_type($attrs));
+            }
+        } catch (\Throwable $e) {
+            return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row)]);
+        }
+
+        [$succeeded, $failures, $hookErrors] = $this->writeRows([[$identifier, $row, $attrs, $row, $files]]);
+
+        return new BatchOutcome($succeeded, $failures, [], $hookErrors);
     }
 
     /**
@@ -156,7 +205,7 @@ final class BatchProcessor
      * prefix. A hook that throws is report()ed and becomes a HookError — one per
      * written row for a chunk hook — and never changes `succeeded`.
      *
-     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed}>  $rows  [identifier, input, attrs, failure input]
+     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed, 4?: array<int, File>}>  $rows  [identifier, input, attrs, failure input, row files (one-call-per-row only)]
      * @return array{0: int, 1: array<int, FailedRecord>, 2: array<int, HookError>}
      */
     private function writeRows(array $rows): array
@@ -165,9 +214,11 @@ final class BatchProcessor
         $hookErrors = [];
         $written = [];
 
-        foreach ($rows as [$identifier, $input, $attrs, $failureInput]) {
+        foreach ($rows as $tuple) {
+            [$identifier, $input, $attrs, $failureInput] = $tuple;
+
             try {
-                $produced = $this->terminal->writeRow($identifier, $input, $attrs);
+                $produced = $this->terminal->writeRow($identifier, $input, $attrs, $tuple[4] ?? []);
             } catch (\Throwable $e) {
                 $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput);
 

@@ -49,7 +49,7 @@ function recordingTerminal(
             private bool $runWide,
         ) {}
 
-        public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): mixed
+        public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): mixed
         {
             if ($this->onWrite !== null) {
                 ($this->onWrite)($identifier, $input, $attrs);

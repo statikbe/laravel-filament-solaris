@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Generation\Handle;
@@ -36,13 +37,14 @@ class HandlerTerminal implements RowTerminal
     /**
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>  $attrs
+     * @param  array<int, File>  $attachments
      */
-    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): RowResult
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): RowResult
     {
         $row = new RowResult(
             output: $this->sanitizers?->execute($attrs) ?? $attrs,
             source: $input,
-            attachments: [],
+            attachments: $attachments,
             index: (int) $identifier,
             key: $this->keyPrefix.':'.$identifier,
             runId: $this->runId,

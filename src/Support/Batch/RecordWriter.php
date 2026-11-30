@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Laravel\Ai\Files\File;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
 use Statikbe\FilamentSolaris\Contracts\AfterWritten;
@@ -43,8 +44,9 @@ class RecordWriter implements RowTerminal
     /**
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>  $attrs
+     * @param  array<int, File>  $attachments  ignored: write-back has nowhere to put files
      */
-    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): WrittenRecord
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): WrittenRecord
     {
         // The create terminal ignores the row, so the from-scratch path's null input is safe.
         return new WrittenRecord($identifier, $this->write($input ?? [], $attrs), $input);

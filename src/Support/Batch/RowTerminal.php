@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Illuminate\Database\Eloquent\Model;
+use Laravel\Ai\Files\File;
 
 /**
  * Where the records loop hands each reconciled row: write it, commit the chunk,
@@ -18,8 +19,9 @@ interface RowTerminal
      *
      * @param  array<string, mixed>|Model|null  $input  the matched source row; null on the from-scratch path
      * @param  array<string, mixed>  $attrs  the AI output for the row, identifier key stripped
+     * @param  array<int, File>  $attachments  the row's own files (one-call-per-row mode); [] in batched mode
      */
-    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs): mixed;
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): mixed;
 
     /** Per-row follow-up on what writeRow() returned. May throw. */
     public function afterRow(mixed $produced): void;
