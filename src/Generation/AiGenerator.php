@@ -42,6 +42,7 @@ use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
+use UnexpectedValueException;
 
 /**
  * Headless, Filament-free service that performs structured AI generation — a
@@ -813,12 +814,12 @@ class AiGenerator
         }
 
         if (! is_array($files)) {
-            throw new \UnexpectedValueException('the row attachments closure must return a File or an array of File, got '.get_debug_type($files).'.');
+            throw new UnexpectedValueException('the row attachments closure must return a File or an array of File, got '.get_debug_type($files).'.');
         }
 
         foreach ($files as $key => $file) {
             if (! $file instanceof File) {
-                throw new \UnexpectedValueException('the row attachments closure must return only File objects, got '.get_debug_type($file)." at key {$key}.");
+                throw new UnexpectedValueException('the row attachments closure must return only File objects, got '.get_debug_type($file)." at key {$key}.");
             }
         }
 
