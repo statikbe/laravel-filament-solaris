@@ -5,6 +5,8 @@ namespace Statikbe\FilamentSolaris\Support\Batch\Runners;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Files\File;
+use LogicException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -53,6 +55,38 @@ final class InlineRunner
         [$collector, $sink] = $this->sinks($run);
 
         (new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink))->process($rows, $batchSize);
+
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
+    }
+
+    /**
+     * One call per row: {@see BatchProcessor::processEach()} into the same sinks
+     * and lifecycle as {@see run()}. Rows run in source order; each row's files are
+     * resolved just before its call.
+     *
+     * @param  iterable<int, array<string, mixed>|Model>  $rows
+     * @param  Closure(array<string, mixed>|Model): array<int, File>  $resolveAttachments
+     * @param  Closure(array<string, mixed>|Model, array<int, File>): mixed  $callOne
+     * @param  array<int, class-string>  $completionHandlers
+     * @param  array<string, mixed>  $userInput
+     */
+    public function runEach(
+        string $actionName,
+        iterable $rows,
+        string $identifierKey,
+        Closure $resolveAttachments,
+        Closure $callOne,
+        RowTerminal $terminal,
+        ?SolarisBatchRun $run,
+        array $completionHandlers,
+        array $userInput,
+    ): BatchSummary {
+        [$collector, $sink] = $this->sinks($run);
+
+        // processEach() never calls the batched response closure; it is only required by the constructor.
+        $unused = static fn (): never => throw new LogicException('InlineRunner::runEach() makes no batched AI call.');
+
+        (new BatchProcessor($identifierKey, $unused, $terminal, $sink))->processEach($rows, $resolveAttachments, $callOne);
 
         return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
     }

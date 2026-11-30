@@ -129,6 +129,9 @@ class AiGenerator
     /** @var (Closure(string, array<int, File>): array<string, mixed>)|null */
     protected ?Closure $singleResponseGeneratorOverride = null;
 
+    /** @var (Closure(string, array<int, File>, array<string, mixed>|Model): array<string, mixed>)|null */
+    protected ?Closure $rowResponseGeneratorOverride = null;
+
     public function __construct()
     {
         $this->options = new GenerationOptions;
@@ -397,6 +400,24 @@ class AiGenerator
         return $this;
     }
 
+    /**
+     * Override one call of a one-call-per-row run ({@see SourceRows::onePerCall()}):
+     * receives the rendered prompt, the call's files (run-level ->attachments()
+     * first, then the row's own) and the source row; returns the row's single
+     * structured object. Throw to fail the row (`AI call error: …`). The internal
+     * seam the Filament action's fake plugs into; undocumented, headless callers
+     * leave it unset. The batched {@see responseGenerator()} seam does not apply
+     * to a per-row run.
+     *
+     * @param  Closure(string, array<int, File>, array<string, mixed>|Model): array<string, mixed>  $generator
+     */
+    public function rowResponseGenerator(Closure $generator): static
+    {
+        $this->rowResponseGeneratorOverride = $generator;
+
+        return $this;
+    }
+
     // ── Run state, read from the run objects at run time ─────────
 
     /**
@@ -407,7 +428,9 @@ class AiGenerator
     protected function sourceRows(): ?iterable
     {
         /** @var iterable<int, array<string, mixed>|Model>|null */
-        return $this->inputRows instanceof SourceRows ? $this->inputRows->getSource() : null;
+        return $this->inputRows instanceof SourceRows || $this->inputRows instanceof PerRowSource
+            ? $this->inputRows->getSource()
+            : null;
     }
 
     /**
@@ -427,7 +450,9 @@ class AiGenerator
      */
     protected function contextColumns(): array
     {
-        return $this->inputRows instanceof SourceRows ? $this->inputRows->getContext() : [];
+        return $this->inputRows instanceof SourceRows || $this->inputRows instanceof PerRowSource
+            ? $this->inputRows->getContext()
+            : [];
     }
 
     /**
@@ -510,6 +535,10 @@ class AiGenerator
     public function runQueued(?Queued $options = null): SolarisBatchRun
     {
         $this->validateRun(queued: true, options: $options);
+
+        if ($this->inputRows instanceof PerRowSource) {
+            throw new LogicException('AiGenerator ->runQueued() does not support one call per row yet; use ->runInline().');
+        }
 
         $this->runOptions = $options;
 
@@ -687,6 +716,10 @@ class AiGenerator
             return $this->runFromScratch();
         }
 
+        if ($this->inputRows instanceof PerRowSource) {
+            return $this->runEach($this->inputRows, $rows);
+        }
+
         $run = $this->isTracked()
             ? $this->createTrackedRun(is_countable($rows) ? count($rows) : null)
             : null;
@@ -702,6 +735,96 @@ class AiGenerator
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
         );
+    }
+
+    /**
+     * One call per row: each row's files are resolved just before its call, the
+     * call carries the single-record prompt and the envelope-free schema, and its
+     * object is written through the destination's terminal as a one-row chunk.
+     *
+     * @param  iterable<int, array<string, mixed>|Model>  $rows
+     */
+    protected function runEach(PerRowSource $source, iterable $rows): BatchSummary
+    {
+        if ($this->responseGeneratorOverride !== null && $this->rowResponseGeneratorOverride === null) {
+            throw new LogicException('AiGenerator: ->responseGenerator() overrides a batched call; a one-call-per-row run uses ->rowResponseGenerator().');
+        }
+
+        $run = $this->isTracked()
+            ? $this->createTrackedRun(is_countable($rows) ? count($rows) : null)
+            : null;
+
+        $resolver = $source->getAttachmentsResolver();
+
+        return (new InlineRunner)->runEach(
+            actionName: $this->sourceName,
+            rows: $rows,
+            identifierKey: $this->resolveIdentifierKey(),
+            resolveAttachments: fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
+            callOne: $this->buildRowCaller(),
+            terminal: $this->buildTerminal($run),
+            run: $run,
+            completionHandlers: $this->completionHandlers(),
+            userInput: $this->resolveUserInput(),
+        );
+    }
+
+    /**
+     * A per-row attachments closure returns a File or a list of Files; a single
+     * File is wrapped. Anything else throws (the row fails with `attachments error:`).
+     *
+     * @return array<int, File>
+     */
+    protected function normalizeRowFiles(mixed $files): array
+    {
+        if ($files instanceof File) {
+            return [$files];
+        }
+
+        if (! is_array($files)) {
+            throw new \UnexpectedValueException('the row attachments closure must return a File or an array of File, got '.get_debug_type($files).'.');
+        }
+
+        foreach ($files as $key => $file) {
+            if (! $file instanceof File) {
+                throw new \UnexpectedValueException('the row attachments closure must return only File objects, got '.get_debug_type($file)." at key {$key}.");
+            }
+        }
+
+        return array_values($files);
+    }
+
+    /**
+     * The per-row AI call: single-record prompt, envelope-free schema, run-level
+     * files then the row's own. Goes through the {@see rowResponseGenerator()}
+     * seam when set, else the real agent (an AiException propagates and fails the row).
+     *
+     * @return Closure(array<string, mixed>|Model, array<int, File>): array<string, mixed>
+     */
+    protected function buildRowCaller(): Closure
+    {
+        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
+        $schemaResolver = $this->resolvePerRowSchemaResolver();
+        $userInput = $this->resolveUserInput();
+
+        return function (array|Model $row, array $rowFiles) use ($promptBuilder, $schemaResolver, $userInput): array {
+            $instruction = $promptBuilder->buildSingle($this->prompt, $row, $userInput);
+            $files = [...array_values($this->attachments), ...$rowFiles];
+
+            if ($this->rowResponseGeneratorOverride !== null) {
+                return ($this->rowResponseGeneratorOverride)($instruction, $files, $row);
+            }
+
+            $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
+
+            if ($this->tools !== null) {
+                $agent->withTools($this->tools);
+            }
+
+            $this->options->applyTo($agent);
+
+            return $this->callAgent($agent, $instruction, $files)->toArray();
+        };
     }
 
     /**
@@ -921,7 +1044,7 @@ class AiGenerator
             throw new InvalidArgumentException('AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().');
         }
 
-        if ($this->destination instanceof Update && ! $this->inputRows instanceof SourceRows) {
+        if ($this->destination instanceof Update && ! $this->inputRows instanceof SourceRows && ! $this->inputRows instanceof PerRowSource) {
             throw new InvalidArgumentException('AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.');
         }
 
@@ -1043,8 +1166,10 @@ class AiGenerator
      * One structured agent call with timing + Solaris event dispatch. Throws
      * {@see AiException} on failure (after firing SolarisResponseFailed); the batch
      * path re-wraps it as a BatchGenerationException.
+     *
+     * @param  ?array<int, File>  $attachments  the call's files; null = the run-level ->attachments()
      */
-    protected function callAgent(SolarisAgent $agent, string $prompt): StructuredAgentResponse
+    protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null): StructuredAgentResponse
     {
         $user = $this->hasUser ? $this->user : auth()->user();
         $provider = $this->resolveProvider();
@@ -1053,7 +1178,7 @@ class AiGenerator
 
         try {
             /** @var StructuredAgentResponse $response */
-            $response = $agent->prompt($prompt, $this->attachments, $provider, $model, $this->resolveTimeout());
+            $response = $agent->prompt($prompt, $attachments ?? $this->attachments, $provider, $model, $this->resolveTimeout());
         } catch (\Throwable $original) {
             $durationMs = (int) ((microtime(true) - $startedAt) * 1000);
 
