@@ -1,9 +1,13 @@
 <?php
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
@@ -123,10 +127,28 @@ it('keeps totals adding up when a job fails', function () {
 });
 
 it('never throws from failed()', function () {
+    Exceptions::fake();
     Schema::dropIfExists('solaris_batch_problems');
     $job = new ProcessChunkJob(failedConfig('missing'), 'p', [['_index' => 0]]);
 
     $job->failed(new RuntimeException('boom'));
 
-    expect(true)->toBeTrue();
+    Exceptions::assertReported(QueryException::class);
+});
+
+it('does not record rows twice when a listener throws after the outcome was recorded', function () {
+    Exceptions::fake();
+    $run = failedRun(1);
+    Event::listen(SolarisBatchProgressed::class, fn () => throw new RuntimeException('listener boom'));
+    $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0, 'name' => 'A']]);
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+
+    $job->handle();
+    $job->failed(new RuntimeException('late'));
+
+    $run->refresh();
+    expect($run->succeeded)->toBe(1)
+        ->and($run->failed)->toBe(0)
+        ->and(SolarisBatchProblem::count())->toBe(0);
+    Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'listener boom');
 });

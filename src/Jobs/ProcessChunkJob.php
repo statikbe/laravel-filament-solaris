@@ -69,6 +69,9 @@ class ProcessChunkJob implements ShouldQueue
     /** Stable across attempts: keys the "writing started" marker. */
     private string $markerId;
 
+    /** Set once handle() has handed the job's outcome to the sinks: failed() must not record the rows again. */
+    private bool $outcomeRecorded = false;
+
     /**
      * @param  array<int, array<string, mixed>>  $rowDescriptors
      * @param  array<int, array<string, mixed>>  $attachments  serialized File::toArray() payloads
@@ -148,23 +151,33 @@ class ProcessChunkJob implements ShouldQueue
             $processor->process($this->rowDescriptors, max(1, count($this->rowDescriptors)), $this->chunkOffset);
         }
 
-        SolarisBatchProgressed::dispatch(
-            $this->config->runId,
-            $this->config->actionName,
-            $collector->succeeded(),
-            count($collector->failures()),
-            count($collector->discarded()),
-        );
+        $this->outcomeRecorded = true;
+
+        try {
+            SolarisBatchProgressed::dispatch(
+                $this->config->runId,
+                $this->config->actionName,
+                $collector->succeeded(),
+                count($collector->failures()),
+                count($collector->discarded()),
+            );
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**
      * The job failed as a whole (throttle window exceeded, the re-run guard, a
      * crash on its last attempt): record every row as failed so the run's counts
-     * add up and the failure report shows them. The outcome is only recorded at
-     * the end of handle(), so a job that fails never recorded any. Never throws.
+     * add up and the failure report shows them. Skipped once handle() has recorded
+     * the job's outcome ($outcomeRecorded), so no row is counted twice. Never throws.
      */
     public function failed(\Throwable $e): void
     {
+        if ($this->outcomeRecorded) {
+            return;
+        }
+
         try {
             $reason = 'job failed: '.$e->getMessage();
 
