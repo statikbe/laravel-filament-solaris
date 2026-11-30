@@ -87,10 +87,7 @@ class ProcessChunkJob implements ShouldQueue
     ) {
         $this->markerId = (string) Str::uuid();
 
-        if ($this->isThrottled()) {
-            $this->maxExceptions = 1;
-            $this->retryUntilTimestamp = now()->addMinutes(FilamentSolaris::config()->getThrottleWindowMinutes())->getTimestamp();
-        }
+        $this->applyThrottleWindow();
     }
 
     /**
@@ -103,7 +100,7 @@ class ProcessChunkJob implements ShouldQueue
     {
         $this->restoreSerializedProperties($values);
 
-        $defaults = ['attachments' => [], 'chunkOffset' => 0, 'rowAttachments' => [], 'markerId' => (string) Str::uuid()];
+        $defaults = ['attachments' => [], 'chunkOffset' => 0, 'rowAttachments' => []];
 
         foreach ($defaults as $property => $default) {
             if (! (new \ReflectionProperty($this, $property))->isInitialized($this)) {
@@ -111,6 +108,16 @@ class ProcessChunkJob implements ShouldQueue
             }
         }
 
+        // Deterministic, so every instance of the same old payload (handle() and failed()) shares one marker.
+        if (! (new \ReflectionProperty($this, 'markerId'))->isInitialized($this)) {
+            $this->markerId = hash('xxh128', $this->config->runId.':'.$this->chunkOffset.':'.serialize($this->rowDescriptors));
+        }
+
+        $this->applyThrottleWindow();
+    }
+
+    private function applyThrottleWindow(): void
+    {
         if ($this->isThrottled() && $this->retryUntilTimestamp === null) {
             $this->maxExceptions = 1;
             $this->retryUntilTimestamp = now()->addMinutes(FilamentSolaris::config()->getThrottleWindowMinutes())->getTimestamp();

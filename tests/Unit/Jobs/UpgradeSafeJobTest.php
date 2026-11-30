@@ -1,7 +1,6 @@
 <?php
 
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
@@ -137,7 +136,7 @@ it('unserialises an old ProcessChunkJob and runs it', function () {
     expect($job->chunkOffset)->toBe(0)
         ->and($job->rowAttachments)->toBe([])
         ->and($job->attachments)->toBe([])
-        ->and(Str::isUuid($job->markerId()))->toBeTrue()
+        ->and($job->markerId())->toBeString()->not->toBeEmpty()
         ->and($job->retryUntil())->toBeNull()
         ->and($job->maxExceptions)->toBeNull()
         ->and($job->middleware())->toBe([]);
@@ -176,4 +175,13 @@ it('keeps the marker id and retry window across a serialize round trip', functio
         ->and($restored->retryUntil()?->getTimestamp())->toBe($job->retryUntil()?->getTimestamp())
         ->and($restored->chunkOffset)->toBe(3)
         ->and($restored->maxExceptions)->toBe(1);
+});
+
+it('gives every unserialise of the same old payload the same marker id', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    $current = new ProcessChunkJob(makeRunConfig($run->id), 'Create the records below.', [['_index' => 0, 'name' => 'A']]);
+
+    $payload = oldJobPayload($current);
+
+    expect(unserialize($payload)->markerId())->toBe(unserialize($payload)->markerId());
 });
