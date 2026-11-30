@@ -6,7 +6,7 @@
 > 1. The writing marker key uses a construction-time UUID (`solaris:job:{markerId}:writing`) rather than the queue job uuid.
 > 2. A second cache marker `solaris:job:{markerId}:recorded` prevents a finished job's rows being recorded twice by `failed()` (Laravel calls `failed()` on a fresh unserialized instance, so an in-memory flag cannot work).
 > 3. The `SolarisBatchProgressed` dispatch is wrapped so a listener error cannot fail a finished job.
-> 4. The retry window is per run: `max(throttle_window, ceil(jobs / perMinute) + 60)` minutes, computed at dispatch and carried in `BatchRunConfig::$throttleWindowMinutes` (null → config); it also sets the marker TTLs. A throttled run's jobs get initial delays (job *i* waits `intdiv(i, perMinute)` minutes) to cut release churn.
+> 4. The retry window is per run: `max(throttle_window, ceil(jobs / perMinute) + 60)` minutes, computed at dispatch and carried in `BatchRunConfig::$throttleWindowMinutes` (null → config); it also sets the marker TTLs. A throttled run's jobs get initial delays (job *i* waits `intdiv(i, perMinute)` minutes, capped at 15 minutes — SQS rejects a `DelaySeconds` above 900) to cut release churn.
 > 5. A job that throws inside `handle()` records its rows as failed (`job failed: …`) and sets the recorded marker **before rethrowing**, because Laravel's batch bookkeeping (which may run `FinalizeRun`) runs before `failed()`. `failed()` dedups via the marker; failures only the worker decides on (window exceeded, hard crash) can still land after finalisation.
 > 6. The sync skip checks the job instance (`$this->job instanceof SyncJob`) instead of the driver name, covering `sync`, `deferred`, `background` and `failover`-to-sync.
 >

@@ -244,6 +244,24 @@ it('spreads the initial dispatch of a throttled run over minutes', function () {
     expect($minutes)->toBe([0, 0, 1, 1, 2]);
 });
 
+it('caps the initial spread at 15 minutes (SQS rejects longer delays)', function () {
+    Bus::fake();
+    $this->travelTo(now()->startOfMinute());
+
+    throttledRowsGenerator(20)->runQueued(Queued::make()->throttle(1));
+
+    [, $jobs] = queueOptionsBatch();
+
+    $minutes = array_map(
+        fn (ProcessChunkJob $job): int => $job->delay === null ? 0 : (int) now()->diffInMinutes($job->delay),
+        $jobs,
+    );
+
+    expect(max($minutes))->toBe(15)
+        ->and(array_slice($minutes, 0, 16))->toBe(range(0, 15))
+        ->and(array_slice($minutes, 16))->toBe([15, 15, 15, 15]);
+});
+
 it('does not delay the jobs of an unthrottled run', function () {
     Bus::fake();
 

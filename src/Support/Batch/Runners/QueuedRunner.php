@@ -131,9 +131,17 @@ final class QueuedRunner
     }
 
     /**
+     * Longest initial delay given to a throttled job. Amazon SQS rejects a
+     * DelaySeconds above 900, so the spread stops at 15 minutes; the RateLimited
+     * middleware paces the rest of a large run.
+     */
+    private const MAX_INITIAL_DELAY_MINUTES = 15;
+
+    /**
      * A throttled run's jobs are spread over minutes at dispatch (job i waits
-     * i / perMinute minutes), so they do not all hit the limiter and churn through
-     * releases at once. The sync queue ignores the delay.
+     * i / perMinute minutes, at most MAX_INITIAL_DELAY_MINUTES), so they do not all
+     * hit the limiter and churn through releases at once. The sync queue ignores
+     * the delay.
      *
      * @param  array<int, ProcessChunkJob>  $jobs
      */
@@ -155,7 +163,9 @@ final class QueuedRunner
                 $job->onConnection($connection);
             }
 
-            $minutes = $perMinute === null ? 0 : intdiv($position, $perMinute);
+            $minutes = $perMinute === null
+                ? 0
+                : min(intdiv($position, $perMinute), self::MAX_INITIAL_DELAY_MINUTES);
 
             if ($minutes > 0) {
                 $job->delay(now()->addMinutes($minutes));
