@@ -11,10 +11,10 @@
 
 | | |
 |---|---|
-| Suite | 1103 Pest tests (observed 2026-11-30), PHPStan level 5 |
-| Numbered specs | 52 in `specs/` |
+| Suite | 1161 Pest tests (observed 2026-11-30), PHPStan level 5 |
+| Numbered specs | 53 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | `main` is ahead of `origin/main` only by spec 52's spec commit (a62313c); spec 52's implementation is on branch `feature/handle-destinations`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
+| Unpushed | spec 52 is merged to `main` but not pushed; spec 53's implementation is on branch `feature/one-call-per-row`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
 
 ---
 
@@ -25,7 +25,7 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
 1. **Terminal + config redesign** — per-row collection in `BatchProcessor`, the terminal set
    (write / handler / fan-out), mode-scoped config objects ([spec 41](41-handler-terminal-and-agent-reuse.md)
    §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook (done in spec 51).
-   Progress: spec 50 ✅, spec 51 ✅, spec 52 ✅ (`Handle` destinations; spec 41 §7 steps 3-4 partly
+   Progress: specs 50-53 ✅ (54 remains, then release 0.5); spec 50 ✅, spec 51 ✅, spec 52 ✅ (`Handle` destinations; spec 41 §7 steps 3-4 partly
    done: handler terminal and per-row `RowResult`). Renumbered 2026-11-29: 53 = one call per row +
    per-row attachments + per-row queued jobs; 54 = retries / idempotency / `collectResults` / queue
    options / `completionMessage`. Release 0.5 after 54.
@@ -64,7 +64,8 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Single-call `forModel()` / `sanitize()` + batch-only guard ([spec 49](49-single-call-formodel-sanitize.md)) | ✅ merged + pushed (2026-11-23) | Closes the open "`runInline()` without a write terminal silently ignores `forModel()`/`sanitize()`" question (found in the spec 43 review). Guard is a stopgap for spec 41 §4.6 (mode-scoped config objects) |
 | `AiGenerator` run API: `inputRows(Rows)` / `resultsTo(Create\|Update)` / `Inline` / `Queued` ([spec 50](50-generator-run-api.md)) | ✅ merged + pushed (2026-11-25) | Roadmap step 1, first of specs 50–53. Breaking for `AiGenerator`; `AiGenerateAction` API unchanged. Replaces spec 49's guard |
 | Per-row collection + `afterWritten()` / `afterChunkWritten()` ([spec 51](51-per-row-collection-and-after-written.md)) | ✅ merged + pushed (2026-11-29) | Roadmap step 1, second of specs 50–53; also spec 42 step 5. `BatchProcessor` collects per-row results through a `RowTerminal`; hooks on `Create` / `Update` and `AiGenerateAction`, inline and queued; `hook_error` problems in the report |
-| `Handle` destinations: `Handle::using()` / `Handle::bulk()` + action `->handleUsing()` per row / `->handleChunkUsing()` ([spec 52](52-handle-destinations.md)) | ✅ implemented (2026-11-30, branch feature/handle-destinations, not merged) | Roadmap step 1, third of the spec 50-54 series. `HandlerTerminal` behind `RowTerminal`; `RowResult` DTO; custom `->schema()` works batched; class handlers queue; a throwing handler fails the row. Next: spec 53 (one call per row) |
+| `Handle` destinations: `Handle::using()` / `Handle::bulk()` + action `->handleUsing()` per row / `->handleChunkUsing()` ([spec 52](52-handle-destinations.md)) | ✅ merged (2026-11-30, not pushed) | Roadmap step 1, third of the spec 50-54 series. `HandlerTerminal` behind `RowTerminal`; `RowResult` DTO; custom `->schema()` works batched; class handlers queue; a throwing handler fails the row. Next: spec 53 (one call per row) |
+| One call per row: `Rows::from()->onePerCall()` + per-row `->attachments()`, one job per row, action `->onePerCall()` / `->rowAttachments()` ([spec 53](53-one-call-per-row.md)) | ✅ implemented (2026-11-30, branch feature/one-call-per-row, not merged) | Roadmap step 1, fourth of the spec 50-54 series. `PerRowSource`, `BatchProcessor::processEach()`, single-record prompt, no envelope; per-row file problems fail only that row. Next: spec 54 |
 | ~~Headless docs for the batch + queued surface~~ | ✅ done in [spec 50](50-generator-run-api.md) | `documentation/ai-generator.md` now documents the batch + queued run API |
 | Service-native `AiGenerator::fake()` | deferred | Option 2 from spec 37. Today the fake plugs in through the `responseGenerator()` seam |
 

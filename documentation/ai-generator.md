@@ -262,7 +262,7 @@ A `RowResult` carries:
 - `output`: the parsed record, sanitized, identifier removed.
 - `source`: the source row as given inline (a `Model` or an array); the plain-array descriptor on
   the queue worker; `null` for `Rows::generate()`.
-- `attachments`: files sent with this row. Always `[]` for now.
+- `attachments`: files sent with this row: `[]`, or the row's own files in a [one-call-per-row](#one-call-per-row-onepercall) run.
 - `index`: the row's position in the **whole run** (0-based, across AI calls), unlike
   `WrittenRecord::$identifier` which restarts per call. For `Rows::generate()` it is the
   generated record's position.
@@ -280,6 +280,65 @@ processed.
 
 `runQueued()` needs a class handler; a closure throws a `RuntimeException` before dispatch.
 
+### One call per row: `onePerCall()`
+
+Some workflows want one AI call per document or row, each with its own files: a folder of
+invoice PDFs, one proposal per invoice. `Rows::from(...)->onePerCall()` makes the row itself the
+unit of a call. It works with every destination: `Create`, `Update`, `Handle::using()` and
+`Handle::bulk()`.
+
+```php
+AiGenerator::make()
+    ->prompt('Propose a booking for this invoice.')
+    ->schema(fn (JsonSchemaTypeFactory $s) => [/* proposal fields */])
+    ->attachments([$vatRules])                       // run-level: sent with every call
+    ->inputRows(Rows::from($documents)
+        ->onePerCall()
+        ->context(['supplier', 'received_at'])
+        ->attachments(fn (StagedDocument $doc) => [$doc->pdf()]))   // this row's files
+    ->resultsTo(Handle::using(CreateProposal::class))
+    ->runQueued();
+```
+
+`onePerCall()` returns a `PerRowSource` (it has `context()`, `userInput()` and `attachments()`, but
+no `perCall()`). Calling it after an explicit `->perCall($n)` throws an `InvalidArgumentException`.
+`Rows::generate()` has no `onePerCall()`.
+
+**Per-row files.** `->attachments(fn ($row) => File|File[])` receives the source row as given (a
+`Model` or an array) and returns a `File` or an array of them. Inline, the closure runs just
+before each row's call; queued, it runs when the job is dispatched, so the files must be
+disk-backed or base64 (the same rule as run-level files on the queue). Run-level `->attachments()`
+on the generator still go to every call, first. `RowResult::$attachments` holds the row's own files
+only, not the run-level ones.
+
+**What differs from batched mode:**
+
+- *Prompt*: your instruction, the user input, and a single `## Record` block with the row's
+  context columns. No `_index`, no echo-the-identifier or `failed[]` instructions. A closure prompt
+  still receives `$rows`, an array with the one row.
+- *Schema*: used as-is, with no `records[]` / `failed[]` envelope.
+- *Identifiers*: `index` and failure identifiers are the row's position in the run.
+- *Hooks*: a "chunk" is one row, so `afterChunkWritten()` and `Handle::bulk()` receive one row per
+  call.
+
+**Failures.** A row fails, and only that row, with reason:
+
+- `attachments error: <message>`: its files could not be resolved; no AI call is made.
+- `AI call error: <message>`: the call threw, or returned no JSON object.
+- `write error: …` / `handler error: …`: the destination failed, as in batched mode.
+
+An empty object (`{}`) is a valid result, not a failure. The model cannot mark a row as failed in
+this mode (there is no `failed[]` list): a handler that wants to reject a result throws.
+
+**Queued.** `runQueued()` dispatches one job per row. A row whose files cannot be resolved or
+serialised (a throwing closure, a non-serialisable file, a `local-*` path) fails at dispatch with
+`attachments error:`; the other rows are still dispatched. If every row fails that way, no job
+runs and the run is finalised immediately with status Completed and 0 succeeded (row failures never
+mark a run Failed: that status means cancelled or a job-level failure). A problem with the run-level
+attachments still aborts `runQueued()`. The jobs and their serialised row files are collected and
+sent in one `Bus::batch`, so base64 row files are held in memory until dispatch; prefer disk-backed
+files for large documents.
+
 ### Mistakes that throw
 
 All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
@@ -296,6 +355,7 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
 - `runQueued()` with a closure sanitizer, closure write hook or closure handler (a `RuntimeException`, not an `InvalidArgumentException`).
 - `perCall()` or `Rows::generate()` below 1.
+- `onePerCall()` after an explicit `perCall()`.
 
 ### Upgrading from the flat setters
 

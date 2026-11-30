@@ -309,6 +309,41 @@ are those of [`Handle` destinations](ai-generator.md#send-results-to-your-code-h
 A custom `->outputSchema()` works in batched mode. The handler setters are mutually exclusive with
 `->createRecords()` / `->updateRecords()`.
 
+### One call per row: `->onePerCall()` / `->rowAttachments()`
+
+`->onePerCall()` makes each source row its own AI call, with its own files. It requires
+`->sourceRecords()` and works with `->createRecords()`, `->updateRecords()`, `->handleUsing()` /
+`->handleChunkUsing()`, inline and `->queued()`. `->rowAttachments()` returns the files for one row.
+
+```php
+AiGenerateAction::make('proposeBookings')
+    ->outputSchema(fn ($s) => [/* proposal fields */])
+    ->userInputSchema([FileUpload::make('invoices')->multiple()->disk('local')->directory('invoices')])
+    ->sourceRecords(fn (array $userInput) => collect($userInput['invoices'])->map(fn ($path) => ['path' => $path]))
+    ->onePerCall()
+    ->rowAttachments(fn (array $source, array $userInput) => [Document::fromStorage($source['path'], disk: 'local')])
+    ->handleUsing(CreateProposal::class)
+    ->queued();
+```
+
+- `->rowAttachments(Closure)` is evaluated with Filament DI per row, with `$source` (the source row,
+  as in `RowResult::$source`) and `$userInput`. A closure declaring `$row` still throws (see
+  [Batching](#batching)). It runs inline just before the call, or at dispatch when queued, so files
+  must be disk-backed or base64 when queued.
+- `->onePerCall()` accepts `bool|Closure`; a closure is evaluated with `$userInput` (e.g. a
+  checkbox in the modal). When it resolves false the run is batched as usual and
+  `->rowAttachments()` is ignored; the `->batchSize()` exclusivity applies only when it resolves
+  true.
+- Prompt, schema, failure reasons (`attachments error:` / `AI call error:`), identifiers and queued
+  behaviour are those of [one call per row](ai-generator.md#one-call-per-row-onepercall). The
+  closures receive `$rows` with the one row.
+
+Mistakes throw a `RuntimeException`:
+
+- `AiGenerateAction ->onePerCall() and ->batchSize() are mutually exclusive.`
+- `AiGenerateAction ->onePerCall() needs ->sourceRecords().`
+- `AiGenerateAction ->rowAttachments() needs ->onePerCall().`
+
 ### Large imports — `->queued()`
 
 For more than ~50 rows, running AI calls synchronously in a web request exceeds timeouts and blocks the UI. `->queued()` flips the records loop onto the queue: the request returns immediately after dispatching a `Bus::batch` of per-chunk jobs, each making one AI call on a worker.

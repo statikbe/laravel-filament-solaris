@@ -1,6 +1,13 @@
 # 53 — One call per row, per-row attachments, one job per row
 
-> **Status:** Design approved (2026-11-30), not implemented.
+> **Status:** Implemented (2026-11-30), branch `feature/one-call-per-row`, not merged.
+>
+> **Deviations from the design:**
+> - Queued: the per-row jobs and their serialised row files are collected and sent in one `Bus::batch` (adding jobs one at a time breaks sync-queue finalisation), so base64 row files are held in memory until dispatch.
+> - A new internal seam `rowResponseGenerator()` carries per-row responses; the batched `responseGenerator()` cannot carry per-call files, and setting only the batched seam on a per-row run throws.
+> - Queued per-row runs serialise the run-level files before creating the run row, so a run-level abort leaves no orphan run.
+> - A closure-gated `->onePerCall()` that resolves false ignores `->rowAttachments()`.
+>
 >
 > **Date:** 2026-11-30.
 > **Context:** Fourth implementation spec of roadmap step 1 in [`status.md`](status.md), after
