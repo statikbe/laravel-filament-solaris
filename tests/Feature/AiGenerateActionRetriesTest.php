@@ -163,3 +163,16 @@ it('ignores handlerTries without a handler', function () {
 
     expect($destination)->not->toBeInstanceOf(Handle::class);
 });
+
+it('validates the retry setters early', function () {
+    expect(fn () => AiGenerateAction::make('a')->retries(-1))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => AiGenerateAction::make('a')->retries(1, [5, -1]))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => AiGenerateAction::make('a')->retries(1, []))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => AiGenerateAction::make('a')->handlerTries(0))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => AiGenerateAction::make('a')->handlerBackoff(-1))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => AiGenerateAction::make('a')->handlerBackoff([]))->toThrow(InvalidArgumentException::class);
+});
+
+it('leaves a retries closure to be validated at execution', function () {
+    expect(AiGenerateAction::make('a')->retries(fn () => -1))->toBeInstanceOf(AiGenerateAction::class);
+});

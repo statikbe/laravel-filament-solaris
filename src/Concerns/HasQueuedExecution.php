@@ -4,10 +4,12 @@ namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
 use Filament\Notifications\Notification;
+use InvalidArgumentException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Queued;
+use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 
 /**
  * Queued-execution opt-in for AiGenerateAction: the `->queued()` flag, its
@@ -93,6 +95,16 @@ trait HasQueuedExecution
      */
     public function retries(int|Closure $times, int|array $backoff = [5, 30, 120]): static
     {
+        if (is_int($times) && $times < 0) {
+            throw new InvalidArgumentException("AiGenerateAction: ->retries() needs zero or more retries; got {$times}.");
+        }
+
+        RetryPolicy::assertValidBackoff(
+            $backoff,
+            'AiGenerateAction: ->retries() backoff values must be zero or more seconds.',
+            'AiGenerateAction: ->retries() backoff needs at least one value.',
+        );
+
         $this->aiRetries = $times;
         $this->aiBackoff = $backoff;
 
@@ -105,6 +117,10 @@ trait HasQueuedExecution
      */
     public function handlerTries(int $tries): static
     {
+        if ($tries < 1) {
+            throw new InvalidArgumentException("AiGenerateAction: ->handlerTries() expects at least 1; got {$tries}.");
+        }
+
         $this->handlerTries = $tries;
 
         return $this;
@@ -118,6 +134,12 @@ trait HasQueuedExecution
      */
     public function handlerBackoff(int|array $seconds): static
     {
+        RetryPolicy::assertValidBackoff(
+            $seconds,
+            'AiGenerateAction: ->handlerBackoff() expects non-negative integer seconds.',
+            'AiGenerateAction: ->handlerBackoff() needs at least one value.',
+        );
+
         $this->handlerBackoff = $seconds;
 
         return $this;

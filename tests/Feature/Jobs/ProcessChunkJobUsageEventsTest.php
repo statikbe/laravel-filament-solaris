@@ -64,6 +64,8 @@ function usageConfig(string $runId, array $overrides = []): BatchRunConfig
 }
 
 it('dispatches SolarisResponseReceived from a batched worker call with config + run context', function () {
+    // The worker looks the run user up only when a usage listener is registered.
+    Event::listen(SolarisResponseReceived::class, fn () => null);
     Event::fake([SolarisResponseReceived::class, SolarisResponseFailed::class]);
     SolarisAgent::fake([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
     $user = NotifiableUser::create(['name' => 'A', 'email' => 'a@x.test', 'password' => 'x']);

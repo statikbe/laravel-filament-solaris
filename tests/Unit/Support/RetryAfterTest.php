@@ -39,3 +39,22 @@ it('walks the previous chain', function () {
 
     expect(RetryAfter::seconds($wrapped))->toBe(7);
 });
+
+it('rounds decimal seconds up', function () {
+    expect(RetryAfter::seconds(requestExceptionWith(['Retry-After' => '1.5'])))->toBe(2);
+});
+
+it('rejects negative seconds', function () {
+    expect(RetryAfter::seconds(requestExceptionWith(['Retry-After' => '-1'])))->toBeNull();
+});
+
+it('parses an RFC 7231 HTTP date', function () {
+    $this->freezeTime();
+    $date = now()->addSeconds(12)->toImmutable()->setTimezone('UTC')->format(DATE_RFC7231);
+
+    expect(RetryAfter::seconds(requestExceptionWith(['Retry-After' => $date])))->toBe(12);
+});
+
+it('returns null for headers that are neither seconds nor an HTTP date', function (string $header) {
+    expect(RetryAfter::seconds(requestExceptionWith(['Retry-After' => $header])))->toBeNull();
+})->with(['tomorrow', '+1 hour', 'next monday', '2026-12-01 10:00:00', '1e3x']);

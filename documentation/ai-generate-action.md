@@ -348,6 +348,8 @@ Mistakes throw a `RuntimeException`:
 
 Retry a failed step in place instead of losing the row (see [AiGenerator: Retries](ai-generator.md#retries) for the rules, the wait and the worker timeouts). Off by default.
 
+They apply to **batch runs**, inline and `->queued()`: the records loop (`->sourceRecords()`), a from-scratch `->createRecords()` run, and the per-row / per-chunk handlers. The single-call mode (`->handleUsing(Closure)` or `->outputSchema()` without `->sourceRecords()` and without a write terminal) is **not** retried.
+
 ```php
 AiGenerateAction::make('importProposals')
     ->forModel(Proposal::class)
@@ -360,8 +362,9 @@ AiGenerateAction::make('importProposals')
 
 - `->retries(int|Closure $times, int|array $backoff = [5, 30, 120])` retries each failed AI call (retryable errors only: rate limited, overloaded, connection). It works with every destination, and a Closure receives `$userInput`.
 - `->handlerTries()` and `->handlerBackoff()` configure the per-row / per-chunk handler (`->handleUsing()` / `->handleChunkUsing()`). They are ignored when the action has no handler.
+- The setters validate at once: `retries(<0)`, `handlerTries(<1)`, a negative backoff value or an empty backoff list throws an `InvalidArgumentException`. A `retries()` Closure is checked when the action runs.
 - A handler exception implementing `Contracts\NotRetryable` is never retried. For a custom `retryWhen` rule, use `Handle` on an `AiGenerator`.
-- The longest wait is capped by `batch_tracking.retries.max_wait` (default 60 seconds), and a queued run's worker timeout must cover the waits.
+- Each wait is capped by `batch_tracking.retries.max_wait` (default 60 seconds). On the queue, order the timeouts `retry_after` (queue connection) > worker `--timeout` > the job's worst case: about `retries × max_wait + (retries + 1) × provider timeout × number of providers` for the AI call, plus `rows × (handlerTries − 1) × max_wait` for a per-row handler on a batched chunk. The defaults (`retries(3)`, `[5, 30, 120]` capped at 60) sleep up to 95 seconds, so Laravel's default `--timeout=60` is too short. Details in [AiGenerator: Retries](ai-generator.md#retries).
 
 ### Large imports — `->queued()`
 

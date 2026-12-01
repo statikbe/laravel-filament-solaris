@@ -280,6 +280,10 @@ it('rejects a negative backoff', function () {
     Handle::using(RecordingRowHandler::class)->backoff([5, -1]);
 })->throws(InvalidArgumentException::class);
 
+it('rejects an empty backoff list', function () {
+    Handle::using(RecordingRowHandler::class)->backoff([]);
+})->throws(InvalidArgumentException::class);
+
 it('rejects a retryWhen class that does not implement RetryDecider', function () {
     Handle::using(RecordingRowHandler::class)->retryWhen(RecordingRowHandler::class);
 })->throws(InvalidArgumentException::class, 'RetryDecider');

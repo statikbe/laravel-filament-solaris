@@ -174,7 +174,7 @@ Job-level failures (window exceeded, the guard above, a crash on the last attemp
 
 The re-run guard and the "already recorded" marker (which stops a job's rows being counted twice) live in the cache, so for every queued run, throttled or not, the cache store must be shared by all workers (not `array`, not a per-host `file` store). A finished job's rows are never counted twice, and a `SolarisBatchProgressed` listener that throws no longer fails a finished job. Jobs queued before an upgrade still run: fields they lack get defaults.
 
-Run-level attachments are copied into every job; prefer disk-backed files for large queued runs. Honouring provider retry headers (`Retry-After`) is a possible future improvement.
+Run-level attachments are copied into every job; prefer disk-backed files for large queued runs. A provider's `Retry-After` is honoured by [AI-call retries](#retries) when you enable them.
 
 ### Act on what was written: `afterWritten()` / `afterChunkWritten()`
 
@@ -389,24 +389,28 @@ AiGenerator::make()
 | `Inline`, `Queued` | `->retries(int $times, int\|array $backoff = [5, 30, 120])` | `$times` is the number of **retries** after the first attempt; `retries(0)` is off (the default). Applies to every destination (`Create`, `Update`, `Handle`): when an AI call fails nothing has been written yet, so repeating it is safe |
 | `Handle` | `->tries(int $tries)` | total attempts per row (per chunk for `Handle::bulk()`), at least 1, default 1 |
 | | `->backoff(int\|array $seconds)` | default `[5, 30, 120]` |
-| | `->retryWhen(class-string<RetryDecider>\|Closure $decide)` | replaces the default rule |
+| | `->retryWhen(class-string<RetryDecider>\|Closure $decide)` | decides for exceptions that are not `NotRetryable` (default: retry); `NotRetryable` still vetoes |
 
-`$backoff` is an int (the same wait before every retry) or a list per retry (the last value repeats). A negative value, `retries(<0)` or `tries(<1)` throws an `InvalidArgumentException`. Retries cover batch runs only; single calls and `AiFormAction` are not retried. `Create` / `Update` keep a single write attempt.
+`$backoff` is an int (the same wait before every retry) or a list per retry (the last value repeats). A negative value, an empty list, `retries(<0)` or `tries(<1)` throws an `InvalidArgumentException`. Retries cover batch runs only; single calls and `AiFormAction` are not retried. `Create` / `Update` keep a single write attempt.
 
 **Which AI errors are retried.** The same rule as laravel/ai: a `FailoverableException` (rate limited, provider overloaded, connection error) is retried. `InsufficientCreditsException` is not (laravel/ai fails over to the next provider on it, but its own retry skips it), and an `InsufficientCreditsException` anywhere in the exception chain vetoes a retry. Anything else, such as an invalid API key or a schema error, fails at once.
 
 **How it composes with laravel/ai.** laravel/ai already retries a rate-limited response once itself when its `Retry-After` is 10 seconds or less, and fails over across the providers you configured with `->provider([...])`. Solaris retries wrap the **whole** call, so they run after every configured provider has failed: provider failover first, then the retry with backoff.
 
-**The wait** before a retry is `max(backoff, the provider's Retry-After)`, capped at `batch_tracking.retries.max_wait` (seconds, default 60). `Retry-After` is read from the HTTP response of the failed call, as seconds or an HTTP date; when absent it is ignored. The wait is a `Sleep` inside the step, so:
+**The wait** before a retry is `max(backoff, the provider's Retry-After)`, capped at `batch_tracking.retries.max_wait` (seconds, default 60). `Retry-After` is read from the HTTP response of the failed call, as seconds (a decimal rounds up) or an RFC 7231 HTTP date (a past date counts as 0); when absent, negative or unparsable it is ignored. The wait is a `Sleep` inside the step, so:
 
-- On the queue, the worker timeout (and the job's `timeout`) must cover the worst case: roughly `attempts x max_wait` plus the call time. A sleeping worker is busy.
+- On the queue, a sleeping worker is busy, and the timeouts must be ordered `retry_after` (the queue connection's, in `config/queue.php`) > the worker's `--timeout` > the job's worst case. A job whose worker times out fails as a whole (`job failed: …`). The worst case per job:
+  - AI calls: about `retries × max_wait + (retries + 1) × provider timeout × number of providers` (one call per job: the chunk's, or the row's with `onePerCall()`). laravel/ai's own retry of a short `Retry-After` (≤ 10 s) can add a little on top.
+  - Plus, with `Handle::using()` on a batched chunk: `rows × (tries − 1) × max_wait` (each row's handler retries run one after the other); `Handle::bulk()` adds `(tries − 1) × max_wait`.
+
+  With the defaults `retries(3)` and `[5, 30, 120]` capped at 60 seconds, a job sleeps up to 5 + 30 + 60 = 95 seconds before any call time, so Laravel's default `--timeout=60` is too short.
 - Inline, the retries extend the request or command. Keep inline retries small.
 - A throttled job counts once against the rate limit, not once per retry.
 - A batched retry rebuilds the prompt, so a prompt closure runs again for each attempt.
 
 **Failures stay as before.** After the last attempt the rows fail with the last error's message (`AI call error: ...` per row, the chunk's rows when batched); the attempt count is not added to the reason. The "writing started" marker is only set after a successful response, so a retried call never sets it early.
 
-**Handler retries.** The handler is called again with the **same** `RowResult`, so `$result->key` is stable across attempts: use it as the idempotency key for your own side effects (an API call, an insert); a retry cannot undo what an earlier attempt already did. For `Handle::bulk()` the whole chunk call is repeated with the same `RowResult`s. A row is retried unless its exception implements `Statikbe\FilamentSolaris\Contracts\NotRetryable` (fails at once) or `retryWhen` says no. The wait is `backoff`, capped at `max_wait` (no `Retry-After`: it is your code). After the last attempt the row fails with `handler error: <message>`.
+**Handler retries.** The handler is called again with the **same** `RowResult`, so `$result->key` is stable across attempts: use it as the idempotency key for your own side effects (an API call, an insert); a retry cannot undo what an earlier attempt already did. For `Handle::bulk()` the whole chunk call is repeated with the same `RowResult`s. An exception implementing `Statikbe\FilamentSolaris\Contracts\NotRetryable` is never retried (the row fails at once); for any other exception `retryWhen` decides, and without one the row is retried. The wait is `backoff`, capped at `max_wait` (no `Retry-After`: it is your code). After the last attempt the row fails with `handler error: <message>`.
 
 ```php
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;
@@ -425,7 +429,7 @@ class SkipValidationErrors implements RetryDecider
 
 `retryWhen()` takes a class implementing `RetryDecider` (resolved from the container, so it works on the queue) or a `Closure(Throwable): bool` (inline only: `runQueued()` rejects it, like other closures).
 
-**Usage events.** `SolarisResponseFailed` is dispatched for every failed attempt and `SolarisResponseReceived` once for the successful one. See [Usage tracking](usage-tracking.md). To test retries, see [Testing](testing.md#simulating-retries).
+**Usage events.** `SolarisResponseFailed` is dispatched for every failed attempt and `SolarisResponseReceived` once for the successful one. A listener (or the usage logger) that throws is reported and ignored: it never fails the call or replaces the AI error the retry decides on. See [Usage tracking](usage-tracking.md). To test retries, see [Testing](testing.md#simulating-retries).
 
 ### Mistakes that throw
 

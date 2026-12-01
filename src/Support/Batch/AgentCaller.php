@@ -18,7 +18,8 @@ use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
  *
  * On failure it dispatches SolarisResponseFailed and throws an AiException (a
  * non-AiException is wrapped, keeping the original as previous). On success it
- * dispatches SolarisResponseReceived and logs the usage.
+ * dispatches SolarisResponseReceived and logs the usage. A throwing listener
+ * or logger is report()ed and swallowed (see safely()).
  */
 final class AgentCaller
 {
@@ -51,18 +52,33 @@ final class AgentCaller
                 ? $original
                 : new AiException($original->getMessage(), (int) $original->getCode(), $original);
 
-            SolarisResponseFailed::dispatch($actionName, $actionClass, $e, $provider, $model, self::elapsedMs($startedAt), $user, $livewire);
+            $durationMs = self::elapsedMs($startedAt);
+
+            self::safely(fn () => SolarisResponseFailed::dispatch($actionName, $actionClass, $e, $provider, $model, $durationMs, $user, $livewire));
 
             throw $e;
         }
 
         $durationMs = self::elapsedMs($startedAt);
 
-        SolarisResponseReceived::dispatch($actionName, $actionClass, $response->usage, $provider, $model, $durationMs, $user, $livewire);
+        self::safely(fn () => SolarisResponseReceived::dispatch($actionName, $actionClass, $response->usage, $provider, $model, $durationMs, $user, $livewire));
 
-        SolarisPromptLogger::logUsage($actionName, $response->usage, $provider, $model, $durationMs);
+        self::safely(fn () => SolarisPromptLogger::logUsage($actionName, $response->usage, $provider, $model, $durationMs));
 
         return $response;
+    }
+
+    /**
+     * A throwing listener or logger is reported, never rethrown: it must not fail
+     * a paid-for call, nor replace the AI exception a retry decides on.
+     */
+    private static function safely(\Closure $notify): void
+    {
+        try {
+            $notify();
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     private static function elapsedMs(float $startedAt): int

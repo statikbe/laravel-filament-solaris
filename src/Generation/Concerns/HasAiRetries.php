@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Generation\Concerns;
 
 use InvalidArgumentException;
+use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 
 /**
  * AI-call retries for a run (spec 55): a failed AI call whose error is
@@ -26,11 +27,11 @@ trait HasAiRetries
             throw new InvalidArgumentException('AiGenerator: ->retries() needs zero or more retries.');
         }
 
-        foreach ((array) $backoff as $seconds) {
-            if ($seconds < 0) {
-                throw new InvalidArgumentException('AiGenerator: ->retries() backoff values must be zero or more seconds.');
-            }
-        }
+        RetryPolicy::assertValidBackoff(
+            $backoff,
+            'AiGenerator: ->retries() backoff values must be zero or more seconds.',
+            'AiGenerator: ->retries() backoff needs at least one value.',
+        );
 
         $this->aiRetries = $times;
         $this->aiBackoff = is_array($backoff) ? array_values($backoff) : $backoff;

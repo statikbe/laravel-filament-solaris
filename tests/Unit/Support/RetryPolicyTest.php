@@ -119,6 +119,7 @@ it('validates arguments', function () {
     expect(fn () => new RetryPolicy(-1, 1, fn () => true, 60))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new RetryPolicy(1, -1, fn () => true, 60))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new RetryPolicy(1, [1, -2], fn () => true, 60))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new RetryPolicy(1, [], fn () => true, 60))->toThrow(InvalidArgumentException::class)
         ->and(fn () => RetryPolicy::forHandlers(0, 1, null, 60))->toThrow(InvalidArgumentException::class);
 });
 

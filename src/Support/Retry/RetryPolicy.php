@@ -32,15 +32,27 @@ final class RetryPolicy
             throw new InvalidArgumentException('Retries must be zero or greater.');
         }
 
-        $values = array_values((array) $backoff);
+        self::assertValidBackoff($backoff, 'Retry backoff values must be non-negative integers.', 'Retry backoff needs at least one value.');
 
-        foreach ($values as $value) {
-            if ($value < 0) {
-                throw new InvalidArgumentException('Retry backoff values must be non-negative integers.');
-            }
+        $this->backoff = array_values((array) $backoff);
+    }
+
+    /**
+     * Shared by every backoff setter: an empty list or a negative value is rejected.
+     *
+     * @param  int|array<array-key, int>  $backoff
+     */
+    public static function assertValidBackoff(int|array $backoff, string $negativeMessage, string $emptyMessage): void
+    {
+        if ($backoff === []) {
+            throw new InvalidArgumentException($emptyMessage);
         }
 
-        $this->backoff = $values === [] ? [0] : $values;
+        foreach ((array) $backoff as $value) {
+            if ($value < 0) {
+                throw new InvalidArgumentException($negativeMessage);
+            }
+        }
     }
 
     public static function none(): self

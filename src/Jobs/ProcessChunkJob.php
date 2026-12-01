@@ -17,12 +17,14 @@ use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
-use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
+use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
+use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
@@ -83,6 +85,9 @@ class ProcessChunkJob implements ShouldQueue
 
     /** Stable across attempts: keys the "writing started" marker. */
     private string $markerId;
+
+    /** The run's user for the usage events; false = not looked up yet (see runUser()). */
+    private Authenticatable|false|null $runUser = false;
 
     /**
      * @param  array<int, array<string, mixed>>  $rowDescriptors
@@ -204,7 +209,7 @@ class ProcessChunkJob implements ShouldQueue
     private function process(InMemoryBatchSink $collector): void
     {
         if ($this->isThrottled() && Cache::has($this->markerKey())) {
-            throw new \RuntimeException('Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
+            throw self::interruptedAfterWriting();
         }
 
         $sink = new CompositeBatchSink([$collector, new DatabaseBatchSink($this->config->runId)]);
@@ -327,12 +332,12 @@ class ProcessChunkJob implements ShouldQueue
         }
 
         $agent = $this->makeAgent();
-        $files = $this->rehydrateAttachments();
-        $user = $this->runUser();
 
         try {
-            $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, $user));
-        } catch (AiException $e) {
+            $files = $this->rehydrateAttachments();
+            $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files));
+        } catch (Throwable $e) {
+            // A rehydrate or AI failure fails the chunk, not the job.
             throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
         }
 
@@ -364,9 +369,8 @@ class ProcessChunkJob implements ShouldQueue
         }
 
         $agent = $this->makeAgent();
-        $user = $this->runUser();
 
-        $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, $user))->toArray();
+        $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files))->toArray();
 
         $this->markWritingStarted();
 
@@ -421,12 +425,11 @@ class ProcessChunkJob implements ShouldQueue
 
     /**
      * The AI call with usage events (spec 55): action name/class from the config,
-     * the user (looked up once by the caller, not per attempt), no Livewire
-     * component. Throws AiException.
+     * the run's user (see runUser()), no Livewire component. Throws AiException.
      *
      * @param  array<int, File>  $files
      */
-    private function callAgent(SolarisAgent $agent, array $files, ?Authenticatable $user): StructuredAgentResponse
+    private function callAgent(SolarisAgent $agent, array $files): StructuredAgentResponse
     {
         return AgentCaller::call(
             $agent,
@@ -437,16 +440,28 @@ class ProcessChunkJob implements ShouldQueue
             $this->config->timeout,
             $this->config->actionName,
             $this->config->actionClass ?? self::class,
-            $user,
+            $this->runUser(),
             null,
         );
     }
 
+    /**
+     * The run's user for the usage events: looked up once per job, and only when
+     * a usage listener is registered (nobody reads it otherwise).
+     */
     private function runUser(): ?Authenticatable
     {
+        if ($this->runUser !== false) {
+            return $this->runUser;
+        }
+
+        if (! Event::hasListeners(SolarisResponseReceived::class) && ! Event::hasListeners(SolarisResponseFailed::class)) {
+            return $this->runUser = null;
+        }
+
         $user = SolarisBatchRun::find($this->config->runId)?->getUser();
 
-        return $user instanceof Authenticatable ? $user : null;
+        return $this->runUser = $user instanceof Authenticatable ? $user : null;
     }
 
     private function isThrottled(): bool
@@ -466,13 +481,19 @@ class ProcessChunkJob implements ShouldQueue
 
     /**
      * Throttled only: set right after a successful AI response, before the first
-     * write / handler call — from here on a re-run would write twice.
+     * write / handler call — from here on a re-run would write twice. Fails when
+     * another instance of this job set it meanwhile (it is writing already).
      */
     private function markWritingStarted(): void
     {
-        if ($this->isThrottled()) {
-            Cache::add($this->markerKey(), true, $this->throttleWindowMinutes() * 60);
+        if ($this->isThrottled() && ! Cache::add($this->markerKey(), true, $this->throttleWindowMinutes() * 60)) {
+            throw self::interruptedAfterWriting();
         }
+    }
+
+    private static function interruptedAfterWriting(): \RuntimeException
+    {
+        return new \RuntimeException('Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
     }
 
     /**

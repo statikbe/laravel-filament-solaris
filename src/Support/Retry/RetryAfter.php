@@ -2,12 +2,16 @@
 
 namespace Statikbe\FilamentSolaris\Support\Retry;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Throwable;
 
 /**
- * Reads a provider's Retry-After header (delta-seconds or HTTP-date) from an exception chain.
+ * Reads a provider's Retry-After header from an exception chain: seconds
+ * (integer or decimal, rounded up; negative is ignored) or an RFC 7231
+ * HTTP-date (a past date is 0). Anything else is ignored (null).
  */
 final class RetryAfter
 {
@@ -18,21 +22,26 @@ final class RetryAfter
                 continue;
             }
 
-            $header = trim($current->response->header('Retry-After'));
-
-            if ($header === '') {
-                return null;
-            }
-
-            if (ctype_digit($header)) {
-                return (int) $header;
-            }
-
-            $timestamp = strtotime($header);
-
-            return $timestamp === false ? null : max(0, $timestamp - Carbon::now()->getTimestamp());
+            return self::parse(trim($current->response->header('Retry-After')));
         }
 
         return null;
+    }
+
+    private static function parse(string $header): ?int
+    {
+        if (is_numeric($header)) {
+            $seconds = (float) $header;
+
+            return $seconds < 0 ? null : (int) ceil($seconds);
+        }
+
+        $date = DateTimeImmutable::createFromFormat(DATE_RFC7231, $header, new DateTimeZone('UTC'));
+
+        if ($date === false) {
+            return null;
+        }
+
+        return max(0, $date->getTimestamp() - Carbon::now()->getTimestamp());
     }
 }

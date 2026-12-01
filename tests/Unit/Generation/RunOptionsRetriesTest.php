@@ -25,7 +25,8 @@ it('sets AI-call retries and backoff', function (Inline|Queued $options) {
 it('rejects negative retries and backoff values', function (Inline|Queued $options) {
     expect(fn () => $options->retries(-1))->toThrow(InvalidArgumentException::class, 'AiGenerator: ->retries() needs zero or more retries.')
         ->and(fn () => $options->retries(1, -5))->toThrow(InvalidArgumentException::class, 'AiGenerator: ->retries() backoff values must be zero or more seconds.')
-        ->and(fn () => $options->retries(1, [5, -1]))->toThrow(InvalidArgumentException::class, 'AiGenerator: ->retries() backoff values must be zero or more seconds.');
+        ->and(fn () => $options->retries(1, [5, -1]))->toThrow(InvalidArgumentException::class, 'AiGenerator: ->retries() backoff values must be zero or more seconds.')
+        ->and(fn () => $options->retries(1, []))->toThrow(InvalidArgumentException::class, 'AiGenerator: ->retries() backoff needs at least one value.');
 })->with([
     'inline' => fn () => Inline::make(),
     'queued' => fn () => Queued::make(),

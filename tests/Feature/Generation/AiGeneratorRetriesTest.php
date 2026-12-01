@@ -5,6 +5,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
@@ -398,6 +399,8 @@ it('sets the writing marker once after a retried throttled job succeeds, countin
 });
 
 it('dispatches one Failed event per failed attempt and one Received on the worker', function () {
+    // The worker looks the run user up only when a usage listener is registered.
+    Event::listen(SolarisResponseFailed::class, fn () => null);
     Event::fake([SolarisResponseReceived::class, SolarisResponseFailed::class]);
     $user = NotifiableUser::create(['name' => 'A', 'email' => 'a@x.test', 'password' => 'x']);
     $run = SolarisBatchRun::create([
@@ -425,6 +428,162 @@ it('retries a per-row call on the worker through the real agent', function () {
     agentSequence([retryRateLimited(), ['name' => 'A', 'slug' => 'a']]);
 
     retryJob($run->id, ['onePerCall' => true])->handle();
+
+    expect($run->refresh()->succeeded)->toBe(1);
+    Sleep::assertSleptTimes(1);
+});
+
+it('retries the from-scratch call on the worker', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 0]);
+    agentSequence([
+        retryRateLimited(),
+        ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
+    ]);
+
+    $config = new BatchRunConfig(...[...get_object_vars(makeRunConfig($run->id)), 'aiRetries' => 1]);
+    (new ProcessChunkJob($config, 'Create two records.', []))->handle();
+
+    expect($run->refresh()->succeeded)->toBe(2)->and($run->failed)->toBe(0)
+        ->and(SeedCategory::count())->toBe(2);
+    Sleep::assertSleptTimes(1);
+});
+
+it('leaves no writing marker when a throttled job exhausts its AI retries', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    $job = retryJob($run->id, ['throttlePerMinute' => 10, 'aiRetries' => 1]);
+    agentSequence([retryRateLimited(), retryRateLimited()]);
+
+    $job->handle();
+
+    expect(Cache::has('solaris:job:'.$job->markerId().':writing'))->toBeFalse()
+        ->and($run->refresh()->failed)->toBe(1)
+        ->and(SeedCategory::count())->toBe(0);
+});
+
+it('stops before writing when a parallel instance started writing after the AI call', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    $job = retryJob($run->id, ['throttlePerMinute' => 10]);
+    agentSequence([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    // The start-of-handle check has passed by now: simulate the parallel instance setting the marker.
+    Event::listen(SolarisResponseReceived::class, fn () => Cache::add('solaris:job:'.$job->markerId().':writing', true, 60));
+
+    expect(fn () => $job->handle())
+        ->toThrow(RuntimeException::class, 'Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
+    expect(SeedCategory::count())->toBe(0)
+        ->and($run->refresh()->succeeded)->toBe(0)
+        ->and($run->failed)->toBe(1);
+});
+
+it('fails the chunk, not the job, when run-level attachments cannot be rehydrated', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    agentSequence([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    $job = new ProcessChunkJob(makeRunConfig($run->id), 'Create.', [['_index' => 0, 'name' => 'A']], [['type' => 'stored-image']]);
+
+    $job->handle();
+
+    expect($run->refresh()->failed)->toBe(1)
+        ->and(retryProblems())->toBe(['Cannot reconstruct [stored-image] attachment because [path] is missing or invalid.']);
+});
+
+it('looks the run user up once per job, and only for usage listeners', function () {
+    $user = NotifiableUser::create(['name' => 'A', 'email' => 'a@x.test', 'password' => 'x']);
+    $run = SolarisBatchRun::create([
+        'action_name' => 'importCategories', 'user_id' => (string) $user->getKey(),
+        'status' => BatchRunStatus::Processing, 'total' => 1,
+    ]);
+    $userQueries = 0;
+    DB::listen(function ($query) use (&$userQueries) {
+        $userQueries += str_contains($query->sql, 'from "users"') ? 1 : 0;
+    });
+    $records = ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []];
+
+    agentSequence([retryRateLimited(), $records]);
+    retryJob($run->id)->handle();
+    expect($userQueries)->toBe(0);
+
+    $seen = [];
+    Event::listen(SolarisResponseFailed::class, function (SolarisResponseFailed $e) use (&$seen) {
+        $seen[] = $e->user?->getKey();
+    });
+    Event::listen(SolarisResponseReceived::class, function (SolarisResponseReceived $e) use (&$seen) {
+        $seen[] = $e->user?->getKey();
+    });
+    agentSequence([retryRateLimited(), retryRateLimited(), $records]);
+    retryJob($run->id)->handle();
+
+    expect($userQueries)->toBe(1)
+        ->and($seen)->toBe([$user->getKey(), $user->getKey(), $user->getKey()]);
+});
+
+// ── Usage listeners never fail a call ───────────────────────────
+
+it('keeps a paid-for call when a Received listener throws', function () {
+    Event::listen(SolarisResponseReceived::class, fn () => throw new RuntimeException('listener broke'));
+    agentSequence([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+
+    $summary = retryGenerator()->runInline(Inline::make()->track());
+
+    expect($summary->succeeded)->toBe(1)->and($summary->failed)->toBe(0)
+        ->and(SeedCategory::count())->toBe(1)
+        ->and(retryProblems())->toBe([]);
+});
+
+it('keeps a paid-for per-row call when a Received listener throws', function () {
+    Event::listen(SolarisResponseReceived::class, fn () => throw new RuntimeException('listener broke'));
+    agentSequence([['name' => 'A', 'slug' => 'a']]);
+
+    $summary = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::from([['name' => 'a']])->onePerCall())
+        ->resultsTo(Create::records())
+        ->runInline();
+
+    expect($summary->succeeded)->toBe(1)->and(SeedCategory::count())->toBe(1);
+});
+
+it('keeps a paid-for worker call when a Received listener throws', function () {
+    Event::listen(SolarisResponseReceived::class, fn () => throw new RuntimeException('listener broke'));
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    agentSequence([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+
+    retryJob($run->id)->handle();
+
+    expect($run->refresh()->succeeded)->toBe(1)->and($run->failed)->toBe(0)
+        ->and(SeedCategory::count())->toBe(1);
+});
+
+it('retries the AI error, not a throwing Failed listener', function () {
+    Event::listen(SolarisResponseFailed::class, fn () => throw new RuntimeException('listener broke'));
+    agentSequence([
+        retryRateLimited(),
+        ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []],
+    ]);
+
+    $summary = retryGenerator()->runInline(Inline::make()->retries(1));
+
+    expect($summary->succeeded)->toBe(1)->and(SeedCategory::count())->toBe(1);
+    Sleep::assertSleptTimes(1);
+});
+
+it('reports the AI error, not a throwing Failed listener, once retries are exhausted', function () {
+    Event::listen(SolarisResponseFailed::class, fn () => throw new RuntimeException('listener broke'));
+    agentSequence([retryRateLimited()]);
+
+    $summary = retryGenerator()->runInline(Inline::make()->track());
+
+    expect($summary->failed)->toBe(1)
+        ->and(retryProblems())->toBe(['Application rate limited by AI provider [openai].']);
+});
+
+it('retries the AI error on the worker when a Failed listener throws', function () {
+    Event::listen(SolarisResponseFailed::class, fn () => throw new RuntimeException('listener broke'));
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    agentSequence([
+        retryRateLimited(),
+        ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []],
+    ]);
+
+    retryJob($run->id)->handle();
 
     expect($run->refresh()->succeeded)->toBe(1);
     Sleep::assertSleptTimes(1);

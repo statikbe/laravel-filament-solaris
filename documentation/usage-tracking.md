@@ -64,7 +64,9 @@ Solaris distinguishes three failure modes when an `AiException` is caught and re
 
 Translations ship for English, Dutch, and French; override any of these keys in your app's published `lang/vendor/filament-solaris/{locale}/filament-solaris.php` to customise the wording.
 
-**Backoff / retry hook.** The `SolarisResponseFailed` event documented above carries the raw exception — listen for it and `instanceof RateLimitedException` for app-level backoff or queued retry:
+**Who retries what.** laravel/ai retries a rate-limited call once itself (when the provider's `Retry-After` is 10 seconds or less) and fails over across the providers you configured. Solaris retries batch runs when you opt in: `->retries()` for AI calls and `Handle::…->tries()` (or `->handlerTries()` on `AiGenerateAction`) for handlers — see [AiGenerator: Retries](ai-generator.md#retries). Single calls and `AiFormAction` are not retried by Solaris, so your own retry logic still applies there.
+
+**Backoff / retry hook.** The `SolarisResponseFailed` event documented above carries the raw exception — listen for it and `instanceof RateLimitedException` to add your own backoff or queued retry where Solaris does not retry (single calls, `AiFormAction`). On an `AiGenerator` / `AiGenerateAction` call, a listener that throws is reported (`report()`) and ignored, so it never fails a paid-for call or replaces the AI error a retry decides on:
 
 ```php
 use Laravel\Ai\Exceptions\RateLimitedException;
@@ -88,4 +90,4 @@ class HandleAiRateLimit
 }
 ```
 
-Solaris itself does not retry automatically — that decision (when to retry, with what backoff, after how many attempts to give up) is yours to make.
+On a batch run with `->retries()` enabled, this listener sees every failed attempt; skip those (or rely on the built-in retries) so a call is not retried twice.

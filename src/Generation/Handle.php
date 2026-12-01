@@ -8,6 +8,7 @@ use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;
 use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
+use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Throwable;
 
 /**
@@ -16,9 +17,9 @@ use Throwable;
  * is resolved from the container.
  *
  * A failed handler call can be retried in place (spec 55): `tries()` attempts per
- * row (per chunk for `bulk`), waiting `backoff()` seconds in between. Every
- * exception is retried unless it implements {@see NotRetryable}, or a
- * `retryWhen()` decider says no.
+ * row (per chunk for `bulk`), waiting `backoff()` seconds in between. An
+ * exception that implements {@see NotRetryable} is never retried; for every
+ * other one a `retryWhen()` decider decides (default: retry).
  */
 final class Handle
 {
@@ -74,11 +75,11 @@ final class Handle
      */
     public function backoff(int|array $seconds): static
     {
-        foreach ((array) $seconds as $value) {
-            if ($value < 0) {
-                throw new InvalidArgumentException('AiGenerator: Handle::backoff() expects non-negative integer seconds.');
-            }
-        }
+        RetryPolicy::assertValidBackoff(
+            $seconds,
+            'AiGenerator: Handle::backoff() expects non-negative integer seconds.',
+            'AiGenerator: Handle::backoff() needs at least one value.',
+        );
 
         $this->backoff = $seconds;
 
@@ -86,8 +87,9 @@ final class Handle
     }
 
     /**
-     * Replace the default retry rule (retry unless NotRetryable). A Closure runs
-     * inline only; runQueued() needs a class implementing {@see RetryDecider}.
+     * Decide whether an exception that is not {@see NotRetryable} is retried
+     * (default: always). NotRetryable still vetoes. A Closure runs inline only;
+     * runQueued() needs a class implementing {@see RetryDecider}.
      *
      * @param  class-string<RetryDecider>|(Closure(Throwable): bool)  $decide
      */
