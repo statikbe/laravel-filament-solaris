@@ -104,6 +104,49 @@ it('reduces models nested inside any object to morph references', function (Clos
     'stdClass' => [fn (Model $m) => (object) ['item' => $m]],
 ]);
 
+it('stores null and reports a value that references itself', function (Closure $make) {
+    Exceptions::fake();
+
+    $result = ResultValue::fromReturn(4, 'k', $make());
+
+    expect($result->value)->toBeNull()
+        ->and($result->index)->toBe(4)
+        ->and($result->key)->toBe('k')
+        ->and($result->subject)->toBeNull();
+    Exceptions::assertReported(InvalidArgumentException::class);
+})->with([
+    'self-referencing stdClass' => [function () {
+        $a = new stdClass;
+        $a->self = $a;
+
+        return $a;
+    }],
+    'jsonSerialize returning $this' => [fn () => new class implements JsonSerializable
+    {
+        public function jsonSerialize(): mixed
+        {
+            return $this;
+        }
+    }],
+    'toArray returning $this' => [fn () => new class implements Arrayable
+    {
+        public function toArray(): mixed
+        {
+            return $this;
+        }
+    }],
+]);
+
+it('formats a plain DateTime as an ATOM string', function () {
+    $date = new DateTimeImmutable('2026-12-01 10:30:00', new DateTimeZone('UTC'));
+
+    expect(ResultValue::fromReturn(0, null, ['at' => $date])->value)->toBe(['at' => '2026-12-01T10:30:00+00:00']);
+});
+
+it('stores an empty plain object as an empty array', function () {
+    expect(ResultValue::fromReturn(0, null, new stdClass)->value)->toBe([]);
+});
+
 it('casts stringables to strings', function () {
     expect(ResultValue::fromReturn(0, null, ['s' => str('hi'), 'list' => [1]])->value)
         ->toBe(['s' => 'hi', 'list' => [1]]);
