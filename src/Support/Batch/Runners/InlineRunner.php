@@ -10,11 +10,13 @@ use LogicException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\HookError;
@@ -22,6 +24,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
+use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
 
 /**
  * Runs the records loop in-process and returns a {@see BatchSummary}: drive the
@@ -173,7 +176,27 @@ final class InlineRunner
             );
         }
 
-        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers, $collector->hookErrors());
+        [$results, $resultsTruncated] = $this->summaryResults($collector, $run);
+
+        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers, $collector->hookErrors(), $results, $resultsTruncated);
+    }
+
+    /**
+     * The summary's collected results (spec 56): none when nothing was collected
+     * (collection off — the results table is never queried), the stored rows for
+     * a tracked run, the in-memory ones for an untracked run.
+     *
+     * @return array{0: array<int, SolarisBatchResult|CollectedResult>, 1: bool}
+     */
+    private function summaryResults(InMemoryBatchSink $collector, ?SolarisBatchRun $run): array
+    {
+        $collected = $collector->results();
+
+        return match (true) {
+            $collected === [] => [[], false],
+            $run !== null => SummaryResults::fromTable($run->id),
+            default => SummaryResults::fromMemory($collected),
+        };
     }
 
     /**
@@ -184,6 +207,7 @@ final class InlineRunner
      * @param  array<string, mixed>  $userInput
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<int, HookError>  $hookErrors
+     * @param  array<int, SolarisBatchResult|CollectedResult>  $results
      */
     public function finalize(
         string $actionName,
@@ -194,6 +218,8 @@ final class InlineRunner
         ?SolarisBatchRun $run,
         array $completionHandlers,
         array $hookErrors = [],
+        array $results = [],
+        bool $resultsTruncated = false,
     ): BatchSummary {
         if ($failures !== [] || $hookErrors !== []) {
             $this->reportFailures($actionName, $failures, $hookErrors);
@@ -209,6 +235,8 @@ final class InlineRunner
             queued: false,
             userInput: $userInput,
             hookErrors: count($hookErrors),
+            results: $results,
+            resultsTruncated: $resultsTruncated,
         );
 
         (new CompletionHandlerRunner)->run($completionHandlers, $summary);

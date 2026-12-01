@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 
 /**
@@ -13,11 +14,18 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
  *
  * `hookErrors` counts afterWritten / afterChunkWritten hook throws; those rows are
  * already in `succeeded`, so `total()` does not add them.
+ *
+ * `results` (spec 56) holds the first `batch_tracking.results.summary_limit`
+ * collected results ordered by index — SolarisBatchResult models (subject
+ * eager-loaded) for a tracked / queued run, CollectedResult value objects for an
+ * untracked inline run; empty when collection is off. `resultsTruncated` says
+ * more exist (query SolarisBatchRun::results() for all of them).
  */
 final readonly class BatchSummary
 {
     /**
      * @param  array<string, mixed>  $userInput
+     * @param  array<int, SolarisBatchResult|CollectedResult>  $results  the first `summary_limit` collected results, by index
      */
     public function __construct(
         public string $actionName,
@@ -29,6 +37,8 @@ final readonly class BatchSummary
         public bool $queued,
         public array $userInput = [],
         public int $hookErrors = 0,
+        public array $results = [],
+        public bool $resultsTruncated = false,
     ) {}
 
     public function total(): int

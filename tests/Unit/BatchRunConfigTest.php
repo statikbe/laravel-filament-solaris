@@ -148,3 +148,24 @@ it('carries the AI retry settings (default off) through serialize(), and an olde
         ->and($old->aiRetries)->toBe(0)
         ->and($old->aiBackoff)->toBe([5, 30, 120]);
 });
+
+it('carries collectResults (default off) through serialize(), and an older payload restores it off', function () {
+    $args = [
+        'actionName' => 'a', 'modelClass' => null, 'onlyColumns' => [], 'exceptColumns' => [],
+        'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => 'create',
+        'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
+        'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+    ];
+
+    $default = new BatchRunConfig(...$args);
+    $set = unserialize(serialize(new BatchRunConfig(...$args, collectResults: true)));
+
+    $properties = get_object_vars($set);
+    unset($properties['collectResults']);
+    $body = implode('', array_map(fn (string $name): string => serialize($name).serialize($properties[$name]), array_keys($properties)));
+    $old = unserialize('O:'.strlen(BatchRunConfig::class).':"'.BatchRunConfig::class.'":'.count($properties).':{'.$body.'}');
+
+    expect($default->collectResults)->toBeFalse()
+        ->and($set->collectResults)->toBeTrue()
+        ->and($old->collectResults)->toBeFalse();
+});

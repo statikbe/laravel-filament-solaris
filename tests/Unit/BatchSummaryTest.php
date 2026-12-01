@@ -2,6 +2,7 @@
 
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
 
 it('exposes completion counts, status and path flag', function () {
     $s = new BatchSummary(
@@ -38,4 +39,38 @@ it('defaults hookErrors to zero', function () {
     );
 
     expect($s->hookErrors)->toBe(0);
+});
+
+it('defaults the collected results to empty and not truncated', function () {
+    $s = new BatchSummary(
+        actionName: 'demo',
+        runId: null,
+        succeeded: 1,
+        failed: 0,
+        discarded: 0,
+        status: BatchRunStatus::Completed,
+        queued: false,
+    );
+
+    expect($s->results)->toBe([])
+        ->and($s->resultsTruncated)->toBeFalse();
+});
+
+it('carries collected results and the truncated flag', function () {
+    $result = new CollectedResult(0, 'k:0', ['ok' => true], null);
+
+    $s = new BatchSummary(
+        actionName: 'demo',
+        runId: null,
+        succeeded: 1,
+        failed: 0,
+        discarded: 0,
+        status: BatchRunStatus::Completed,
+        queued: false,
+        results: [$result],
+        resultsTruncated: true,
+    );
+
+    expect($s->results)->toBe([$result])
+        ->and($s->resultsTruncated)->toBeTrue();
 });

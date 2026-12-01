@@ -43,6 +43,9 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * `handlerTries` / `handlerBackoff` / `handlerRetryWhen` (spec 55) are the Handle's
  * retry settings; the decider travels as a RetryDecider class-string only (a
  * closure is rejected at dispatch). An older payload restores one attempt.
+ *
+ * `collectResults` (spec 56) turns result collection on for the worker's
+ * terminal (write or Handle); an older payload restores it off.
  */
 final readonly class BatchRunConfig
 {
@@ -98,6 +101,7 @@ final readonly class BatchRunConfig
         public int $handlerTries = 1,
         public int|array $handlerBackoff = [5, 30, 120],
         public ?string $handlerRetryWhen = null,
+        public bool $collectResults = false,
     ) {}
 
     /**

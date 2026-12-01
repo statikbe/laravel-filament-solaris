@@ -54,6 +54,8 @@ class SolarisBatchRun extends Model
      * single source of truth for run creation, shared by the inline (AiGenerator)
      * and queued (HasQueuedExecution) paths — each resolves the scalars itself
      * (total is null when the count is unknown until the model answers).
+     * `collect_results` in meta tells FinalizeRun whether to read the run's
+     * collected results (spec 56) — false leaves the results table untouched.
      *
      * @param  array<string, mixed>  $userInput
      * @param  array<int, class-string>  $completionHandlers
@@ -66,6 +68,7 @@ class SolarisBatchRun extends Model
         array $userInput,
         array $completionHandlers,
         bool $attachFailureReport,
+        bool $collectResults = false,
     ): self {
         $run = self::create([
             'action_name' => $actionName,
@@ -77,6 +80,8 @@ class SolarisBatchRun extends Model
                 'userInput' => $userInput,
                 'completionHandlers' => $completionHandlers,
                 'attach_failure_report' => $attachFailureReport,
+                // Only when on: an absent key (also every run from before spec 56) means off.
+                ...($collectResults ? ['collect_results' => true] : []),
             ],
             'started_at' => now(),
         ]);

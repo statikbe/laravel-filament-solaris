@@ -707,6 +707,7 @@ class AiGenerator
             handlerTries: $handle?->getTries() ?? 1,
             handlerBackoff: $handle?->getBackoff() ?? [5, 30, 120],
             handlerRetryWhen: $retryWhen,
+            collectResults: $this->collectsResults(),
         );
     }
 
@@ -1113,7 +1114,14 @@ class AiGenerator
             userInput: $this->resolveUserInput(),
             completionHandlers: $this->completionHandlers(),
             attachFailureReport: $this->attachesFailureReport(),
+            collectResults: $this->collectsResults(),
         );
+    }
+
+    /** Whether the destination collects results (spec 56); off without a destination. */
+    protected function collectsResults(): bool
+    {
+        return $this->destination?->collectsResults() ?? false;
     }
 
     /**

@@ -67,6 +67,10 @@ use Throwable;
  * marker is set just before the first write, and a re-run that finds it fails
  * instead of writing twice.
  *
+ * With `collectResults` (spec 56) the terminal collects one result per accepted
+ * row, keyed "{runId}:{index}" on the run-wide index; the DatabaseBatchSink stores
+ * them. Off (also for an older payload), the results table is never touched.
+ *
  * A job that throws inside handle() records its rows as failed before rethrowing:
  * Laravel's batch bookkeeping (which may run FinalizeRun) runs before failed().
  */
@@ -529,7 +533,8 @@ class ProcessChunkJob implements ShouldQueue
 
         $handle = ($this->config->handlerPerChunk ? Handle::bulk($handler) : Handle::using($handler))
             ->tries($this->config->handlerTries)
-            ->backoff($this->config->handlerBackoff);
+            ->backoff($this->config->handlerBackoff)
+            ->collectResults($this->config->collectResults);
 
         if ($this->config->handlerRetryWhen !== null) {
             $handle->retryWhen($this->config->handlerRetryWhen);
@@ -559,6 +564,8 @@ class ProcessChunkJob implements ShouldQueue
             $this->config->sanitizers,
             $this->config->afterWritten,
             $this->config->afterChunkWritten,
+            $this->config->collectResults,
+            $this->config->runId,
         );
     }
 
