@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Exceptions;
 use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
 use Statikbe\FilamentSolaris\Support\Batch\ResultValue;
@@ -71,4 +73,59 @@ it('stores null and reports when the value cannot be encoded', function (Closure
     'nested closure' => [fn () => ['a' => fn () => 'x'], InvalidArgumentException::class],
     'resource' => [fn () => fopen('php://memory', 'r'), JsonException::class],
     'invalid utf8' => [fn () => "\xB1\x31", JsonException::class],
+]);
+
+it('reduces models nested inside any object to morph references', function (Closure $wrap) {
+    $model = (new SeedCategory)->forceFill(['id' => 5, 'name' => 'secret']);
+
+    $result = ResultValue::fromReturn(0, null, $wrap($model));
+
+    expect($result->value)->toBe(['item' => ['type' => $model->getMorphClass(), 'id' => '5']])
+        ->and(json_encode($result->value))->not->toContain('secret');
+})->with([
+    'JsonSerializable' => [fn (Model $m) => new class($m) implements JsonSerializable
+    {
+        public function __construct(private Model $m) {}
+
+        public function jsonSerialize(): array
+        {
+            return ['item' => $this->m];
+        }
+    }],
+    'Arrayable' => [fn (Model $m) => new class($m) implements Arrayable
+    {
+        public function __construct(private Model $m) {}
+
+        public function toArray(): array
+        {
+            return ['item' => $this->m];
+        }
+    }],
+    'stdClass' => [fn (Model $m) => (object) ['item' => $m]],
+]);
+
+it('casts stringables to strings', function () {
+    expect(ResultValue::fromReturn(0, null, ['s' => str('hi'), 'list' => [1]])->value)
+        ->toBe(['s' => 'hi', 'list' => [1]]);
+});
+
+it('drops the subject of an unsaved model and nests it with a null id', function () {
+    $unsaved = new SeedCategory(['name' => 'secret']);
+
+    expect(ResultValue::fromModel(0, null, $unsaved)->subject)->toBeNull()
+        ->and(ResultValue::fromReturn(0, null, $unsaved)->subject)->toBeNull()
+        ->and(ResultValue::fromReturn(0, null, ['m' => $unsaved])->value)
+        ->toBe(['m' => ['type' => $unsaved->getMorphClass(), 'id' => null]]);
+});
+
+it('round-trips falsy, unicode and float values without turning them into null', function (mixed $value) {
+    expect(ResultValue::fromReturn(0, null, $value)->value)->toBe($value);
+})->with([
+    'false' => [false],
+    'zero' => [0],
+    'empty string' => [''],
+    'empty array' => [[]],
+    'zero float' => [0.0],
+    'float' => [3.14],
+    'unicode' => ['héllo — 日本語 🚀'],
 ]);

@@ -97,7 +97,7 @@ final class DatabaseBatchSink implements BatchSink
                 'batch_run_id' => $this->runId,
                 'index' => $result->index,
                 'key' => $result->key,
-                'value' => $result->value === null ? null : json_encode($result->value, JSON_THROW_ON_ERROR),
+                'value' => $result->value === null ? null : json_encode($result->value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
                 'subject_type' => $result->subject?->getMorphClass(),
                 'subject_id' => $result->subject === null ? null : (string) $result->subject->getKey(),
                 'created_at' => $now,

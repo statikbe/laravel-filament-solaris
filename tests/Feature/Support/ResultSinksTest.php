@@ -144,6 +144,35 @@ it('reports a failed results insert without failing the outcome', function () {
         ->and($run->failures()->count())->toBe(1);
 });
 
+it('stores falsy values as json, not null', function () {
+    $run = resultsSinkRun();
+
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(4, [], results: [
+        ResultValue::fromReturn(0, null, false),
+        ResultValue::fromReturn(1, null, 0),
+        ResultValue::fromReturn(2, null, ''),
+        ResultValue::fromReturn(3, null, []),
+    ]));
+
+    $rows = SolarisBatchResult::query()->orderBy('index')->get();
+
+    expect($rows->map(fn (SolarisBatchResult $row) => $row->getRawOriginal('value'))->all())->toBe(['false', '0', '""', '[]'])
+        ->and($rows->pluck('value')->all())->toBe([false, 0, '', []]);
+});
+
+it('stores an unsaved model without a subject', function () {
+    $run = resultsSinkRun();
+
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(1, [], results: [
+        ResultValue::fromModel(0, null, new SeedCategory(['name' => 'x'])),
+    ]));
+
+    $row = SolarisBatchResult::query()->sole();
+
+    expect($row->subject_type)->toBeNull()
+        ->and($row->subject_id)->toBeNull();
+});
+
 it('forwards results through the composite sink', function () {
     $run = resultsSinkRun();
     $memory = new InMemoryBatchSink;
