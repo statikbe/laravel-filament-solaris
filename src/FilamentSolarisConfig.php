@@ -311,6 +311,11 @@ class FilamentSolarisConfig
         return (int) $this->resolveConfig('batch_tracking.queue.throttle_window', 1440);
     }
 
+    public function getRetryMaxWaitSeconds(): int
+    {
+        return (int) $this->resolveConfig('batch_tracking.retries.max_wait', 60);
+    }
+
     public function getBatchLiveUpdatesPollInterval(): string
     {
         return (string) $this->resolveConfig('batch_tracking.live_updates.poll_interval', '3s');

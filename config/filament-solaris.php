@@ -237,6 +237,9 @@ return [
             'connection' => null, // queue connection; null = app default
             'throttle_window' => 1440, // minutes a throttled job may be retried (also the TTL of the re-run markers); stretched per run to cover its size
         ],
+        'retries' => [
+            'max_wait' => 60, // seconds; upper bound for any single retry wait (backoff or Retry-After)
+        ],
         'live_updates' => [
             'poll_interval' => '3s',
             'broadcast' => null, // null = auto (on when broadcasting.default !== 'null'); or true/false
