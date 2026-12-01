@@ -32,6 +32,9 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *
  * `throttleWindowMinutes` (spec 54) is the throttled run's retry window, fixed at
  * dispatch and stretched to cover the run's size; null falls back to config.
+ *
+ * `actionClass` (spec 55) is the generator's source class, reported on the
+ * worker's usage events; null (an older payload) falls back to ProcessChunkJob.
  */
 final readonly class BatchRunConfig
 {
@@ -46,6 +49,7 @@ final readonly class BatchRunConfig
      * @param  class-string<RowHandler>|class-string<ChunkHandler>|null  $handler
      * @param  array<string, Type>|null  $customSchema
      * @param  array<string, mixed>  $userInput
+     * @param  class-string|null  $actionClass
      */
     public function __construct(
         public string $actionName,
@@ -77,6 +81,7 @@ final readonly class BatchRunConfig
         public ?int $throttlePerMinute = null,
         public string $throttleKey = 'solaris',
         public ?int $throttleWindowMinutes = null,
+        public ?string $actionClass = null,
     ) {}
 
     /**

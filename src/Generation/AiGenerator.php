@@ -21,12 +21,11 @@ use LogicException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
-use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
-use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
+use Statikbe\FilamentSolaris\Support\Batch\AgentCaller;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
@@ -695,6 +694,7 @@ class AiGenerator
             throttlePerMinute: $throttle['perMinute'] ?? null,
             throttleKey: $throttle['key'] ?? 'solaris',
             throttleWindowMinutes: $throttle === null ? null : $this->throttleWindowMinutes($jobCount, $throttle['perMinute']),
+            actionClass: $this->sourceClass,
         );
     }
 
@@ -1234,52 +1234,18 @@ class AiGenerator
      */
     protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null): StructuredAgentResponse
     {
-        $user = $this->hasUser ? $this->user : auth()->user();
-        $provider = $this->resolveProvider();
-        $model = $this->resolveModel();
-        $startedAt = microtime(true);
-
-        try {
-            /** @var StructuredAgentResponse $response */
-            $response = $agent->prompt($prompt, $attachments ?? $this->attachments, $provider, $model, $this->resolveTimeout());
-        } catch (\Throwable $original) {
-            $durationMs = (int) ((microtime(true) - $startedAt) * 1000);
-
-            $e = $original instanceof AiException
-                ? $original
-                : new AiException($original->getMessage(), (int) $original->getCode(), $original);
-
-            SolarisResponseFailed::dispatch(
-                $this->sourceName,
-                $this->sourceClass,
-                $e,
-                $provider,
-                $model,
-                $durationMs,
-                $user,
-                $this->livewire,
-            );
-
-            throw $e;
-        }
-
-        $durationMs = (int) ((microtime(true) - $startedAt) * 1000);
-        $usage = $response->usage;
-
-        SolarisResponseReceived::dispatch(
+        return AgentCaller::call(
+            $agent,
+            $prompt,
+            $attachments ?? $this->attachments,
+            $this->resolveProvider(),
+            $this->resolveModel(),
+            $this->resolveTimeout(),
             $this->sourceName,
             $this->sourceClass,
-            $usage,
-            $provider,
-            $model,
-            $durationMs,
-            $user,
+            $this->hasUser ? $this->user : auth()->user(),
             $this->livewire,
         );
-
-        SolarisPromptLogger::logUsage($this->sourceName, $usage, $provider, $model, $durationMs);
-
-        return $response;
     }
 
     /**

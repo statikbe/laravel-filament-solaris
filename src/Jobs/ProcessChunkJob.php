@@ -6,6 +6,7 @@ use Closure;
 use DateTimeInterface;
 use Illuminate\Bus\Batchable;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -17,11 +18,15 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
+use Laravel\Ai\Responses\StructuredAgentResponse;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\Handle;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\Batch\AgentCaller;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
@@ -320,9 +325,9 @@ class ProcessChunkJob implements ShouldQueue
             ->withTopP($this->config->topP);
 
         try {
-            $response = $agent->prompt($this->prompt, $this->rehydrateAttachments(), $this->config->provider, $this->config->model, $this->config->timeout);
-        } catch (\Throwable $e) {
-            throw new BatchGenerationException($e->getMessage());
+            $response = $this->callAgent($agent, $this->rehydrateAttachments());
+        } catch (AiException $e) {
+            throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
         }
 
         $this->markWritingStarted();
@@ -363,11 +368,40 @@ class ProcessChunkJob implements ShouldQueue
             ->withMaxSteps($this->config->maxSteps)
             ->withTopP($this->config->topP);
 
-        $response = $agent->prompt($this->prompt, $files, $this->config->provider, $this->config->model, $this->config->timeout)->toArray();
+        $response = $this->callAgent($agent, $files)->toArray();
 
         $this->markWritingStarted();
 
         return $response;
+    }
+
+    /**
+     * The AI call with usage events (spec 55): action name/class from the config,
+     * the user from the run row, no Livewire component. Throws AiException.
+     *
+     * @param  array<int, File>  $files
+     */
+    private function callAgent(SolarisAgent $agent, array $files): StructuredAgentResponse
+    {
+        return AgentCaller::call(
+            $agent,
+            $this->prompt,
+            $files,
+            $this->config->provider,
+            $this->config->model,
+            $this->config->timeout,
+            $this->config->actionName,
+            $this->config->actionClass ?? self::class,
+            $this->runUser(),
+            null,
+        );
+    }
+
+    private function runUser(): ?Authenticatable
+    {
+        $user = SolarisBatchRun::find($this->config->runId)?->getUser();
+
+        return $user instanceof Authenticatable ? $user : null;
     }
 
     private function isThrottled(): bool
