@@ -1,8 +1,12 @@
 <?php
 
+use Illuminate\Database\ClassMorphViolationException;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
@@ -15,6 +19,7 @@ use Statikbe\FilamentSolaris\Support\Batch\ResultValue;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
+use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\UuidSubject;
 
@@ -41,6 +46,8 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    Relation::requireMorphMap(false);
+    Relation::morphMap([], false);
     Schema::dropIfExists('seed_categories');
     Schema::dropIfExists('uuid_subjects');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -183,4 +190,73 @@ it('forwards results through the composite sink', function () {
 
     expect($memory->results())->toBe([$result])
         ->and($run->results()->count())->toBe(1);
+});
+
+it('isolates a failed results insert in a savepoint so the outer transaction keeps working', function () {
+    $run = resultsSinkRun();
+    Schema::drop(FilamentSolaris::config()->getBatchResultsTable());
+    Exceptions::fake();
+    $rolledBack = [];
+    Event::listen(TransactionRolledBack::class, function (TransactionRolledBack $event) use (&$rolledBack) {
+        $rolledBack[] = $event->connection->transactionLevel();
+    });
+
+    DB::transaction(function () use ($run) {
+        (new DatabaseBatchSink($run->id))->record(new BatchOutcome(1, [], results: [
+            ResultValue::fromReturn(0, null, 'x'),
+        ]));
+
+        // The outer transaction is still usable after the caught failure.
+        SolarisBatchRun::query()->whereKey($run->id)->update(['action_name' => 'after']);
+    });
+
+    Exceptions::assertReported(QueryException::class);
+    // Only the inner savepoint was rolled back (back to level 1), never the outer transaction.
+    expect($rolledBack)->toBe([1])
+        ->and(DB::transactionLevel())->toBe(0)
+        ->and($run->refresh()->action_name)->toBe('after')
+        ->and($run->succeeded)->toBe(1);
+});
+
+it('isolates a failed summary read in a savepoint so the outer transaction keeps working', function () {
+    $run = resultsSinkRun();
+    Schema::drop(FilamentSolaris::config()->getBatchResultsTable());
+    Exceptions::fake();
+    $rolledBack = [];
+    Event::listen(TransactionRolledBack::class, function (TransactionRolledBack $event) use (&$rolledBack) {
+        $rolledBack[] = $event->connection->transactionLevel();
+    });
+    $fallback = [ResultValue::fromReturn(0, null, 'mem')];
+
+    $read = DB::transaction(function () use ($run, $fallback) {
+        $read = SummaryResults::fromTable($run->id, $fallback);
+        SolarisBatchRun::query()->whereKey($run->id)->update(['action_name' => 'after']);
+
+        return $read;
+    });
+
+    Exceptions::assertReported(QueryException::class);
+    expect($read)->toBe([$fallback, false])
+        ->and($rolledBack)->toBe([1])
+        ->and(DB::transactionLevel())->toBe(0)
+        ->and($run->refresh()->action_name)->toBe('after');
+});
+
+it('skips and reports a result whose subject is not in an enforced morph map, storing the others', function () {
+    $run = resultsSinkRun();
+    $mapped = SeedCategory::create(['name' => 'mapped']);
+    $unmapped = UuidSubject::create(['name' => 'unmapped']);
+    Relation::enforceMorphMap(['seed_category' => SeedCategory::class]);
+    Exceptions::fake();
+
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(2, [], results: [
+        ResultValue::fromModel(0, null, $mapped),
+        ResultValue::fromModel(1, null, $unmapped),
+    ]));
+
+    Exceptions::assertReported(ClassMorphViolationException::class);
+    $row = SolarisBatchResult::query()->sole();
+    expect($row->index)->toBe(0)
+        ->and($row->subject_type)->toBe('seed_category')
+        ->and($row->subject->is($mapped))->toBeTrue();
 });

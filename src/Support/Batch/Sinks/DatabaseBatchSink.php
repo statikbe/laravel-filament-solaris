@@ -86,23 +86,43 @@ final class DatabaseBatchSink implements BatchSink
     }
 
     /**
-     * A failure to store results is reported and never fails the rows they belong to.
+     * A failure to store results is reported and never fails the rows they belong
+     * to. Each row is built on its own, so a result that can't be encoded (an
+     * unmapped subject under an enforced morph map, an unencodable value) is
+     * reported and skipped while the others are stored. The insert runs in its own
+     * (nested) transaction — a SAVEPOINT when the job already runs inside one, as
+     * on the sync queue — so a failed insert doesn't abort the outer transaction
+     * on Postgres.
      *
      * @param  array<int, CollectedResult>  $results
      */
     private function storeResults(array $results, CarbonInterface $now): void
     {
+        $rows = [];
+        foreach ($results as $result) {
+            try {
+                $rows[] = [
+                    'batch_run_id' => $this->runId,
+                    'index' => $result->index,
+                    'key' => $result->key,
+                    'value' => $result->value === null ? null : json_encode($result->value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
+                    'subject_type' => $result->subject?->getMorphClass(),
+                    'subject_id' => $result->subject === null ? null : (string) $result->subject->getKey(),
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        if ($rows === []) {
+            return;
+        }
+
         try {
-            SolarisBatchResult::query()->insert(array_map(fn (CollectedResult $result): array => [
-                'batch_run_id' => $this->runId,
-                'index' => $result->index,
-                'key' => $result->key,
-                'value' => $result->value === null ? null : json_encode($result->value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
-                'subject_type' => $result->subject?->getMorphClass(),
-                'subject_id' => $result->subject === null ? null : (string) $result->subject->getKey(),
-                'created_at' => $now,
-                'updated_at' => $now,
-            ], $results));
+            $model = new SolarisBatchResult;
+            $model->getConnection()->transaction(fn () => $model->newQuery()->insert($rows));
         } catch (Throwable $e) {
             report($e);
         }

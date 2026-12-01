@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 use Closure;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
+use Stringable;
 use Throwable;
 
 /**
@@ -16,7 +17,7 @@ use Throwable;
 final class CompletionMessageResolver
 {
     /**
-     * A non-empty string becomes the summary's message; null / '' (or no message
+     * A non-empty string (or Stringable) becomes the summary's message; null / '' (or no message
      * configured) keeps the default title. A throwing message is report()-ed and
      * the default title is kept — the run itself has already finished.
      *
@@ -36,6 +37,10 @@ final class CompletionMessageResolver
             report($e);
 
             return $summary;
+        }
+
+        if ($text instanceof Stringable) {
+            $text = (string) $text;
         }
 
         return is_string($text) && $text !== '' ? $summary->withMessage($text) : $summary;

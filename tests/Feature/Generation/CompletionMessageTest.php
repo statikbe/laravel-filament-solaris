@@ -131,6 +131,15 @@ it('keeps the default title when the message is null or empty', function (?strin
     'empty' => [''],
 ]);
 
+it('uses a Stringable returned by the message as the title', function () {
+    $summary = messageGenerator()->runInline(Inline::make()
+        ->onCompletion([RecordingHandler::class])
+        ->completionMessage(fn () => str('done')->upper()));
+
+    expect($summary->message)->toBe('DONE')
+        ->and(RecordingHandler::$received[0]->message)->toBe('DONE');
+});
+
 it('has no message without completionMessage()', function () {
     $summary = messageGenerator()->runInline(Inline::make()->onCompletion([RecordingHandler::class]));
 

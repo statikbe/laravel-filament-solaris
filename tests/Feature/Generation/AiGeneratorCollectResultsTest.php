@@ -275,6 +275,26 @@ it('spreads a bulk list in row order so each row gets its own model', function (
         ->toBe([[0, 'ok-r0'], [1, 'ok-r1'], [2, 'ok-r2']]);
 });
 
+it('spreads a bulk Collection in row order so each row gets its own model', function () {
+    handlerCollector(Handle::bulk(fn (array $rows) => collect($rows)->map(
+        fn (RowResult $row): SeedCategory => SeedCategory::create(['name' => $row->output['verdict']]),
+    ))->collectResults())->runInline(Inline::make()->track());
+
+    expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->subject->name], storedResults()))
+        ->toBe([[0, 'ok-r0'], [1, 'ok-r1'], [2, 'ok-r2']]);
+});
+
+it('spreads a bulk Collection keyed by index', function () {
+    handlerCollector(Handle::bulk(fn (array $rows) => collect($rows)
+        ->keyBy(fn (RowResult $row): int => $row->index)
+        ->map(fn (RowResult $row): string => 'for-'.$row->index)
+        ->reverse(),
+    )->collectResults())->runInline(Inline::make()->track());
+
+    expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->value], storedResults()))
+        ->toBe([[0, 'for-0'], [1, 'for-1'], [2, 'for-2']]);
+});
+
 it('spreads a bulk array keyed by index, a missing row getting an empty result', function () {
     // perCall(2): the second chunk holds index 2 only; the first chunk answers for index 1 only.
     handlerCollector(Handle::bulk(function (array $rows): array {

@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Enumerable;
 use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
@@ -143,13 +144,18 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
      * key is missing getting an empty result. Anything else — a scalar, a list
      * whose keys aren't all row indexes, unknown keys — goes whole onto the
      * first row and the other rows get empty results. An empty result is a
-     * null return (no value, no subject).
+     * null return (no value, no subject). A returned Collection (any
+     * {@see Enumerable}) is treated as its array; a bare Arrayable is not.
      *
      * @param  array<int, RowResult>  $rows
      * @return array<int, mixed> one return per row, by position
      */
     private function spreadChunkReturn(array $rows, mixed $returned): array
     {
+        if ($returned instanceof Enumerable) {
+            $returned = $returned->all();
+        }
+
         if (is_array($returned) && array_is_list($returned) && count($returned) === count($rows)) {
             return $returned;
         }

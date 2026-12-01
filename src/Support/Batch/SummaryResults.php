@@ -31,14 +31,18 @@ final class SummaryResults
         $limit = self::limit();
 
         try {
-            $results = SolarisBatchResult::query()
+            // Its own (nested) transaction: a SAVEPOINT when the caller is already
+            // inside one (the sync queue runs FinalizeRun inside Batch::add's), so a
+            // failed read doesn't abort that outer transaction on Postgres.
+            $model = new SolarisBatchResult;
+            $results = $model->getConnection()->transaction(fn (): array => $model->newQuery()
                 ->where('batch_run_id', $runId)
                 ->orderBy('index')
                 ->orderBy('id')
                 ->limit($limit + 1)
                 ->with('subject')
                 ->get()
-                ->all();
+                ->all());
         } catch (Throwable $e) {
             report($e);
 
