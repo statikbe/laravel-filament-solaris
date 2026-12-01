@@ -239,7 +239,7 @@ return [
             'throttle_window' => 1440, // minutes a throttled job may be retried (also the TTL of the re-run markers); stretched per run to cover its size
         ],
         'results' => [
-            'summary_limit' => 100, // max collected results handed to a completion handler's summary
+            'summary_limit' => 100, // max collected results handed to the summary (completion handlers and the completion message)
         ],
         'retries' => [
             'max_wait' => 60, // seconds; upper bound for any single retry wait (backoff or Retry-After)

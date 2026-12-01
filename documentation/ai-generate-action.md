@@ -382,7 +382,8 @@ AiGenerateAction::make('importProposals')
 
 - `->collectResults(bool $collect = true)` applies to `->createRecords()` / `->updateRecords()` and the per-row / per-chunk handlers. It is ignored on the single-call path. Turning it on needs the `solaris_batch_results` migration.
 - `->completionMessage(class-string<CompletionMessage>|Closure $message)` sets the completion notification title, for example "8 proposals created" instead of "8 succeeded". The Closure is evaluated with Filament injection (`$summary`, `$results`, `$userInput`) and works inline only: a `->queued()` action with a Closure fails at run time with the generator's `RuntimeException`, so use a class there. A class-string is validated at the setter (`InvalidArgumentException`).
-- Returning `null`, `''` or a non-string keeps the default title; a throw is reported and the default is used.
+- The message replaces the whole title, also for a run with failures (danger colour), where the default reads "The batch run failed — X of Y records were not processed.". Check `$summary->failed` / `$summary->status` and mention failures in your message when they matter, or return `null` to keep the default for that outcome. See [AiGenerator: Completion message](ai-generator.md#completion-message-completionmessage).
+- A `Stringable` is cast to a string. Returning `null`, `''` or another non-string keeps the default title; a throw is reported and the default is used.
 
 ### Large imports — `->queued()`
 

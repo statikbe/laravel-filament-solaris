@@ -469,11 +469,11 @@ Results live in `solaris_batch_results` (`batch_tracking.database.tables.results
 2. Otherwise, if every key is one of the chunk rows' `index` values, or every key is one of the rows' `key` values: matched **by key**; a row without an entry gets an empty result.
 3. Otherwise the whole value goes on the **first row** and the others get empty results. Unknown or extra keys land here too.
 
-Each spread item is treated like a per-row return (a `Model` becomes the `subject`, anything else the `value`). A Laravel `Collection` is not a plain array and is not spread: call `->all()` first.
+Each spread item is treated like a per-row return (a `Model` becomes the `subject`, anything else the `value`). A returned `Collection` (any `Enumerable`) is spread like its array, so `collect($rows)->map(...)` works as is. Other `Arrayable` objects are not converted and go whole on the first row.
 
 **The summary.** `$summary->results` holds the first `batch_tracking.results.summary_limit` results (default 100) ordered by `index`, and `resultsTruncated` is set when there are more. Tracked and queued runs give `SolarisBatchResult` models with `subject` eager-loaded. An untracked inline run has no run row, so it keeps the results in memory and returns `CollectedResult` value objects (`index`, `key`, `value`, `subject`). Queued runs fill them in `FinalizeRun`. If reading the results table fails (for example collection is on but the migration was not run), the error is reported and the run still completes: a queued run gets empty results, a tracked inline run falls back to the in-memory results.
 
-> **Postgres caveat:** a failed results insert inside a surrounding database transaction aborts that transaction. This can happen with the `sync` queue driver, where a batch runs inside `Batch::add()`'s transaction.
+> **Surrounding transactions:** with the `sync` queue driver a batch runs inside `Batch::add()`'s database transaction. On Postgres a failed statement aborts the whole transaction, even when the error is caught. The results insert and the summary read therefore each run in their own nested transaction (a `SAVEPOINT` when one is already open), so a failure there is rolled back to the savepoint and reported, and the surrounding transaction carries on.
 
 ### Completion message: `->completionMessage()`
 
@@ -481,6 +481,7 @@ By default the completion notification says "N succeeded". When your app knows m
 
 ```php
 $generator->runInline(Inline::make()->track()->completionMessage(
+    // The handler returns an array like ['needs_relation' => true], stored as the result's value.
     fn (BatchSummary $summary, array $results) => "{$summary->succeeded} proposals, ".
         collect($results)->filter(fn ($r) => $r->value['needs_relation'] ?? false)->count().' need a relation',
 ));
@@ -498,12 +499,21 @@ class ProposalsReadyMessage implements CompletionMessage
 
 - A class implementing `Contracts\CompletionMessage` works inline and queued (resolved from the container, on the worker for a queued run). A `Closure` works inline only: `runQueued()` throws a `RuntimeException` before dispatch.
 - It runs after the run, before the completion handlers, with the summary and `$summary->results` (empty unless you turned on `collectResults()`). A non-empty string becomes `BatchSummary::$message` and the notification **title**; the colour (success / warning / danger) and the failure-report actions are unchanged.
-- `null`, `''` or any non-string return means no custom message. A message that throws is `report()`-ed and the default title is used; so is a class that is missing on the worker.
+- The message replaces the **whole** title, for every outcome. The default title of a failed run reads "The batch run failed — X of Y records were not processed." (danger colour); your message replaces that too, so mention failures yourself when they matter:
+
+  ```php
+  fn (BatchSummary $summary) => $summary->failed > 0
+      ? "{$summary->succeeded} proposals created, {$summary->failed} failed"
+      : "{$summary->succeeded} proposals created"
+  ```
+
+  `$summary->status` (`BatchRunStatus`) and the `succeeded` / `failed` / `discarded` counts are all available. Return `null` to keep the default title for a given outcome.
+- A `Stringable` (such as `str('...')`) is cast to a string. `null`, `''` or any other non-string return means no custom message. A message that throws is `report()`-ed and the default title is used; so is a class that is missing on the worker.
 - On the queue the class name travels in the run's `meta`. The `meta` keys `collect_results` and `completionMessage` are written only when set (absent means off).
 
 ### Mistakes that throw
 
-All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler, closure `retryWhen`), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
+All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler, closure `retryWhen`, closure `completionMessage()`), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
 `Rows::generate()` below 1 and the `Handle::using()` / `Handle::bulk()` class validation, at the setter or construction itself):
 
 - `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.
@@ -516,7 +526,7 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `runQueued()` without a `Create` / `Update` / `Handle` destination.
 - `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
 - `completionMessage()` with a class that does not implement `CompletionMessage`; `runQueued()` with a closure `completionMessage()` (a `RuntimeException`).
-- `runQueued()` with a closure sanitizer, closure write hook, closure handler or closure `retryWhen` (a `RuntimeException`, not an `InvalidArgumentException`).
+- `runQueued()` with a closure sanitizer, closure write hook, closure handler, closure `retryWhen` or closure `completionMessage()` (a `RuntimeException`, not an `InvalidArgumentException`).
 - `perCall()` or `Rows::generate()` below 1.
 - `onePerCall()` after an explicit `perCall()`.
 
