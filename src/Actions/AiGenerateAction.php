@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Collection;
+use InvalidArgumentException;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
 use LogicException;
@@ -21,6 +22,7 @@ use Statikbe\FilamentSolaris\Concerns\HasUserInput;
 use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
 use Statikbe\FilamentSolaris\Contracts\AfterWritten;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
+use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
@@ -40,6 +42,7 @@ use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
+use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
@@ -119,6 +122,11 @@ class AiGenerateAction extends SolarisAction
     protected ?array $completionHandlers = null;
 
     protected bool|Closure|null $attachFailureReport = null;
+
+    protected bool $collectResults = false;
+
+    /** @var class-string<CompletionMessage>|Closure|null */
+    protected string|Closure|null $completionMessage = null;
 
     protected bool|Closure $liveBatchUpdates = false;
 
@@ -423,6 +431,83 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
+     * Collect one result per accepted row of a records run (spec 56): the
+     * created / updated record for ->createRecords() / ->updateRecords(), the
+     * return value (or returned model) for ->handleUsing() / ->handleChunkUsing().
+     * Read them on the summary (`$summary->results`) or via
+     * SolarisBatchRun::results(). Ignored on the single-call path.
+     */
+    public function collectResults(bool $collect = true): static
+    {
+        $this->collectResults = $collect;
+
+        return $this;
+    }
+
+    /**
+     * A custom completion-notification title (spec 56): a class implementing
+     * {@see CompletionMessage} (inline and queued), or a Closure evaluated with
+     * `$summary`, `$results` and `$userInput` (inline only — a queued run rejects
+     * it). Returning null / '' keeps the default title. Ignored on the
+     * single-call path.
+     *
+     * @param  class-string<CompletionMessage>|Closure  $message
+     */
+    public function completionMessage(string|Closure $message): static
+    {
+        if (is_string($message) && ! is_subclass_of($message, CompletionMessage::class)) {
+            throw new InvalidArgumentException('AiGenerateAction: ->completionMessage() expects a Closure or a class implementing '.CompletionMessage::class."; got {$message}.");
+        }
+
+        $this->completionMessage = $message;
+
+        return $this;
+    }
+
+    /**
+     * Pass ->collectResults() onto the run's destination.
+     *
+     * @template T of Create|Update|Handle
+     *
+     * @param  T  $destination
+     * @return T
+     */
+    protected function withResultCollection(Create|Update|Handle $destination): Create|Update|Handle
+    {
+        return $destination->collectResults($this->collectResults);
+    }
+
+    /**
+     * Pass ->completionMessage() onto the run options. A class-string travels as
+     * is; a Closure is wrapped for Filament DI, so on a queued run the generator's
+     * closure guard rejects it.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function applyCompletionMessage(Inline|Queued $options, array $userInput): void
+    {
+        $message = $this->completionMessage;
+
+        if ($message === null) {
+            return;
+        }
+
+        if (is_string($message)) {
+            $options->completionMessage($message);
+
+            return;
+        }
+
+        $options->completionMessage(fn (BatchSummary $summary, array $results): mixed => $this->evaluate($message, [
+            'summary' => $summary,
+            'results' => $results,
+            'userInput' => $userInput,
+        ], [
+            BatchSummary::class => $summary,
+        ]));
+    }
+
+    /**
      * Per-action override for the "Download failures" actions on the completion
      * notification (default handler). Overrides config `batch_tracking.completion.failure_report`
      * for this action; pass `false` to suppress the download links even when the
@@ -634,7 +719,7 @@ class AiGenerateAction extends SolarisAction
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
             ->inputRows(Rows::generate($this->resolveRecordCount($userInput))->userInput($userInput))
-            ->resultsTo($this->withWriteHooks(Create::records()))
+            ->resultsTo($this->withResultCollection($this->withWriteHooks(Create::records())))
             ->prompt($this->wrapFromScratchInstruction())
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())
@@ -665,6 +750,7 @@ class AiGenerateAction extends SolarisAction
             ->failureReport($this->resolveAttachFailureReport());
 
         $this->applyRetries($inline, $userInput);
+        $this->applyCompletionMessage($inline, $userInput);
 
         return $inline;
     }
@@ -682,6 +768,7 @@ class AiGenerateAction extends SolarisAction
         );
 
         $this->applyRetries($queued, $userInput);
+        $this->applyCompletionMessage($queued, $userInput);
 
         return $queued;
     }
@@ -1159,7 +1246,7 @@ class AiGenerateAction extends SolarisAction
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
             ->inputRows($this->makeSourceRows($userInput, $onePerCall))
-            ->resultsTo($this->resolveBatchDestination($userInput))
+            ->resultsTo($this->withResultCollection($this->resolveBatchDestination($userInput)))
             ->prompt($this->wrapBatchInstruction())
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())
