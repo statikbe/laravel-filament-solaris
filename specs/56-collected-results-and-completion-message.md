@@ -1,6 +1,6 @@
 # 56 — Collected results and a custom completion message
 
-> **Status:** Design approved (2026-12-01), not implemented.
+> **Status:** Implemented (2026-12-02), branch `feature/collected-results`. See "Deviations / implementation notes" at the end.
 >
 > **Date:** 2026-12-01.
 > **Context:** Last implementation spec of roadmap step 1 in [`status.md`](status.md), after
@@ -172,3 +172,18 @@ array/mixed); `SolarisBatchRun::results(): HasMany`.
    identifier for write terminals in batched mode — it currently keeps chunk-local `_index`); if
    that is invasive, store the written model's key ordering instead and document it.
 2. Exact names of the value object and the config keys.
+
+---
+
+## Deviations / implementation notes
+
+Decided during implementation (2026-12-02):
+
+- **Left to the builder 1:** write runs store the run-wide row position as `index`, key `"{runId}:{index}"` (a per-run UUID when untracked). For a from-scratch `Create`, `index` is the position in the AI's response.
+- **Bulk spreading order** (`Handle::bulk`): (1) a list with exactly as many items as rows → by position; (2) else if every key is one of the chunk rows' `index` values, or every key is one of the rows' `key` values → by key, a row without an entry gets an empty result; (3) else the whole value on the first row, empty results for the others. Unknown or extra keys → rule 3. A Laravel `Collection` return is not spread (not a plain array): call `->all()` first.
+- **Stored values:** nested models → `['type' => morph class, 'id' => key]`; DateTimes as ATOM strings; an empty object as `[]`; values deeper than 64 levels or with more than 10 000 nodes, cyclic, or otherwise non-encodable → `value` null, error `report()`-ed, row stays succeeded.
+- **Run `meta`:** `collect_results` and `completionMessage` are written only when set (absent = off).
+- **Summary read failure:** if reading the results table fails (e.g. collection on before the migration was run) the error is reported and the run still completes (queued: empty results; tracked inline: in-memory fallback).
+- **Completion message:** a non-string return (from a Closure) is treated as no message; a throw is reported and the default title used; a class missing on the worker is reported too. The action setter validates class-strings eagerly (`InvalidArgumentException`). A queued action with a Closure fails at run time with the generator's `RuntimeException`.
+- **Known caveat:** on Postgres, a failed results insert inside a surrounding DB transaction (e.g. sync-queue batches, which run inside `Batch::add`'s transaction) aborts that transaction.
+- **Off by default:** no migration needed until collection is turned on.

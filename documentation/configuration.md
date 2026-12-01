@@ -232,6 +232,28 @@ The upper bound for any single wait between retries (a backoff value or a provid
 ],
 ```
 
+## Batch results
+
+Collected results ([AiGenerator: Collected results](ai-generator.md#collected-results-collectresults)) live in their own table, which is only needed once you call `->collectResults()`. Publish and run the migration when you first enable it (this is the upgrade step for existing installs):
+
+```bash
+php artisan vendor:publish --tag="filament-solaris-migrations"
+php artisan migrate
+```
+
+```php
+'batch_tracking' => [
+    'database' => [
+        'tables' => [
+            'results' => 'solaris_batch_results',  // alongside 'runs' and 'problems'
+        ],
+    ],
+    'results' => [
+        'summary_limit' => 100,  // max results on BatchSummary::$results (and passed to a completion message)
+    ],
+],
+```
+
 ## Per-Preset Provider Overrides
 
 Route specific preset types to different providers, models, and timeouts. Useful for sending cheap tasks (classification) to cheaper/faster models while using capable models for complex tasks (generation).

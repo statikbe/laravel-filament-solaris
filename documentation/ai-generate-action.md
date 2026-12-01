@@ -366,6 +366,24 @@ AiGenerateAction::make('importProposals')
 - A handler exception implementing `Contracts\NotRetryable` is never retried. For a custom `retryWhen` rule, use `Handle` on an `AiGenerator`.
 - Each wait is capped by `batch_tracking.retries.max_wait` (default 60 seconds). On the queue, order the timeouts `retry_after` (queue connection) > worker `--timeout` > the job's worst case: about `retries × max_wait + (retries + 1) × provider timeout × number of providers` for the AI call, plus `rows × (handlerTries − 1) × max_wait` for a per-row handler on a batched chunk. The defaults (`retries(3)`, `[5, 30, 120]` capped at 60) sleep up to 95 seconds, so Laravel's default `--timeout=60` is too short. Details in [AiGenerator: Retries](ai-generator.md#retries).
 
+### Collected results and a completion message: `->collectResults()`, `->completionMessage()`
+
+See [AiGenerator: Collected results](ai-generator.md#collected-results-collectresults) for what is stored and how `Handle::bulk()` returns are spread.
+
+```php
+AiGenerateAction::make('importProposals')
+    ->forModel(Proposal::class)
+    ->sourceRecords(fn () => $rows)
+    ->handleUsing(CreateProposal::class)   // returns the created Proposal
+    ->collectResults()
+    ->completionMessage(fn (BatchSummary $summary, array $results) => "{$summary->succeeded} proposals created")
+    ->queued();
+```
+
+- `->collectResults(bool $collect = true)` applies to `->createRecords()` / `->updateRecords()` and the per-row / per-chunk handlers. It is ignored on the single-call path. Turning it on needs the `solaris_batch_results` migration.
+- `->completionMessage(class-string<CompletionMessage>|Closure $message)` sets the completion notification title, for example "8 proposals created" instead of "8 succeeded". The Closure is evaluated with Filament injection (`$summary`, `$results`, `$userInput`) and works inline only: a `->queued()` action with a Closure fails at run time with the generator's `RuntimeException`, so use a class there. A class-string is validated at the setter (`InvalidArgumentException`).
+- Returning `null`, `''` or a non-string keeps the default title; a throw is reported and the default is used.
+
 ### Large imports — `->queued()`
 
 For more than ~50 rows, running AI calls synchronously in a web request exceeds timeouts and blocks the UI. `->queued()` flips the records loop onto the queue: the request returns immediately after dispatching a `Bus::batch` of per-chunk jobs, each making one AI call on a worker.
@@ -570,7 +588,7 @@ Identifiers are matched tolerantly (string/int coercion). An output row whose id
 
 ## Run tracking & events
 
-Opt a records-loop run into persistence with `->trackBatchRuns()` (or globally via the `batch_tracking.enabled` config / `FILAMENT_SOLARIS_BATCH_TRACKING` env var). Default is **off** — small in-request runs stay zero-overhead. Run the package migrations first to create `solaris_batch_runs` + `solaris_batch_problems`.
+Opt a records-loop run into persistence with `->trackBatchRuns()` (or globally via the `batch_tracking.enabled` config / `FILAMENT_SOLARIS_BATCH_TRACKING` env var). Default is **off** — small in-request runs stay zero-overhead. Run the package migrations first to create `solaris_batch_runs` + `solaris_batch_problems` (and `solaris_batch_results`, only needed once you use `->collectResults()`).
 
 A tracked run writes a `SolarisBatchRun` row (`status`, `total` / `succeeded` / `failed` / `discarded`, the triggering `user_id` + Filament `page`), one `SolarisBatchProblem` per failed input row (`type: failure`) **and** per discarded output (`type: discard` — the AI's unmatched/duplicate records, kept for review), and fires `SolarisBatchStarted` / `SolarisBatchCompleted`. Failure surfacing (the manifest log + completion handlers) is described under [Partial-failure handling](#partial-failure-handling).
 
@@ -605,7 +623,7 @@ AiGenerateAction::make('enrich')
 
 ### Config
 
-The `batch_tracking` config is grouped: `database.tables.{runs,problems}`, `database.pruning.{after_days,chunk}`, `completion.{handlers,notify,failure_report}`, and `live_updates.{poll_interval,broadcast}` (plus top-level `enabled`).
+The `batch_tracking` config is grouped: `database.tables.{runs,problems,results}`, `database.pruning.{after_days,chunk}`, `completion.{handlers,notify,failure_report}`, `live_updates.{poll_interval,broadcast}` and `results.summary_limit` (plus top-level `enabled`).
 
 ### Failure report (download)
 

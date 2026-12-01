@@ -248,7 +248,7 @@ Not every run wants write-back. `Handle` hands each generated row (or each AI ca
 own code, which decides what to store. `Handle::using()` runs once per row, `Handle::bulk()` once
 per AI call with every matched row of that call. A handler is a closure (inline runs only) or a
 class-string implementing `RowHandler` / `ChunkHandler`, resolved from the container (once per
-run inline, once per job on the queue worker). Return values are ignored.
+run inline, once per job on the queue worker). Return values are ignored unless you turn on [`->collectResults()`](#collected-results-collectresults).
 
 ```php
 AiGenerator::make()
@@ -431,6 +431,76 @@ class SkipValidationErrors implements RetryDecider
 
 **Usage events.** `SolarisResponseFailed` is dispatched for every failed attempt and `SolarisResponseReceived` once for the successful one. A listener (or the usage logger) that throws is reported and ignored: it never fails the call or replaces the AI error the retry decides on. See [Usage tracking](usage-tracking.md). To test retries, see [Testing](testing.md#simulating-retries).
 
+### Collected results: `->collectResults()`
+
+A run's summary carries counts only. `->collectResults()` on `Create`, `Update` or `Handle` also records *what* each accepted row produced, so a notification can link to it. It is off by default and costs nothing until you turn it on: no migration is needed until then (publish and run `create_solaris_batch_results_table` when you first enable it).
+
+```php
+->resultsTo(Handle::using(CreateProposal::class)->collectResults())
+// or Create::records()->collectResults() / Update::records()->collectResults()
+
+$summary = $generator->runInline(Inline::make()->track());
+$summary->results;           // array<int, SolarisBatchResult|CollectedResult>, the first N by index
+$summary->resultsTruncated;  // true when more exist than the cap
+
+SolarisBatchRun::find($id)->results()->with('subject')->get();   // everything, for a tracked or queued run
+```
+
+What is stored, one result per accepted row (a row that failed, or whose handler threw, stores none):
+
+- **`Create` / `Update`**: the written model as the `subject` (`$result->subject`, a morph relation), no value.
+- **`Handle::using()`**: a returned Eloquent `Model` becomes the `subject`; anything else becomes `value` (JSON).
+- **`Handle::bulk()`**: the return value is spread over the chunk's rows (see below).
+- `index`: the row's position in the whole run. For a write run it is the run-wide row position; for a from-scratch `Create` it is the position in the AI's response.
+- `key`: `"{runId}:{index}"`, the same key as `RowResult::$key` (a per-run UUID prefix when the run is untracked).
+
+Results live in `solaris_batch_results` (`batch_tracking.database.tables.results`) and are deleted with their run by `solaris:prune-batches`. `subject_type` uses `getMorphClass()`, so it respects your morph map; with an enforced morph map the subject model must be mapped, otherwise that row's result fails to store (reported, the run continues). `subject_id` is a string, so integer, UUID and ULID keys all work.
+
+**Stored values.** Values are JSON-encoded:
+
+- An Eloquent model nested anywhere inside a value is reduced to a reference `['type' => <morph class>, 'id' => <key>]`, never a dump of its attributes.
+- `DateTime`s are stored as ATOM strings. An empty object is stored as `[]`.
+- A value deeper than 64 levels or with more than 10 000 nodes, a cyclic value, or anything else that can't be JSON-encoded is stored as `value = null`. The error is `report()`-ed and the row stays succeeded.
+- Collection never changes `succeeded` / `failed`. A failure to store a result is `report()`-ed and does not fail the row.
+
+**Spreading a `Handle::bulk()` return.** A chunk handler sees many rows but returns one value, so the value is matched to rows in this order:
+
+1. A list with exactly as many items as the chunk has rows: matched **by position**, in the order the rows were passed.
+2. Otherwise, if every key is one of the chunk rows' `index` values, or every key is one of the rows' `key` values: matched **by key**; a row without an entry gets an empty result.
+3. Otherwise the whole value goes on the **first row** and the others get empty results. Unknown or extra keys land here too.
+
+Each spread item is treated like a per-row return (a `Model` becomes the `subject`, anything else the `value`). A Laravel `Collection` is not a plain array and is not spread: call `->all()` first.
+
+**The summary.** `$summary->results` holds the first `batch_tracking.results.summary_limit` results (default 100) ordered by `index`, and `resultsTruncated` is set when there are more. Tracked and queued runs give `SolarisBatchResult` models with `subject` eager-loaded. An untracked inline run has no run row, so it keeps the results in memory and returns `CollectedResult` value objects (`index`, `key`, `value`, `subject`). Queued runs fill them in `FinalizeRun`. If reading the results table fails (for example collection is on but the migration was not run), the error is reported and the run still completes: a queued run gets empty results, a tracked inline run falls back to the in-memory results.
+
+> **Postgres caveat:** a failed results insert inside a surrounding database transaction aborts that transaction. This can happen with the `sync` queue driver, where a batch runs inside `Batch::add()`'s transaction.
+
+### Completion message: `->completionMessage()`
+
+By default the completion notification says "N succeeded". When your app knows more (three of those need attention), write the title yourself with `->completionMessage()` on `Inline` or `Queued`:
+
+```php
+$generator->runInline(Inline::make()->track()->completionMessage(
+    fn (BatchSummary $summary, array $results) => "{$summary->succeeded} proposals, ".
+        collect($results)->filter(fn ($r) => $r->value['needs_relation'] ?? false)->count().' need a relation',
+));
+
+$generator->runQueued(Queued::make()->completionMessage(ProposalsReadyMessage::class));
+
+class ProposalsReadyMessage implements CompletionMessage
+{
+    public function message(BatchSummary $summary, array $results): ?string
+    {
+        return "{$summary->succeeded} proposals are ready";
+    }
+}
+```
+
+- A class implementing `Contracts\CompletionMessage` works inline and queued (resolved from the container, on the worker for a queued run). A `Closure` works inline only: `runQueued()` throws a `RuntimeException` before dispatch.
+- It runs after the run, before the completion handlers, with the summary and `$summary->results` (empty unless you turned on `collectResults()`). A non-empty string becomes `BatchSummary::$message` and the notification **title**; the colour (success / warning / danger) and the failure-report actions are unchanged.
+- `null`, `''` or any non-string return means no custom message. A message that throws is `report()`-ed and the default title is used; so is a class that is missing on the worker.
+- On the queue the class name travels in the run's `meta`. The `meta` keys `collect_results` and `completionMessage` are written only when set (absent means off).
+
 ### Mistakes that throw
 
 All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler, closure `retryWhen`), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
@@ -445,6 +515,7 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `runInline(Inline::make())` on a single call (no `resultsTo()`).
 - `runQueued()` without a `Create` / `Update` / `Handle` destination.
 - `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
+- `completionMessage()` with a class that does not implement `CompletionMessage`; `runQueued()` with a closure `completionMessage()` (a `RuntimeException`).
 - `runQueued()` with a closure sanitizer, closure write hook, closure handler or closure `retryWhen` (a `RuntimeException`, not an `InvalidArgumentException`).
 - `perCall()` or `Rows::generate()` below 1.
 - `onePerCall()` after an explicit `perCall()`.

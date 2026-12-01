@@ -232,6 +232,8 @@ result collection. Recorded here so it is a decision rather than an oversight.
 
 ### 4.5 Do not own provenance — a constraint, not a feature
 
+> **Superseded (spec 56, 2026-12-02):** handler output stays sanitized (spec 52), so the raw-output delivery described here no longer applies.
+
 Pacioli deliberately records the model's discarded value, confidence and reasoning beside
 the decision it lost to. Our job is to deliver the structured output **faithfully** and
 get out of the way.

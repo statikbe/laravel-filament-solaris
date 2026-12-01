@@ -5,14 +5,14 @@
 > numbered specs in this directory. Architecture diagrams live in
 > [`../documentation/architecture.md`](../documentation/architecture.md).
 >
-> **Last reviewed:** 2026-12-01.
+> **Last reviewed:** 2026-12-02.
 
 ## Repo state
 
 | | |
 |---|---|
 | Suite | 1324 Pest tests (observed 2026-12-01), PHPStan level 5 |
-| Numbered specs | 55 in `specs/` |
+| Numbered specs | 56 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
 | Unpushed | spec 52 is merged to `main` but not pushed; spec 53 is merged to `main` but not pushed; spec 54 is merged to `main` (2026-11-30) but not pushed; spec 55's implementation is on branch `feature/retries`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
 
@@ -26,8 +26,7 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
    (write / handler / fan-out), mode-scoped config objects ([spec 41](41-handler-terminal-and-agent-reuse.md)
    §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook (done in spec 51).
    Progress: spec 50 ✅, spec 51 ✅, spec 52 ✅ (`Handle` destinations; spec 41 §7 steps 3-4 partly
-   done: handler terminal and per-row `RowResult`), spec 53 ✅ (one call per row), 54 ✅ (queue plumbing), 55 ✅ (retries, on branch `feature/retries`); 56 remains, then
-   release 0.5. Renumbered 2026-11-30: 54 = queue plumbing (✅ implemented on branch
+   done: handler terminal and per-row `RowResult`), spec 53 ✅ (one call per row), 54 ✅ (queue plumbing), 55 ✅ (retries, merged), 56 ✅ (collected results + completion message, on branch `feature/collected-results`). Roadmap step 1 is complete; release 0.5 is next. Renumbered 2026-11-30: 54 = queue plumbing (✅ implemented on branch
    `feature/queue-plumbing`, since merged); 55 = retries (decided: retry the failed step in place, inline and
    queued, backoff waited in between); 56 = `collectResults` + `completionMessage`. Release 0.5 after 56.
 2. **Release 0.5.**
@@ -68,7 +67,8 @@ generation is callable from a controller, a listener, a command or a queue worke
 | `Handle` destinations: `Handle::using()` / `Handle::bulk()` + action `->handleUsing()` per row / `->handleChunkUsing()` ([spec 52](52-handle-destinations.md)) | ✅ merged (2026-11-30, not pushed) | Roadmap step 1, third of the spec 50-54 series. `HandlerTerminal` behind `RowTerminal`; `RowResult` DTO; custom `->schema()` works batched; class handlers queue; a throwing handler fails the row. Next: spec 53 (one call per row) |
 | One call per row: `Rows::from()->onePerCall()` + per-row `->attachments()`, one job per row, action `->onePerCall()` / `->rowAttachments()` ([spec 53](53-one-call-per-row.md)) | ✅ merged (2026-11-30, not pushed) | Roadmap step 1, fourth of the spec 50-54 series. `PerRowSource`, `BatchProcessor::processEach()`, single-record prompt, no envelope; per-row file problems fail only that row. Next: spec 54 |
 | Queue plumbing: `Queued::on/connection/throttle`, action + plugin + config queue options, upgrade-safe jobs, per-row job-level failures ([spec 54](54-queue-plumbing.md)) | ✅ merged (2026-11-30, not pushed) | Roadmap step 1, fifth of the series. Shared throttle per key with a retry window and a never-write-twice guard. Provider `Retry-After` handling: done in spec 55 |
-| Retries: `Inline` / `Queued` `->retries()`, `Handle::...->tries()->backoff()->retryWhen()`, action `->retries()` / `->handlerTries()` / `->handlerBackoff()`, `NotRetryable` / `RetryDecider`, `Retry-After`, worker usage events ([spec 55](55-retries.md)) | ✅ implemented (2026-12-01, branch feature/retries, not merged) | Roadmap step 1, sixth of the series. Retries the failed step in place (AI call or handler), laravel/ai's retry rule, `batch_tracking.retries.max_wait`. Next: spec 56 (`collectResults` + `completionMessage`), then release 0.5 |
+| Retries: `Inline` / `Queued` `->retries()`, `Handle::...->tries()->backoff()->retryWhen()`, action `->retries()` / `->handlerTries()` / `->handlerBackoff()`, `NotRetryable` / `RetryDecider`, `Retry-After`, worker usage events ([spec 55](55-retries.md)) | ✅ merged (2026-12-01, not pushed) | Roadmap step 1, sixth of the series. Retries the failed step in place (AI call or handler), laravel/ai's retry rule, `batch_tracking.retries.max_wait`. Next: spec 56, then release 0.5 |
+| Collected results + completion message: `->collectResults()` on `Create` / `Update` / `Handle` and the action, `solaris_batch_results` table with a morph `subject`, `BatchSummary::$results` / `$message`, `->completionMessage()` ([spec 56](56-collected-results-and-completion-message.md)) | ✅ implemented (2026-12-02, branch feature/collected-results, not merged) | Roadmap step 1 complete. Opt-in; no migration needed until collection is on. Next: release 0.5 |
 | ~~Headless docs for the batch + queued surface~~ | ✅ done in [spec 50](50-generator-run-api.md) | `documentation/ai-generator.md` now documents the batch + queued run API |
 | Service-native `AiGenerator::fake()` | deferred | Option 2 from spec 37. Today the fake plugs in through the `responseGenerator()` seam |
 
