@@ -659,10 +659,14 @@ class AiGenerateAction extends SolarisAction
      */
     protected function inlineRunOptions(array $userInput, bool $tracked): Inline
     {
-        return Inline::make()
+        $inline = Inline::make()
             ->track($tracked && $this->isTracked($userInput))
             ->onCompletion($this->resolveCompletionHandlers())
             ->failureReport($this->resolveAttachFailureReport());
+
+        $this->applyRetries($inline, $userInput);
+
+        return $inline;
     }
 
     /**
@@ -670,12 +674,16 @@ class AiGenerateAction extends SolarisAction
      */
     protected function queuedRunOptions(array $userInput = []): Queued
     {
-        return $this->applyQueueOptions(
+        $queued = $this->applyQueueOptions(
             Queued::make()
                 ->onCompletion($this->resolveCompletionHandlers())
                 ->failureReport($this->resolveAttachFailureReport()),
             $userInput,
         );
+
+        $this->applyRetries($queued, $userInput);
+
+        return $queued;
     }
 
     /**
@@ -1217,11 +1225,11 @@ class AiGenerateAction extends SolarisAction
     protected function resolveBatchDestination(array $userInput): Create|Update|Handle
     {
         if ($this->handler !== null) {
-            return Handle::using($this->wrapRowHandler($this->handler));
+            return $this->applyHandlerRetries(Handle::using($this->wrapRowHandler($this->handler)));
         }
 
         if ($this->chunkHandler !== null) {
-            return Handle::bulk($this->wrapChunkHandler($this->chunkHandler, $userInput));
+            return $this->applyHandlerRetries(Handle::bulk($this->wrapChunkHandler($this->chunkHandler, $userInput)));
         }
 
         return $this->withWriteHooks($this->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records());

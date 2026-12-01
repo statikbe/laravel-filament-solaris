@@ -5,6 +5,8 @@ namespace Statikbe\FilamentSolaris\Concerns;
 use Closure;
 use Filament\Notifications\Notification;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Handle;
+use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Queued;
 
 /**
@@ -25,6 +27,16 @@ trait HasQueuedExecution
     protected int|Closure|null $throttlePerMinute = null;
 
     protected string $throttleKey = 'solaris';
+
+    protected int|Closure|null $aiRetries = null;
+
+    /** @var int|array<int, int> */
+    protected int|array $aiBackoff = [5, 30, 120];
+
+    protected ?int $handlerTries = null;
+
+    /** @var int|array<int, int>|null */
+    protected int|array|null $handlerBackoff = null;
 
     /**
      * Run the records loop on the queue (Bus::batch of per-chunk jobs) instead of
@@ -70,6 +82,70 @@ trait HasQueuedExecution
         $this->throttleKey = $key;
 
         return $this;
+    }
+
+    /**
+     * Retry a failed AI call in place, up to $times more times, waiting $backoff
+     * seconds before each retry (an int for all, or a list per retry). A Closure
+     * is evaluated with `$userInput`. Applies to inline and queued runs.
+     *
+     * @param  int|array<int, int>  $backoff
+     */
+    public function retries(int|Closure $times, int|array $backoff = [5, 30, 120]): static
+    {
+        $this->aiRetries = $times;
+        $this->aiBackoff = $backoff;
+
+        return $this;
+    }
+
+    /**
+     * Total attempts per row (per chunk for a chunk handler). Only used with
+     * ->handleUsing() / ->handleChunkUsing(); ignored otherwise.
+     */
+    public function handlerTries(int $tries): static
+    {
+        $this->handlerTries = $tries;
+
+        return $this;
+    }
+
+    /**
+     * Seconds to wait before each handler retry. Only used with a handler;
+     * ignored otherwise.
+     *
+     * @param  int|array<int, int>  $seconds
+     */
+    public function handlerBackoff(int|array $seconds): static
+    {
+        $this->handlerBackoff = $seconds;
+
+        return $this;
+    }
+
+    /**
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function applyRetries(Inline|Queued $options, array $userInput): void
+    {
+        $times = $this->evaluate($this->aiRetries, ['userInput' => $userInput]);
+
+        if ($times !== null) {
+            $options->retries((int) $times, $this->aiBackoff);
+        }
+    }
+
+    protected function applyHandlerRetries(Handle $handle): Handle
+    {
+        if ($this->handlerTries !== null) {
+            $handle->tries($this->handlerTries);
+        }
+
+        if ($this->handlerBackoff !== null) {
+            $handle->backoff($this->handlerBackoff);
+        }
+
+        return $handle;
     }
 
     /**
