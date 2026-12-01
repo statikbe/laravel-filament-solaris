@@ -15,6 +15,9 @@ use Throwable;
  */
 final class RetryAfter
 {
+    /** RFC 7231 IMF-fixdate. Written out because PHP 8.5 deprecates the DATE_RFC7231 constant. */
+    private const HTTP_DATE_FORMAT = 'D, d M Y H:i:s \G\M\T';
+
     public static function seconds(Throwable $e): ?int
     {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
@@ -36,7 +39,7 @@ final class RetryAfter
             return $seconds < 0 ? null : (int) ceil($seconds);
         }
 
-        $date = DateTimeImmutable::createFromFormat(DATE_RFC7231, $header, new DateTimeZone('UTC'));
+        $date = DateTimeImmutable::createFromFormat(self::HTTP_DATE_FORMAT, $header, new DateTimeZone('UTC'));
 
         if ($date === false) {
             return null;

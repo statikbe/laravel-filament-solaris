@@ -79,6 +79,8 @@ Waits use Laravel's `Sleep`, so call `Sleep::fake()` and assert the seconds wait
 
 Two behaviours differ between the inline path and the queue worker. The inline fake dispatches `SolarisResponseFailed` for a `Throwable` entry, like a real failed call. The worker's fake branch (a queued run in a test) dispatches no usage events at all.
 
+On a real (non-fake) queued run, the worker looks up the run's user only when a listener for `SolarisResponseReceived` or `SolarisResponseFailed` is registered, to save two queries per job. `Event::fake()` hides listeners, so under `Event::fake()` with no listener registered a worker-dispatched event carries `$event->user === null`. Register a listener before faking (for example `Event::listen(SolarisResponseReceived::class, fn () => null);`), or don't assert on the user.
+
 If you fake laravel/ai's own agent (`Agent::fake()`) instead, note that it does not advance past an entry closure that throws: it repeats that entry forever. Use a sequence closure that counts calls and throws only on the ones you want.
 
 ## Assertions

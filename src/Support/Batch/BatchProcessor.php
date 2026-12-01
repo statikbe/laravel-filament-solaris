@@ -100,6 +100,10 @@ final class BatchProcessor
             if ($attrs !== [] && array_is_list($attrs)) {
                 throw new \UnexpectedValueException('expected a JSON object, got a JSON list');
             }
+        } catch (JobInterruptedException $e) {
+            // Another instance of this job is already writing: fail the job as a whole,
+            // so this row is never also counted as a per-row failure.
+            throw $e;
         } catch (\Throwable $e) {
             return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row)]);
         }

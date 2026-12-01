@@ -36,6 +36,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
+use Statikbe\FilamentSolaris\Support\Batch\JobInterruptedException;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
@@ -491,9 +492,9 @@ class ProcessChunkJob implements ShouldQueue
         }
     }
 
-    private static function interruptedAfterWriting(): \RuntimeException
+    private static function interruptedAfterWriting(): JobInterruptedException
     {
-        return new \RuntimeException('Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
+        return JobInterruptedException::afterWritingStarted();
     }
 
     /**

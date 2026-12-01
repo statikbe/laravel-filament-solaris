@@ -27,6 +27,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\JobInterruptedException;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -472,6 +473,35 @@ it('stops before writing when a parallel instance started writing after the AI c
     expect(SeedCategory::count())->toBe(0)
         ->and($run->refresh()->succeeded)->toBe(0)
         ->and($run->failed)->toBe(1);
+});
+
+it('fails the job, not the row, when a parallel per-row instance started writing', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    $job = retryJob($run->id, ['onePerCall' => true, 'throttlePerMinute' => 10]);
+    agentSequence([['name' => 'A', 'slug' => 'a']]);
+    Event::listen(SolarisResponseReceived::class, fn () => Cache::add('solaris:job:'.$job->markerId().':writing', true, 60));
+
+    expect(fn () => $job->handle())
+        ->toThrow(JobInterruptedException::class, 'Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
+    expect(SeedCategory::count())->toBe(0)
+        ->and($run->refresh()->succeeded)->toBe(0)
+        ->and($run->failed)->toBe(1)
+        ->and(retryProblems())->toBe(['job failed: Solaris job interrupted after writing started; not re-run to avoid duplicate writes.']);
+});
+
+it('records nothing for a per-row collision when the other instance already recorded the row', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    $job = retryJob($run->id, ['onePerCall' => true, 'throttlePerMinute' => 10]);
+    agentSequence([['name' => 'A', 'slug' => 'a']]);
+    // The first instance finished: it wrote, counted the row and set the recorded marker.
+    $run->increment('succeeded');
+    Cache::put('solaris:job:'.$job->markerId().':recorded', true, 60);
+    Event::listen(SolarisResponseReceived::class, fn () => Cache::add('solaris:job:'.$job->markerId().':writing', true, 60));
+
+    expect(fn () => $job->handle())->toThrow(JobInterruptedException::class);
+    expect($run->refresh()->succeeded)->toBe(1)
+        ->and($run->failed)->toBe(0)
+        ->and(retryProblems())->toBe([]);
 });
 
 it('fails the chunk, not the job, when run-level attachments cannot be rehydrated', function () {

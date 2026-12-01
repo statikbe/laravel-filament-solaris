@@ -50,7 +50,7 @@ it('rejects negative seconds', function () {
 
 it('parses an RFC 7231 HTTP date', function () {
     $this->freezeTime();
-    $date = now()->addSeconds(12)->toImmutable()->setTimezone('UTC')->format(DATE_RFC7231);
+    $date = now()->addSeconds(12)->toImmutable()->setTimezone('UTC')->format('D, d M Y H:i:s \G\M\T');
 
     expect(RetryAfter::seconds(requestExceptionWith(['Retry-After' => $date])))->toBe(12);
 });
