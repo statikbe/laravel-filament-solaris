@@ -2,16 +2,21 @@
 
 namespace Statikbe\FilamentSolaris\Support\Batch\Sinks;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
+use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
+use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
+use Throwable;
 
 /**
  * Persists each batch's outcome to the run row (atomic count increments — safe
  * for the concurrent jobs piece #3 brings) + bulk-inserts its failures and
- * discards as typed problem rows. Holds nothing in memory beyond the run id.
+ * discards as typed problem rows + its collected results as result rows. Holds
+ * nothing in memory beyond the run id.
  */
 final class DatabaseBatchSink implements BatchSink
 {
@@ -71,6 +76,35 @@ final class DatabaseBatchSink implements BatchSink
 
         if ($problems !== []) {
             SolarisBatchProblem::query()->insert($problems);
+        }
+
+        // Only touch the results table when there is something to store, so runs
+        // without collection keep working before its migration has been run.
+        if ($outcome->results !== []) {
+            $this->storeResults($outcome->results, $now);
+        }
+    }
+
+    /**
+     * A failure to store results is reported and never fails the rows they belong to.
+     *
+     * @param  array<int, CollectedResult>  $results
+     */
+    private function storeResults(array $results, CarbonInterface $now): void
+    {
+        try {
+            SolarisBatchResult::query()->insert(array_map(fn (CollectedResult $result): array => [
+                'batch_run_id' => $this->runId,
+                'index' => $result->index,
+                'key' => $result->key,
+                'value' => $result->value === null ? null : json_encode($result->value, JSON_THROW_ON_ERROR),
+                'subject_type' => $result->subject?->getMorphClass(),
+                'subject_id' => $result->subject === null ? null : (string) $result->subject->getKey(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ], $results));
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 

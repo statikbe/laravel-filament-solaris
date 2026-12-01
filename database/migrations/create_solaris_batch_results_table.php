@@ -21,6 +21,7 @@ return new class extends Migration
             $table->string('subject_id')->nullable();
             $table->timestamps();
 
+            $table->index(['batch_run_id', 'index']);
             $table->index(['subject_type', 'subject_id']);
         });
     }

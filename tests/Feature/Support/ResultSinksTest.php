@@ -1,0 +1,157 @@
+<?php
+
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Schema;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
+use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\ResultValue;
+use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
+use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
+use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+use Statikbe\FilamentSolaris\Tests\Fixtures\UuidSubject;
+
+beforeEach(function () {
+    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+        $migration = include $file;
+        $migration->down();
+        $migration->up();
+    }
+
+    Schema::dropIfExists('seed_categories');
+    Schema::create('seed_categories', function (Blueprint $table) {
+        $table->id();
+        $table->string('name')->nullable();
+        $table->timestamps();
+    });
+
+    Schema::dropIfExists('uuid_subjects');
+    Schema::create('uuid_subjects', function (Blueprint $table) {
+        $table->uuid('id')->primary();
+        $table->string('name')->nullable();
+        $table->timestamps();
+    });
+});
+
+afterEach(function () {
+    Schema::dropIfExists('seed_categories');
+    Schema::dropIfExists('uuid_subjects');
+    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+        (include $file)->down();
+    }
+});
+
+function resultsSinkRun(): SolarisBatchRun
+{
+    return SolarisBatchRun::create(['action_name' => 'x', 'status' => BatchRunStatus::Processing]);
+}
+
+it('accumulates results in memory across outcomes', function () {
+    $sink = new InMemoryBatchSink;
+    $a = ResultValue::fromReturn(0, 'a', 'one');
+    $b = ResultValue::fromReturn(1, null, ['x' => 1]);
+
+    $sink->record(new BatchOutcome(1, [], results: [$a]));
+    $sink->record(new BatchOutcome(1, [], results: [$b]));
+    $sink->record(new BatchOutcome(0, []));
+
+    expect($sink->results())->toBe([$a, $b])
+        ->and($sink->succeeded())->toBe(2);
+});
+
+it('defaults an outcome to no results', function () {
+    expect((new BatchOutcome(1, []))->results)->toBe([])
+        ->and((new InMemoryBatchSink)->results())->toBe([]);
+});
+
+it('persists results with morph subject columns and encoded values', function () {
+    $run = resultsSinkRun();
+    $category = SeedCategory::create(['name' => 'A']);
+    $uuid = UuidSubject::create(['name' => 'U']);
+
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(3, [], results: [
+        ResultValue::fromModel(0, 'cat', $category),
+        ResultValue::fromModel(1, null, $uuid),
+        ResultValue::fromReturn(2, 'v', ['score' => 7, 'ref' => $category]),
+        ResultValue::fromReturn(3, null, null),
+    ]));
+
+    $rows = SolarisBatchResult::query()->where('batch_run_id', $run->id)->orderBy('index')->get();
+
+    expect($rows)->toHaveCount(4)
+        ->and($rows[0]->key)->toBe('cat')
+        ->and($rows[0]->subject_type)->toBe($category->getMorphClass())
+        ->and($rows[0]->subject_id)->toBe((string) $category->getKey())
+        ->and($rows[0]->value)->toBeNull()
+        ->and($rows[0]->subject->is($category))->toBeTrue()
+        ->and($rows[1]->subject_type)->toBe($uuid->getMorphClass())
+        ->and($rows[1]->subject_id)->toBe($uuid->getKey())
+        ->and($rows[1]->subject->is($uuid))->toBeTrue()
+        ->and($rows[2]->subject_type)->toBeNull()
+        ->and($rows[2]->subject_id)->toBeNull()
+        ->and($rows[2]->value)->toBe(['score' => 7, 'ref' => ['type' => $category->getMorphClass(), 'id' => (string) $category->getKey()]])
+        ->and($rows[3]->getRawOriginal('value'))->toBeNull()
+        ->and($rows[0]->created_at)->not->toBeNull()
+        ->and($run->refresh()->succeeded)->toBe(3);
+});
+
+it('persists scalar values', function () {
+    $run = resultsSinkRun();
+
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(2, [], results: [
+        ResultValue::fromReturn(0, null, 'text'),
+        ResultValue::fromReturn(1, null, 12),
+    ]));
+
+    expect(SolarisBatchResult::query()->orderBy('index')->pluck('value')->all())->toBe(['text', 12]);
+});
+
+it('does not touch the results table when the outcome has no results', function () {
+    $run = resultsSinkRun();
+    Schema::drop(FilamentSolaris::config()->getBatchResultsTable());
+    Exceptions::fake();
+
+    DB::enableQueryLog();
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(2, [new FailedRecord(0, 'bad', ['a' => 1])]));
+    $queries = collect(DB::getQueryLog())->pluck('query')->implode("\n");
+    DB::disableQueryLog();
+
+    expect($queries)->not->toContain(FilamentSolaris::config()->getBatchResultsTable())
+        ->and($run->refresh()->succeeded)->toBe(2)
+        ->and($run->failed)->toBe(1);
+    Exceptions::assertNothingReported();
+});
+
+it('reports a failed results insert without failing the outcome', function () {
+    $run = resultsSinkRun();
+    Schema::drop(FilamentSolaris::config()->getBatchResultsTable());
+    Exceptions::fake();
+
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(1, [new FailedRecord(1, 'bad', ['a' => 1])], results: [
+        ResultValue::fromReturn(0, null, 'x'),
+    ]));
+
+    Exceptions::assertReported(QueryException::class);
+    expect($run->refresh()->succeeded)->toBe(1)
+        ->and($run->failed)->toBe(1)
+        ->and($run->failures()->count())->toBe(1);
+});
+
+it('forwards results through the composite sink', function () {
+    $run = resultsSinkRun();
+    $memory = new InMemoryBatchSink;
+    $result = ResultValue::fromReturn(0, 'k', 'v');
+
+    (new CompositeBatchSink([$memory, new DatabaseBatchSink($run->id)]))
+        ->record(new BatchOutcome(1, [], results: [$result]));
+
+    expect($memory->results())->toBe([$result])
+        ->and($run->results()->count())->toBe(1);
+});
