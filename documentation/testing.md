@@ -55,6 +55,32 @@ AiFormAction::fakePartial([
 ]);
 ```
 
+## Simulating retries
+
+`AiGenerateActionFake::fakeEach()` accepts a `Throwable` as an entry: it is thrown for that call instead of returning a response. Entries are consumed in order and a retry consumes the next one, so you can test a retry setup without a provider:
+
+```php
+use Illuminate\Support\Sleep;
+use Laravel\Ai\Exceptions\RateLimitedException;
+
+Sleep::fake();
+
+AiGenerateAction::fakeEach([
+    new RateLimitedException('Slow down'),            // first call: rate limited
+    ['records' => [...], 'failed' => []],             // the retry: succeeds
+]);
+
+// ... run an action with ->retries(2)
+
+Sleep::assertSleptTimes(1);
+```
+
+Waits use Laravel's `Sleep`, so call `Sleep::fake()` and assert the seconds waited. Retries wrap the fake too, and a non-retryable `Throwable` (such as `InvalidApiKeyException`) fails at once.
+
+Two behaviours differ between the inline path and the queue worker. The inline fake dispatches `SolarisResponseFailed` for a `Throwable` entry, like a real failed call. The worker's fake branch (a queued run in a test) dispatches no usage events at all.
+
+If you fake laravel/ai's own agent (`Agent::fake()`) instead, note that it does not advance past an entry closure that throws: it repeats that entry forever. Use a sequence closure that counts calls and throws only on the ones you want.
+
 ## Assertions
 
 ```php

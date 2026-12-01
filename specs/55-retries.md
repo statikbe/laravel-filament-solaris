@@ -1,6 +1,12 @@
 # 55 — Retries: AI calls and handlers, retried in place
 
-> **Status:** Design approved (2026-11-30), not implemented.
+> **Status:** Implemented (2026-12-01), branch `feature/retries`, not merged.
+>
+> **Deviations from the design:**
+> 1. Worker usage events were added in this spec (Sten, 2026-12-01): the queued worker now dispatches `SolarisResponseReceived` / `SolarisResponseFailed`.
+> 2. `retryWhen` accepts `class-string<RetryDecider>|Closure`; a Closure is rejected on `runQueued()`.
+> 3. An `InsufficientCreditsException` anywhere in the exception chain vetoes an AI-call retry.
+> 4. The inline fake seam dispatches `SolarisResponseFailed` for `Throwable` entries; the worker's fake branch dispatches no events.
 >
 > **Date:** 2026-11-30.
 > **Context:** Sixth implementation spec of roadmap step 1 in [`status.md`](status.md), after

@@ -26,6 +26,8 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Added
 
+- Retries: `Inline` / `Queued` `->retries(times, backoff)` retry a failed AI call in place (the same rule as laravel/ai: rate limited, overloaded and connection errors; waits honour the provider's `Retry-After`), `Handle::using(...)->tries()->backoff()->retryWhen()` retries a failing handler with the same `RowResult` key, and the action gets `->retries()`, `->handlerTries()` and `->handlerBackoff()`. New `NotRetryable` and `RetryDecider` contracts, `batch_tracking.retries.max_wait` config (default 60 seconds), and `AiGenerateActionFake::fakeEach()` accepts `Throwable` entries. See [AiGenerator](documentation/ai-generator.md#retries) and [spec 55](specs/55-retries.md).
+
 - Queue plumbing: `queue()`, `connection()` and `throttle(perMinute, key: 'solaris')` on `Queued`, `queue()` / `queueConnection()` / `throttle()` on `AiGenerateAction`, `queue()` / `queueConnection()` on `FilamentSolarisPlugin`, and `batch_tracking.queue.{name,connection,throttle_window}` config. Throttling is a shared rate limit per key. See [AiGenerator](documentation/ai-generator.md#queue-connection-and-throttle) and [spec 54](specs/54-queue-plumbing.md).
 - One call per row: `Rows::from(...)->onePerCall()` with per-row `->attachments(fn ($row) => ...)` on `AiGenerator`, and `->onePerCall()` / `->rowAttachments()` on `AiGenerateAction`. Each row gets its own AI call and its own files, with every destination (`Create`, `Update`, `Handle`), inline or queued (one job per row; a per-row file problem fails only that row). See [AiGenerator](documentation/ai-generator.md#one-call-per-row-onepercall) and [spec 53](specs/53-one-call-per-row.md).
 - `AiGenerateAction::handleUsing()` now accepts `string|Closure` (a `RowHandler` class for per-row runs), and the protected `$handler` property type is widened to match. Subclasses overriding either with the old `Closure` types must update their signatures.
@@ -88,6 +90,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Changed (behaviour, headless callers)
 
+- Queued runs now dispatch `SolarisResponseReceived` / `SolarisResponseFailed` from the worker too (action name and class from the run config, user from the run row, `livewireComponent` null). Listeners that assumed a silent worker will now see these events. See [Usage tracking](documentation/usage-tracking.md).
 - A single `AiGenerator` call now honours `forModel()` and `sanitize()` (both were silently ignored before). `forModel()` combined with `->schema()` throws an `InvalidArgumentException` on every mode.
 
 ### Removed (breaking for subclasses)

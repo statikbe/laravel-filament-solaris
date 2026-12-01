@@ -220,6 +220,18 @@ Where queued runs go. A run option or the action's `->queue()` / `->queueConnect
 
 See [AiGenerator](ai-generator.md#queue-connection-and-throttle) for throttling.
 
+## Retries
+
+The upper bound for any single wait between retries (a backoff value or a provider's `Retry-After`). Retries themselves are enabled per run: see [AiGenerator: Retries](ai-generator.md#retries).
+
+```php
+'batch_tracking' => [
+    'retries' => [
+        'max_wait' => 60,  // seconds
+    ],
+],
+```
+
 ## Per-Preset Provider Overrides
 
 Route specific preset types to different providers, models, and timeouts. Useful for sending cheap tasks (classification) to cheaper/faster models while using capable models for complex tasks (generation).

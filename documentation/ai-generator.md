@@ -370,9 +370,66 @@ memory until dispatch; prefer disk-backed files for large documents. Run-level `
 are copied into every per-row job's payload: on large runs keep them disk-backed rather than
 base64, or each job may exceed the queue's message size limit (SQS allows 256 KB).
 
+### Retries
+
+Transient failures (rate limits, an overloaded provider, a dropped connection) should not lose rows. Two independent settings retry the failed step **in place**: the AI call again, or the handler again for that row. There is no job-level re-run, so nothing is counted twice. Both are off by default.
+
+```php
+AiGenerator::make()
+    // ...
+    ->resultsTo(Handle::using(CreateProposal::class)
+        ->tries(3)                              // handler: 1 attempt + 2 retries
+        ->backoff([10, 60])                     // seconds before retry 1, 2
+        ->retryWhen(SkipValidationErrors::class))
+    ->runQueued(Queued::on('ai')->retries(3, backoff: [5, 30, 120])); // AI calls
+```
+
+| Where | Method | Notes |
+|---|---|---|
+| `Inline`, `Queued` | `->retries(int $times, int\|array $backoff = [5, 30, 120])` | `$times` is the number of **retries** after the first attempt; `retries(0)` is off (the default). Applies to every destination (`Create`, `Update`, `Handle`): when an AI call fails nothing has been written yet, so repeating it is safe |
+| `Handle` | `->tries(int $tries)` | total attempts per row (per chunk for `Handle::bulk()`), at least 1, default 1 |
+| | `->backoff(int\|array $seconds)` | default `[5, 30, 120]` |
+| | `->retryWhen(class-string<RetryDecider>\|Closure $decide)` | replaces the default rule |
+
+`$backoff` is an int (the same wait before every retry) or a list per retry (the last value repeats). A negative value, `retries(<0)` or `tries(<1)` throws an `InvalidArgumentException`. Retries cover batch runs only; single calls and `AiFormAction` are not retried. `Create` / `Update` keep a single write attempt.
+
+**Which AI errors are retried.** The same rule as laravel/ai: a `FailoverableException` (rate limited, provider overloaded, connection error) is retried. `InsufficientCreditsException` is not (laravel/ai fails over to the next provider on it, but its own retry skips it), and an `InsufficientCreditsException` anywhere in the exception chain vetoes a retry. Anything else, such as an invalid API key or a schema error, fails at once.
+
+**How it composes with laravel/ai.** laravel/ai already retries a rate-limited response once itself when its `Retry-After` is 10 seconds or less, and fails over across the providers you configured with `->provider([...])`. Solaris retries wrap the **whole** call, so they run after every configured provider has failed: provider failover first, then the retry with backoff.
+
+**The wait** before a retry is `max(backoff, the provider's Retry-After)`, capped at `batch_tracking.retries.max_wait` (seconds, default 60). `Retry-After` is read from the HTTP response of the failed call, as seconds or an HTTP date; when absent it is ignored. The wait is a `Sleep` inside the step, so:
+
+- On the queue, the worker timeout (and the job's `timeout`) must cover the worst case: roughly `attempts x max_wait` plus the call time. A sleeping worker is busy.
+- Inline, the retries extend the request or command. Keep inline retries small.
+- A throttled job counts once against the rate limit, not once per retry.
+- A batched retry rebuilds the prompt, so a prompt closure runs again for each attempt.
+
+**Failures stay as before.** After the last attempt the rows fail with the last error's message (`AI call error: ...` per row, the chunk's rows when batched); the attempt count is not added to the reason. The "writing started" marker is only set after a successful response, so a retried call never sets it early.
+
+**Handler retries.** The handler is called again with the **same** `RowResult`, so `$result->key` is stable across attempts: use it as the idempotency key for your own side effects (an API call, an insert); a retry cannot undo what an earlier attempt already did. For `Handle::bulk()` the whole chunk call is repeated with the same `RowResult`s. A row is retried unless its exception implements `Statikbe\FilamentSolaris\Contracts\NotRetryable` (fails at once) or `retryWhen` says no. The wait is `backoff`, capped at `max_wait` (no `Retry-After`: it is your code). After the last attempt the row fails with `handler error: <message>`.
+
+```php
+use Statikbe\FilamentSolaris\Contracts\NotRetryable;
+use Statikbe\FilamentSolaris\Contracts\RetryDecider;
+
+class ProposalRejected extends RuntimeException implements NotRetryable {}
+
+class SkipValidationErrors implements RetryDecider
+{
+    public function shouldRetry(Throwable $e): bool
+    {
+        return ! $e instanceof ValidationException;
+    }
+}
+```
+
+`retryWhen()` takes a class implementing `RetryDecider` (resolved from the container, so it works on the queue) or a `Closure(Throwable): bool` (inline only: `runQueued()` rejects it, like other closures).
+
+**Usage events.** `SolarisResponseFailed` is dispatched for every failed attempt and `SolarisResponseReceived` once for the successful one. See [Usage tracking](usage-tracking.md). To test retries, see [Testing](testing.md#simulating-retries).
+
 ### Mistakes that throw
 
-All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
+All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler, closure `retryWhen`), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
 `Rows::generate()` below 1 and the `Handle::using()` / `Handle::bulk()` class validation, at the setter or construction itself):
 
 - `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.
@@ -384,7 +441,7 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `runInline(Inline::make())` on a single call (no `resultsTo()`).
 - `runQueued()` without a `Create` / `Update` / `Handle` destination.
 - `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
-- `runQueued()` with a closure sanitizer, closure write hook or closure handler (a `RuntimeException`, not an `InvalidArgumentException`).
+- `runQueued()` with a closure sanitizer, closure write hook, closure handler or closure `retryWhen` (a `RuntimeException`, not an `InvalidArgumentException`).
 - `perCall()` or `Rows::generate()` below 1.
 - `onePerCall()` after an explicit `perCall()`.
 

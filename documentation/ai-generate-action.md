@@ -344,6 +344,25 @@ Mistakes throw a `RuntimeException`:
 - `AiGenerateAction ->onePerCall() needs ->sourceRecords().`
 - `AiGenerateAction ->rowAttachments() needs ->onePerCall().`
 
+### Retries: `->retries()`, `->handlerTries()`, `->handlerBackoff()`
+
+Retry a failed step in place instead of losing the row (see [AiGenerator: Retries](ai-generator.md#retries) for the rules, the wait and the worker timeouts). Off by default.
+
+```php
+AiGenerateAction::make('importProposals')
+    ->forModel(Proposal::class)
+    ->sourceRecords(fn () => $rows)
+    ->retries(3, backoff: [5, 30, 120])   // AI calls: 3 retries; inline and ->queued()
+    ->handleUsing(CreateProposal::class)
+    ->handlerTries(3)                     // handler: 3 attempts per row
+    ->handlerBackoff([10, 60]);
+```
+
+- `->retries(int|Closure $times, int|array $backoff = [5, 30, 120])` retries each failed AI call (retryable errors only: rate limited, overloaded, connection). It works with every destination, and a Closure receives `$userInput`.
+- `->handlerTries()` and `->handlerBackoff()` configure the per-row / per-chunk handler (`->handleUsing()` / `->handleChunkUsing()`). They are ignored when the action has no handler.
+- A handler exception implementing `Contracts\NotRetryable` is never retried. For a custom `retryWhen` rule, use `Handle` on an `AiGenerator`.
+- The longest wait is capped by `batch_tracking.retries.max_wait` (default 60 seconds), and a queued run's worker timeout must cover the waits.
+
 ### Large imports — `->queued()`
 
 For more than ~50 rows, running AI calls synchronously in a web request exceeds timeouts and blocks the UI. `->queued()` flips the records loop onto the queue: the request returns immediately after dispatching a `Bus::batch` of per-chunk jobs, each making one AI call on a worker.
@@ -369,7 +388,7 @@ What happens on `->queued()`:
 - Your queue must support **batching** — `->queued()` uses `Bus::batch`, which needs Laravel's `job_batches` table (`php artisan queue:batches-table` if it isn't already in your migrations) and a batch-capable queue connection. The package ships no migration for this; it's the standard Laravel batch requirement.
 - Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler (`->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)`) with `->sourceRecords()`; a custom `->outputSchema()` is fine with a class handler. A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws.
 - Queued mode **always persists a run** (the run row is how per-chunk outcomes are aggregated across jobs), regardless of `->trackBatchRuns()`.
-- **Retries:** each un-throttled `ProcessChunkJob` runs with `tries = 1`; a throttled one instead gets a retry window for its rate-limit releases (a real exception still fails it at once, see [throttle](ai-generator.md#queue-connection-and-throttle)). `createRecords` is **not** idempotent — a retried chunk would re-create rows — so retries are off by default. `updateRecords` (update-by-primary-key) is naturally retry-safe.
+- **Job retries:** each un-throttled `ProcessChunkJob` runs with `tries = 1`; a throttled one instead gets a retry window for its rate-limit releases (a real exception still fails it at once, see [throttle](ai-generator.md#queue-connection-and-throttle)). `createRecords` is **not** idempotent — a retried chunk would re-create rows — so job-level retries are off by default (retrying a failed AI call or handler *in place* is safe: see [Retries](#retries-retries-handlertries-handlerbackoff)). `updateRecords` (update-by-primary-key) is naturally retry-safe.
 - **Source serialization:** `updateRecords` rows travel as their primary key and are re-fetched fresh on the worker (so the write hits current DB state; a row deleted mid-run becomes a recorded failure). Array/`createRecords` rows travel as plain-array snapshots.
 - **Attachments** are first-class on the queue (both the chunked loop and the single-call path below). They're resolved in-request and serialized into the jobs, so they must be **disk-backed** (`Storage`), base64, or remote — a `local-*` filesystem path isn't reachable from a worker and is rejected at dispatch.
 

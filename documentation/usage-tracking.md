@@ -42,6 +42,8 @@ class TrackAiUsage
 
 Register it in `EventServiceProvider` the usual Laravel way. The event also fires from the Solaris fakes (`AiFormAction::fake()`, `ImageGenerationAction::fake()`, `DictationFieldAction::fake()`) so you can test your listener without hitting a real provider — the fake dispatches with a zero-token `Usage`.
 
+**Queued runs and retries.** Queued batch runs dispatch both events from the worker too (`SolarisResponseReceived` per successful call, `SolarisResponseFailed` per failed one). There the action name and class come from the run's config, the user is the one stored on the run row (`null` when there is none), and `livewireComponent` is `null`. With [retries](ai-generator.md#retries) enabled, every failed attempt dispatches `SolarisResponseFailed` and the successful one `SolarisResponseReceived`, so a listener sees each attempt. The worker's action fake dispatches no events; the inline fake dispatches `SolarisResponseFailed` for `Throwable` entries ([Testing](testing.md#simulating-retries)).
+
 **What the event deliberately does NOT carry:** the prompt text, the source field values, or the AI response. These can be large, may contain PII, and would bloat any listener's storage. Use `SolarisPromptLogger` (gate it on `prompt_logging_enabled`) if you need that level of detail for development.
 
 **Versioning note:** these events ship in `0.1.0`. Apps that adopt Solaris on `0.1.x` and don't register a listener can opt into tracking later by registering one — but only future calls will be captured. Plan accordingly.
