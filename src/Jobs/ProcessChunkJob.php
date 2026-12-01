@@ -505,8 +505,16 @@ class ProcessChunkJob implements ShouldQueue
             return $this->writer();
         }
 
+        $handle = ($this->config->handlerPerChunk ? Handle::bulk($handler) : Handle::using($handler))
+            ->tries($this->config->handlerTries)
+            ->backoff($this->config->handlerBackoff);
+
+        if ($this->config->handlerRetryWhen !== null) {
+            $handle->retryWhen($this->config->handlerRetryWhen);
+        }
+
         return new HandlerTerminal(
-            $this->config->handlerPerChunk ? Handle::bulk($handler) : Handle::using($handler),
+            $handle,
             $this->config->runId,
             $this->config->runId,
             $this->config->userInput,

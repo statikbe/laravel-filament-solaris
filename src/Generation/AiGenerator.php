@@ -555,6 +555,10 @@ class AiGenerator
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure handler to the worker — use a class implementing RowHandler (or ChunkHandler for Handle::bulk()), or run inline.');
         }
 
+        if ($this->destination instanceof Handle && $this->destination->getRetryWhen() instanceof Closure) {
+            throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure retryWhen to the worker — use a class implementing RetryDecider, or run inline.');
+        }
+
         $rows = $this->sourceRows();
 
         if ($rows === null) {
@@ -657,8 +661,10 @@ class AiGenerator
         $handle = $this->destination instanceof Handle ? $this->destination : null;
         $handler = $handle?->getHandler();
 
-        if ($handler instanceof Closure) {
-            throw new LogicException('AiGenerator::buildRunConfig() received a closure handler; runQueued() should have rejected it.');
+        $retryWhen = $handle?->getRetryWhen();
+
+        if ($handler instanceof Closure || $retryWhen instanceof Closure) {
+            throw new LogicException('AiGenerator::buildRunConfig() received a closure handler or retryWhen; runQueued() should have rejected it.');
         }
 
         $queued = $this->runOptions instanceof Queued ? $this->runOptions : null;
@@ -698,6 +704,9 @@ class AiGenerator
             actionClass: $this->sourceClass,
             aiRetries: $queued?->getRetries() ?? 0,
             aiBackoff: $queued?->getBackoff() ?? [5, 30, 120],
+            handlerTries: $handle?->getTries() ?? 1,
+            handlerBackoff: $handle?->getBackoff() ?? [5, 30, 120],
+            handlerRetryWhen: $retryWhen,
         );
     }
 

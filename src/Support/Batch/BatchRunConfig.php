@@ -7,6 +7,7 @@ use Laravel\Ai\Enums\Lab;
 use Statikbe\FilamentSolaris\Contracts\AfterChunkWritten;
 use Statikbe\FilamentSolaris\Contracts\AfterWritten;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
+use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 
@@ -38,6 +39,10 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *
  * `aiRetries` / `aiBackoff` (spec 55) are the run's AI-call retry settings; an
  * older payload restores them off.
+ *
+ * `handlerTries` / `handlerBackoff` / `handlerRetryWhen` (spec 55) are the Handle's
+ * retry settings; the decider travels as a RetryDecider class-string only (a
+ * closure is rejected at dispatch). An older payload restores one attempt.
  */
 final readonly class BatchRunConfig
 {
@@ -54,6 +59,8 @@ final readonly class BatchRunConfig
      * @param  array<string, mixed>  $userInput
      * @param  class-string|null  $actionClass
      * @param  int|array<int, int>  $aiBackoff
+     * @param  int|array<int, int>  $handlerBackoff
+     * @param  class-string<RetryDecider>|null  $handlerRetryWhen
      */
     public function __construct(
         public string $actionName,
@@ -88,6 +95,9 @@ final readonly class BatchRunConfig
         public ?string $actionClass = null,
         public int $aiRetries = 0,
         public int|array $aiBackoff = [5, 30, 120],
+        public int $handlerTries = 1,
+        public int|array $handlerBackoff = [5, 30, 120],
+        public ?string $handlerRetryWhen = null,
     ) {}
 
     /**
