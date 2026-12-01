@@ -241,6 +241,13 @@ untouched, unnormalised, unsanitised. This is already true (sanitizers apply in
 `RecordWriter`, on the write-back path only). Written down so the handler terminal does
 not regress it.
 
+> **Superseded (Sten, 2026-12-01):** [spec 52](52-handle-destinations.md) decided the opposite
+> for the handler terminal — `RowResult::$output` is **sanitized** before the handler sees it
+> (the generator's sanitizers run first), and that stays. What remains of this section: Solaris
+> delivers the output faithfully apart from the sanitizers the app configured, and records no
+> provenance of the model's reasoning. (Spec 56's result collection — which stores *what a row
+> produced*, incl. a link to a written model — is not provenance in this sense.)
+
 ### 4.6 Mode-scoped configuration objects — open, design with the terminals
 
 *Added 2026-11-23 (Sten's idea, from the spec 49 discussion).*
