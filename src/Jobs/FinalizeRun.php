@@ -13,13 +13,15 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
+use Statikbe\FilamentSolaris\Support\Batch\CompletionMessageResolver;
 use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
 
 /**
  * Bus ->finally hook: mark the run done (Failed on cancel or job-level failure),
  * fire SolarisBatchCompleted (the event substrate), then run the run's completion
  * handlers (resolved from run.meta) against a queued BatchSummary. The summary
- * carries the run's collected results (spec 56) when run.meta says it collected.
+ * carries the run's collected results (spec 56) when run.meta says it collected,
+ * and the message of the run's CompletionMessage class (run.meta) when set.
  */
 class FinalizeRun implements ShouldQueue
 {
@@ -63,6 +65,9 @@ class FinalizeRun implements ShouldQueue
             results: $results,
             resultsTruncated: $resultsTruncated,
         );
+
+        $message = $run->meta['completionMessage'] ?? null;
+        $summary = CompletionMessageResolver::apply(is_string($message) ? $message : null, $summary);
 
         $handlers = CompletionHandlerRunner::resolve($run->meta['completionHandlers'] ?? null);
 

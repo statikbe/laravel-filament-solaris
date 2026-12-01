@@ -75,6 +75,11 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
             ]);
         }
 
+        // A custom completion message (spec 56) replaces only the title.
+        if ($summary->message !== null) {
+            $notification->title($summary->message);
+        }
+
         return $notification;
     }
 

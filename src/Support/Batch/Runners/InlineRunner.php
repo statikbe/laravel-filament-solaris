@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Files\File;
 use LogicException;
+use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -18,6 +19,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
+use Statikbe\FilamentSolaris\Support\Batch\CompletionMessageResolver;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\HookError;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
@@ -43,6 +45,7 @@ final class InlineRunner
      * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generateResponse
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
+     * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
      */
     public function run(
         string $actionName,
@@ -54,12 +57,13 @@ final class InlineRunner
         ?SolarisBatchRun $run,
         array $completionHandlers,
         array $userInput,
+        string|Closure|null $completionMessage = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
         (new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink))->process($rows, $batchSize);
 
-        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
     }
 
     /**
@@ -73,6 +77,7 @@ final class InlineRunner
      * @param  Closure(array<string, mixed>|Model, array<int, File>, ?string): mixed  $callOne
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
+     * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
      */
     public function runEach(
         string $actionName,
@@ -85,6 +90,7 @@ final class InlineRunner
         ?SolarisBatchRun $run,
         array $completionHandlers,
         array $userInput,
+        string|Closure|null $completionMessage = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
@@ -93,7 +99,7 @@ final class InlineRunner
 
         (new BatchProcessor($identifierKey, $unused, $terminal, $sink))->processEach($rows, $resolveAttachments, $callOne, renderPrompt: $renderPrompt);
 
-        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
     }
 
     /**
@@ -104,6 +110,7 @@ final class InlineRunner
      * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generateResponse
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
+     * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
      */
     public function runFromScratch(
         string $actionName,
@@ -113,6 +120,7 @@ final class InlineRunner
         ?SolarisBatchRun $run,
         array $completionHandlers,
         array $userInput,
+        string|Closure|null $completionMessage = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
@@ -120,7 +128,7 @@ final class InlineRunner
         $processor = new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink);
         $sink->record($processor->writeAll($generateResponse([])));
 
-        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput);
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
     }
 
     /**
@@ -145,6 +153,7 @@ final class InlineRunner
      *
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
+     * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
      */
     private function complete(
         string $actionName,
@@ -152,6 +161,7 @@ final class InlineRunner
         ?SolarisBatchRun $run,
         array $completionHandlers,
         array $userInput,
+        string|Closure|null $completionMessage,
     ): BatchSummary {
         foreach ($collector->discarded() as $drop) {
             $this->logToFailureChannel($drop->reason);
@@ -178,7 +188,7 @@ final class InlineRunner
 
         [$results, $resultsTruncated] = $this->summaryResults($collector, $run);
 
-        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers, $collector->hookErrors(), $results, $resultsTruncated);
+        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers, $collector->hookErrors(), $results, $resultsTruncated, $completionMessage);
     }
 
     /**
@@ -201,14 +211,16 @@ final class InlineRunner
     }
 
     /**
-     * Close out a run: log any failures and hook errors, then run the completion
-     * handlers against a path-agnostic summary.
+     * Close out a run: log any failures and hook errors, resolve the custom
+     * completion message, then run the completion handlers against a
+     * path-agnostic summary.
      *
      * @param  array<int, FailedRecord>  $failures
      * @param  array<string, mixed>  $userInput
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<int, HookError>  $hookErrors
      * @param  array<int, SolarisBatchResult|CollectedResult>  $results
+     * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
      */
     public function finalize(
         string $actionName,
@@ -221,6 +233,7 @@ final class InlineRunner
         array $hookErrors = [],
         array $results = [],
         bool $resultsTruncated = false,
+        string|Closure|null $completionMessage = null,
     ): BatchSummary {
         if ($failures !== [] || $hookErrors !== []) {
             $this->reportFailures($actionName, $failures, $hookErrors);
@@ -239,6 +252,8 @@ final class InlineRunner
             results: $results,
             resultsTruncated: $resultsTruncated,
         );
+
+        $summary = CompletionMessageResolver::apply($completionMessage, $summary);
 
         (new CompletionHandlerRunner)->run($completionHandlers, $summary);
 

@@ -3,10 +3,12 @@
 namespace Statikbe\FilamentSolaris\Generation;
 
 use Statikbe\FilamentSolaris\Generation\Concerns\HasAiRetries;
+use Statikbe\FilamentSolaris\Generation\Concerns\HasCompletionMessage;
 
 final class Inline
 {
     use HasAiRetries;
+    use HasCompletionMessage;
 
     protected bool $tracked = false;
 

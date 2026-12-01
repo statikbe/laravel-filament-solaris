@@ -20,6 +20,9 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
  * eager-loaded) for a tracked / queued run, CollectedResult value objects for an
  * untracked inline run; empty when collection is off. `resultsTruncated` says
  * more exist (query SolarisBatchRun::results() for all of them).
+ *
+ * `message` (spec 56) is the custom completion title resolved from the run's
+ * CompletionMessage before the handlers run; null = the default title.
  */
 final readonly class BatchSummary
 {
@@ -39,7 +42,27 @@ final readonly class BatchSummary
         public int $hookErrors = 0,
         public array $results = [],
         public bool $resultsTruncated = false,
+        public ?string $message = null,
     ) {}
+
+    /** A copy carrying `$message` (the custom completion title, spec 56). */
+    public function withMessage(?string $message): self
+    {
+        return new self(
+            actionName: $this->actionName,
+            runId: $this->runId,
+            succeeded: $this->succeeded,
+            failed: $this->failed,
+            discarded: $this->discarded,
+            status: $this->status,
+            queued: $this->queued,
+            userInput: $this->userInput,
+            hookErrors: $this->hookErrors,
+            results: $this->results,
+            resultsTruncated: $this->resultsTruncated,
+            message: $message,
+        );
+    }
 
     public function total(): int
     {

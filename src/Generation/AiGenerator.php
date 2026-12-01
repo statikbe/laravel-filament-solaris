@@ -21,6 +21,7 @@ use LogicException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
+use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
@@ -559,6 +560,10 @@ class AiGenerator
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure retryWhen to the worker — use a class implementing RetryDecider, or run inline.');
         }
 
+        if ($options?->getCompletionMessage() instanceof Closure) {
+            throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure completionMessage to the worker — use a class implementing CompletionMessage, or run inline.');
+        }
+
         $rows = $this->sourceRows();
 
         if ($rows === null) {
@@ -807,6 +812,7 @@ class AiGenerator
             run: $run,
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
+            completionMessage: $this->runOptions?->getCompletionMessage(),
         );
     }
 
@@ -842,6 +848,7 @@ class AiGenerator
             run: $run,
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
+            completionMessage: $this->runOptions?->getCompletionMessage(),
         );
     }
 
@@ -921,6 +928,7 @@ class AiGenerator
             run: $run,
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
+            completionMessage: $this->runOptions?->getCompletionMessage(),
         );
     }
 
@@ -1115,7 +1123,22 @@ class AiGenerator
             completionHandlers: $this->completionHandlers(),
             attachFailureReport: $this->attachesFailureReport(),
             collectResults: $this->collectsResults(),
+            completionMessage: $this->queuedCompletionMessage(),
         );
+    }
+
+    /**
+     * The completion-message class a run row carries in its meta for the worker
+     * (spec 56). A Closure never reaches here on a queued run (runQueued() rejects
+     * it); a tracked inline run resolves its message in-process, so stores none.
+     *
+     * @return class-string<CompletionMessage>|null
+     */
+    protected function queuedCompletionMessage(): ?string
+    {
+        $message = $this->runOptions instanceof Queued ? $this->runOptions->getCompletionMessage() : null;
+
+        return is_string($message) ? $message : null;
     }
 
     /** Whether the destination collects results (spec 56); off without a destination. */

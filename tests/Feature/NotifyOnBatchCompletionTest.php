@@ -188,3 +188,49 @@ it('attaches the report when the run opted in via meta even with config off', fu
     $data = $user->fresh()->notifications()->first()->data;
     expect(collect($data['actions'] ?? [])->pluck('url')->filter())->not->toBeEmpty();
 });
+
+// ── Custom completion message (spec 56) ──────────────────────────
+
+it('uses the summary message as the title of an inline toast', function () {
+    app(NotifyOnBatchCompletion::class)->handle(
+        new BatchSummary('act', null, 3, 0, 0, BatchRunStatus::Completed, queued: false, message: '3 proposals ready'),
+    );
+
+    Notification::assertNotified('3 proposals ready');
+});
+
+it('keeps the colour and download actions when a message replaces the title', function (BatchRunStatus $status, int $succeeded, int $failed, string $colour) {
+    $user = NotifiableUser::create(['name' => 'M', 'email' => 'm@x.test', 'password' => 'x']);
+    $run = SolarisBatchRun::create([
+        'action_name' => 'x', 'user_id' => (string) $user->getKey(),
+        'status' => $status, 'succeeded' => $succeeded, 'failed' => $failed,
+    ]);
+
+    app(NotifyOnBatchCompletion::class)->handle(
+        new BatchSummary('x', $run->id, $succeeded, $failed, 0, $status, queued: true, message: 'Custom title'),
+    );
+
+    $data = $user->fresh()->notifications()->first()->data;
+    expect($data['title'])->toBe('Custom title')
+        ->and($data['status'])->toBe($colour)
+        ->and(collect($data['actions'] ?? [])->pluck('url')->filter()->values()->all())->toBe([
+            BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Csv),
+            BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Xlsx),
+        ]);
+})->with([
+    'partial failure' => [BatchRunStatus::Completed, 2, 1, 'warning'],
+    'failed run' => [BatchRunStatus::Failed, 0, 2, 'danger'],
+]);
+
+it('keeps the success colour with a message', function () {
+    $user = NotifiableUser::create(['name' => 'N', 'email' => 'n@x.test', 'password' => 'x']);
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'user_id' => (string) $user->getKey(), 'status' => BatchRunStatus::Completed, 'succeeded' => 3, 'failed' => 0]);
+
+    app(NotifyOnBatchCompletion::class)->handle(
+        new BatchSummary('x', $run->id, 3, 0, 0, BatchRunStatus::Completed, queued: true, message: 'All good'),
+    );
+
+    $data = $user->fresh()->notifications()->first()->data;
+    expect($data['title'])->toBe('All good')
+        ->and($data['status'])->toBe('success');
+});
