@@ -26,6 +26,8 @@ final class ResultValue
 {
     private const MAX_DEPTH = 64;
 
+    private const MAX_NODES = 10_000;
+
     public static function fromReturn(int $index, ?string $key, mixed $returned): CollectedResult
     {
         if ($returned instanceof Model) {
@@ -60,21 +62,34 @@ final class ResultValue
             return null;
         }
 
-        return json_decode(json_encode(self::reduce($value), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), true, 512, JSON_THROW_ON_ERROR);
+        $stack = [];
+        $visited = 0;
+
+        return json_decode(
+            json_encode(self::reduce($value, 0, $stack, $visited), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
     }
 
     /**
-     * The depth guard turns a self-referencing value into a catchable exception
-     * instead of a fatal stack/memory overflow. An empty plain object ends up as
-     * `[]` (JSON values are decoded as associative arrays).
+     * Bounded walk: a depth cap, a total node budget and cycle detection on the
+     * objects currently being descended into turn self-referencing or runaway
+     * values into a catchable exception instead of a fatal or a hung worker.
+     * An empty plain object ends up as `[]` (JSON is decoded as associative arrays).
+     *
+     * @param  array<int, true>  $stack  ids of the objects on the recursion stack
      */
-    private static function reduce(mixed $value, int $depth = 0): mixed
+    private static function reduce(mixed $value, int $depth, array &$stack, int &$visited): mixed
     {
         if ($depth > self::MAX_DEPTH) {
-            throw new InvalidArgumentException('A collected result value is nested too deeply (more than '.self::MAX_DEPTH.' levels) or references itself.');
+            throw new InvalidArgumentException('A collected result value is nested too deeply (more than '.self::MAX_DEPTH.' levels).');
         }
 
-        $next = $depth + 1;
+        if (++$visited > self::MAX_NODES) {
+            throw new InvalidArgumentException('A collected result value is too large (more than '.self::MAX_NODES.' nested values).');
+        }
 
         // Model first: it is also Arrayable and JsonSerializable, which would dump its attributes.
         if ($value instanceof Model) {
@@ -90,45 +105,50 @@ final class ResultValue
             throw new InvalidArgumentException('A collected result value cannot contain a closure.');
         }
 
-        if ($value instanceof Enumerable) {
-            return self::reduce($value->all(), $next);
-        }
-
-        if ($value instanceof JsonSerializable) {
-            return self::reduce(self::unwrapped($value, $value->jsonSerialize()), $next);
-        }
-
-        if ($value instanceof Arrayable) {
-            return self::reduce(self::unwrapped($value, $value->toArray()), $next);
-        }
-
         if (is_array($value)) {
-            return array_map(fn (mixed $item): mixed => self::reduce($item, $next), $value);
+            $reduced = [];
+            foreach ($value as $itemKey => $item) {
+                $reduced[$itemKey] = self::reduce($item, $depth + 1, $stack, $visited);
+            }
+
+            return $reduced;
         }
 
-        // A plain DateTime has no public properties; Carbon is JsonSerializable (handled above).
-        if ($value instanceof DateTimeInterface) {
+        // A plain DateTime has no public properties; Carbon is JsonSerializable (handled in unwrap()).
+        if ($value instanceof DateTimeInterface && ! $value instanceof JsonSerializable) {
             return $value->format(DATE_ATOM);
         }
 
-        if ($value instanceof Stringable) {
+        if ($value instanceof Stringable && ! $value instanceof JsonSerializable && ! $value instanceof Arrayable) {
             return (string) $value;
         }
 
-        if (is_object($value)) {
-            return self::reduce(get_object_vars($value), $next);
+        if (! is_object($value)) {
+            return $value;
         }
 
-        return $value;
+        $id = spl_object_id($value);
+        if (isset($stack[$id])) {
+            throw new InvalidArgumentException('A collected result value references itself.');
+        }
+
+        $stack[$id] = true;
+
+        try {
+            return self::reduce(self::unwrap($value), $depth + 1, $stack, $visited);
+        } finally {
+            unset($stack[$id]);
+        }
     }
 
-    private static function unwrapped(object $object, mixed $serialized): mixed
+    private static function unwrap(object $value): mixed
     {
-        if ($serialized === $object) {
-            throw new InvalidArgumentException('A collected result value serializes to itself.');
-        }
-
-        return $serialized;
+        return match (true) {
+            $value instanceof Enumerable => $value->all(),
+            $value instanceof JsonSerializable => $value->jsonSerialize(),
+            $value instanceof Arrayable => $value->toArray(),
+            default => get_object_vars($value),
+        };
     }
 
     private static function key(Model $model): ?string

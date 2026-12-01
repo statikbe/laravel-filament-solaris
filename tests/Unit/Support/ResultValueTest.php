@@ -135,7 +135,31 @@ it('stores null and reports a value that references itself', function (Closure $
             return $this;
         }
     }],
+    'object with two self-references' => [function () {
+        $o = new stdClass;
+        $o->a = $o;
+        $o->b = $o;
+
+        return $o;
+    }],
+    'array referencing itself twice' => [function () {
+        $a = [];
+        $a['x'] = &$a;
+        $a['y'] = &$a;
+
+        return $a;
+    }],
+    'too many values' => [fn () => array_fill(0, 10_001, 1)],
 ]);
+
+it('encodes a wide value under the node budget and a shared (non-cyclic) object', function () {
+    $shared = (object) ['n' => 1];
+    $wide = array_fill(0, 4_000, ['ok' => true]);
+
+    expect(ResultValue::fromReturn(0, null, $wide)->value)->toBe($wide)
+        ->and(ResultValue::fromReturn(0, null, ['a' => $shared, 'b' => $shared])->value)
+        ->toBe(['a' => ['n' => 1], 'b' => ['n' => 1]]);
+});
 
 it('formats a plain DateTime as an ATOM string', function () {
     $date = new DateTimeImmutable('2026-12-01 10:30:00', new DateTimeZone('UTC'));
