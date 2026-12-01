@@ -297,12 +297,31 @@ it('spreads a bulk array keyed by RowResult key', function () {
         ->toBe([[0, ['n' => 0]], [1, ['n' => 1]], [2, ['n' => 2]]]);
 });
 
-it('puts any other bulk return whole on the first row of the chunk', function () {
-    handlerCollector(Handle::bulk(fn (array $rows): array => ['only-one'])->collectResults(), rows: 3, perCall: 3)
+it('spreads a short list whose keys are row indexes by index', function () {
+    handlerCollector(Handle::bulk(fn (array $rows): array => [0 => 'a', 1 => 'b'])->collectResults(), rows: 3, perCall: 3)
         ->runInline(Inline::make()->track());
 
     expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->value], storedResults()))
-        ->toBe([[0, ['only-one']], [1, null], [2, null]]);
+        ->toBe([[0, 'a'], [1, 'b'], [2, null]]);
+});
+
+it('spreads a one-item list on a two-row first chunk onto row 0', function () {
+    handlerCollector(Handle::bulk(fn (array $rows): array => [0 => 'x'])->collectResults(), rows: 2, perCall: 2)
+        ->runInline(Inline::make()->track());
+
+    expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->value], storedResults()))
+        ->toBe([[0, 'x'], [1, null]]);
+});
+
+it('puts a wrong-length list whose keys are not row indexes whole on the first row of the chunk', function () {
+    // perCall(3): the second chunk holds rows 3, 4, 5; keys 0 and 1 are none of them.
+    handlerCollector(Handle::bulk(fn (array $rows): array => $rows[0]->index === 0
+        ? array_map(fn (RowResult $row): int => $row->index, $rows)
+        : ['a', 'b'])->collectResults(), rows: 6, perCall: 3)
+        ->runInline(Inline::make()->track());
+
+    expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->value], storedResults()))
+        ->toBe([[0, 0], [1, 1], [2, 2], [3, ['a', 'b']], [4, null], [5, null]]);
 });
 
 it('puts a bulk array with unknown keys whole on the first row', function () {

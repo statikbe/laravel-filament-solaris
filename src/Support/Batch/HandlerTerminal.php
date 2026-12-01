@@ -137,10 +137,11 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
 
     /**
      * Line a per-chunk handler's return up with the chunk's rows (spec 56): a
-     * list with exactly one item per row is matched by position; an array keyed
-     * only by the rows' `index` (or only by their `key`) is matched per row, a
-     * row whose key is missing getting an empty result. Anything else — a
-     * scalar, a list of the wrong length, unknown keys — goes whole onto the
+     * list with exactly one item per row is matched by position; otherwise an
+     * array keyed only by the rows' `index` (or only by their `key`) — a short
+     * list whose keys are row indexes included — is matched per row, a row whose
+     * key is missing getting an empty result. Anything else — a scalar, a list
+     * whose keys aren't all row indexes, unknown keys — goes whole onto the
      * first row and the other rows get empty results. An empty result is a
      * null return (no value, no subject).
      *
@@ -153,7 +154,8 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
             return $returned;
         }
 
-        if (is_array($returned) && $returned !== [] && ! array_is_list($returned)) {
+        // Before the fallback, so a short list whose keys are row indexes ([0 => 'a', 1 => 'b']) spreads by index.
+        if (is_array($returned) && $returned !== []) {
             foreach (['index', 'key'] as $field) {
                 $keys = array_map(fn (RowResult $row): string => (string) $row->{$field}, $rows);
 
