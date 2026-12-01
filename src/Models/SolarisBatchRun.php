@@ -92,6 +92,12 @@ class SolarisBatchRun extends Model
         return $this->hasMany(SolarisBatchProblem::class, 'batch_run_id');
     }
 
+    /** @return HasMany<SolarisBatchResult, $this> */
+    public function results(): HasMany
+    {
+        return $this->hasMany(SolarisBatchResult::class, 'batch_run_id');
+    }
+
     /** @return HasMany<SolarisBatchProblem, $this> */
     public function failures(): HasMany
     {

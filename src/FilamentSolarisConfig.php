@@ -260,6 +260,16 @@ class FilamentSolarisConfig
         return (string) $this->resolveConfig('batch_tracking.database.tables.problems', 'solaris_batch_problems');
     }
 
+    public function getBatchResultsTable(): string
+    {
+        return (string) $this->resolveConfig('batch_tracking.database.tables.results', 'solaris_batch_results');
+    }
+
+    public function getResultsSummaryLimit(): int
+    {
+        return (int) $this->resolveConfig('batch_tracking.results.summary_limit', 100);
+    }
+
     /**
      * Get the completion handlers that fire when a batch run finishes.
      *

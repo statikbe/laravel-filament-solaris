@@ -221,6 +221,7 @@ return [
             'tables' => [
                 'runs' => 'solaris_batch_runs',
                 'problems' => 'solaris_batch_problems',
+                'results' => 'solaris_batch_results',
             ],
             'pruning' => [
                 'after_days' => null, // solaris:prune-batches retention; null = must pass --days
@@ -236,6 +237,9 @@ return [
             'name' => null, // queue for the batch, its jobs and the finalizer; null = app default
             'connection' => null, // queue connection; null = app default
             'throttle_window' => 1440, // minutes a throttled job may be retried (also the TTL of the re-run markers); stretched per run to cover its size
+        ],
+        'results' => [
+            'summary_limit' => 100, // max collected results handed to a completion handler's summary
         ],
         'retries' => [
             'max_wait' => 60, // seconds; upper bound for any single retry wait (backoff or Retry-After)
