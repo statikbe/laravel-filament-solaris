@@ -40,6 +40,7 @@ use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
+use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 use UnexpectedValueException;
 
@@ -695,6 +696,8 @@ class AiGenerator
             throttleKey: $throttle['key'] ?? 'solaris',
             throttleWindowMinutes: $throttle === null ? null : $this->throttleWindowMinutes($jobCount, $throttle['perMinute']),
             actionClass: $this->sourceClass,
+            aiRetries: $queued?->getRetries() ?? 0,
+            aiBackoff: $queued?->getBackoff() ?? [5, 30, 120],
         );
     }
 
@@ -789,7 +792,7 @@ class AiGenerator
             rows: $rows,
             batchSize: $this->perCall(),
             identifierKey: $this->resolveIdentifierKey(),
-            generateResponse: $this->responseGeneratorOverride ?? $this->buildBatchResponseGenerator(),
+            generateResponse: $this->withAiRetries($this->responseGeneratorOverride ?? $this->buildBatchResponseGenerator()),
             terminal: $this->buildTerminal($run),
             run: $run,
             completionHandlers: $this->completionHandlers(),
@@ -824,7 +827,7 @@ class AiGenerator
             identifierKey: $this->resolveIdentifierKey(),
             renderPrompt: fn (array|Model $row): string => $promptBuilder->buildSingle($this->prompt, $row, $userInput),
             resolveAttachments: fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
-            callOne: $this->buildRowCaller(),
+            callOne: $this->withAiRetries($this->buildRowCaller()),
             terminal: $this->buildTerminal($run),
             run: $run,
             completionHandlers: $this->completionHandlers(),
@@ -903,12 +906,34 @@ class AiGenerator
         return (new InlineRunner)->runFromScratch(
             actionName: $this->sourceName,
             identifierKey: $this->resolveIdentifierKey(),
-            generateResponse: $this->responseGeneratorOverride ?? $this->buildFromScratchResponseGenerator(),
+            generateResponse: $this->withAiRetries($this->responseGeneratorOverride ?? $this->buildFromScratchResponseGenerator()),
             terminal: $this->buildTerminal($run),
             run: $run,
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
         );
+    }
+
+    /**
+     * Wrap an AI-call step (the real call or a response seam) in the run's AI-call
+     * retries (spec 55): a retryable failure calls the step again with the same
+     * arguments after the backoff; the last failure propagates as before.
+     */
+    protected function withAiRetries(Closure $step): Closure
+    {
+        $options = $this->runOptions;
+
+        if ($options === null || $options->getRetries() === 0) {
+            return $step;
+        }
+
+        $policy = RetryPolicy::forAiCalls(
+            $options->getRetries(),
+            $options->getBackoff(),
+            FilamentSolaris::config()->getRetryMaxWaitSeconds(),
+        );
+
+        return fn (mixed ...$arguments): mixed => $policy->run(fn (): mixed => $step(...$arguments));
     }
 
     /**

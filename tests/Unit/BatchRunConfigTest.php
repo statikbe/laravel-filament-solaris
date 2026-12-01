@@ -124,3 +124,27 @@ it('carries queue, connection and throttle (defaults none) through serialize()',
         ->and($set->throttlePerMinute)->toBe(20)
         ->and($set->throttleKey)->toBe('openai');
 });
+
+it('carries the AI retry settings (default off) through serialize(), and an older payload restores them off', function () {
+    $args = [
+        'actionName' => 'a', 'modelClass' => null, 'onlyColumns' => [], 'exceptColumns' => [],
+        'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => 'create',
+        'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
+        'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+    ];
+
+    $default = new BatchRunConfig(...$args);
+    $set = unserialize(serialize(new BatchRunConfig(...$args, aiRetries: 3, aiBackoff: [1, 2])));
+
+    $properties = get_object_vars($set);
+    unset($properties['aiRetries'], $properties['aiBackoff']);
+    $body = implode('', array_map(fn (string $name): string => serialize($name).serialize($properties[$name]), array_keys($properties)));
+    $old = unserialize('O:'.strlen(BatchRunConfig::class).':"'.BatchRunConfig::class.'":'.count($properties).':{'.$body.'}');
+
+    expect($default->aiRetries)->toBe(0)
+        ->and($default->aiBackoff)->toBe([5, 30, 120])
+        ->and($set->aiRetries)->toBe(3)
+        ->and($set->aiBackoff)->toBe([1, 2])
+        ->and($old->aiRetries)->toBe(0)
+        ->and($old->aiBackoff)->toBe([5, 30, 120]);
+});

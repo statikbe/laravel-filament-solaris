@@ -6,6 +6,7 @@ use Closure;
 use Laravel\Ai\Files\File;
 use PHPUnit\Framework\Assert;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Throwable;
 
 class AiGenerateActionFake
 {
@@ -14,7 +15,7 @@ class AiGenerateActionFake
     /** @var array<string, mixed> */
     protected array $response = [];
 
-    /** @var array<int, array<string, mixed>>|null */
+    /** @var array<int, array<string, mixed>|Throwable>|null */
     protected ?array $responseQueue = null;
 
     protected ?string $errorMessage = null;
@@ -43,8 +44,10 @@ class AiGenerateActionFake
     /**
      * Activate the fake with a queue of responses, one consumed per call.
      * Throws when exhausted (catches a test bug — too few canned responses).
+     * A Throwable entry is thrown for its call instead of answering — e.g. a
+     * RateLimitedException to exercise AI-call retries.
      *
-     * @param  array<int, array<string, mixed>>  $responses
+     * @param  array<int, array<string, mixed>|Throwable>  $responses
      */
     public static function fakeEach(array $responses): static
     {
@@ -82,9 +85,28 @@ class AiGenerateActionFake
     }
 
     /**
+     * The next canned response; a Throwable fakeEach() entry is thrown.
+     *
      * @return array<string, mixed>
      */
     public function getResponse(): array
+    {
+        $response = $this->nextResponse();
+
+        if ($response instanceof Throwable) {
+            throw $response;
+        }
+
+        return $response;
+    }
+
+    /**
+     * The next canned response, or the Throwable fakeEach() entry for this call
+     * (returned, not thrown, so the caller can record the call first).
+     *
+     * @return array<string, mixed>|Throwable
+     */
+    public function nextResponse(): array|Throwable
     {
         if ($this->responseQueue === null) {
             return $this->response;

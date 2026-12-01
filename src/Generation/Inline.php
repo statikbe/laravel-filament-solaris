@@ -2,8 +2,12 @@
 
 namespace Statikbe\FilamentSolaris\Generation;
 
+use Statikbe\FilamentSolaris\Generation\Concerns\HasAiRetries;
+
 final class Inline
 {
+    use HasAiRetries;
+
     protected bool $tracked = false;
 
     /** @var array<int, class-string> */

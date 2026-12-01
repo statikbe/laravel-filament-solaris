@@ -46,6 +46,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Throwable;
 
 /**
  * Form-agnostic AI action: generates structured data against a schema you
@@ -708,8 +709,7 @@ class AiGenerateAction extends SolarisAction
     {
         return function (array $batch) use ($userInput, $attachments, $provider, $model): BatchResponse {
             $fake = AiGenerateActionFake::getInstance();
-            $rawResponse = $fake->getResponse();
-            $fake->recordCall($this->getName(), $rawResponse, $userInput, $attachments);
+            $rawResponse = $this->nextFakeResponse($userInput, $attachments, [], $provider, $model, batched: true);
 
             if ($fake->shouldSimulateError()) {
                 $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
@@ -803,7 +803,7 @@ class AiGenerateAction extends SolarisAction
 
             // custom outputSchema mode: raw assoc, unchanged.
             $this->runHandler($responseData, $userInput);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             report($e);
             Notification::make()
                 ->title(filament_solaris_trans('notifications.handler_error'))
@@ -1333,10 +1333,8 @@ class AiGenerateAction extends SolarisAction
             $this->buildBatchInstruction($batch, $userInput);
 
             $fake = AiGenerateActionFake::getInstance();
-            $rawResponse = $fake->getResponse();
-
             [, $rows] = $this->enrichBatchWithIdentifier($batch);
-            $fake->recordCall($this->getName(), $rawResponse, $userInput, $attachments, $rows);
+            $rawResponse = $this->nextFakeResponse($userInput, $attachments, $rows, $provider, $model, batched: true);
 
             if ($fake->shouldSimulateError()) {
                 $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
@@ -1363,9 +1361,7 @@ class AiGenerateAction extends SolarisAction
     {
         return function (string $prompt, array $files, array|Model $row) use ($userInput, $provider, $model): array {
             $fake = AiGenerateActionFake::getInstance();
-            $rawResponse = $fake->getResponse();
-
-            $fake->recordCall($this->getName(), $rawResponse, $userInput, $files, [$row]);
+            $rawResponse = $this->nextFakeResponse($userInput, $files, [$row], $provider, $model, batched: false);
 
             if ($fake->shouldSimulateError()) {
                 $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
@@ -1377,6 +1373,40 @@ class AiGenerateAction extends SolarisAction
 
             return $rawResponse;
         };
+    }
+
+    /**
+     * Consume and record one faked AI call. A Throwable fakeEach() entry fires
+     * the fake failed event and is thrown for this call — wrapped as a
+     * BatchGenerationException (original as previous) for a batched or
+     * from-scratch call, so the chunk fails and AI-call retries see the cause.
+     *
+     * @param  array<string, mixed>  $userInput
+     * @param  array<int, File>  $attachments
+     * @param  array<int, array<string, mixed>|Model>  $batch
+     * @return array<string, mixed>
+     */
+    protected function nextFakeResponse(array $userInput, array $attachments, array $batch, mixed $provider, ?string $model, bool $batched): array
+    {
+        $fake = AiGenerateActionFake::getInstance();
+        $response = $fake->nextResponse();
+
+        $fake->recordCall($this->getName(), $response instanceof Throwable ? [] : $response, $userInput, $attachments, $batch);
+
+        if (! $response instanceof Throwable) {
+            return $response;
+        }
+
+        $this->dispatchResponseFailed(
+            $response instanceof AiException ? $response : new AiException($response->getMessage(), (int) $response->getCode(), $response),
+            $provider,
+            $model,
+            0,
+        );
+
+        throw $batched
+            ? new BatchGenerationException($response->getMessage(), (int) $response->getCode(), $response)
+            : $response;
     }
 
     /**
@@ -1479,7 +1509,9 @@ TXT;
     }
 
     /**
-     * @param  array<int, array<string, mixed>>  $responses
+     * One canned response per AI call; a Throwable entry is thrown for its call.
+     *
+     * @param  array<int, array<string, mixed>|Throwable>  $responses
      */
     public static function fakeEach(array $responses): AiGenerateActionFake
     {

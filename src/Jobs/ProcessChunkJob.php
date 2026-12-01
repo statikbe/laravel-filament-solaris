@@ -41,7 +41,10 @@ use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
+use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGenerateActionFakeException;
+use Throwable;
 
 /**
  * One queued chunk of a records-loop run: rebuild the agent from BatchRunConfig
@@ -175,7 +178,7 @@ class ProcessChunkJob implements ShouldQueue
 
         try {
             $this->process($collector);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             // Record now: Laravel's batch bookkeeping may finalise the run before failed() runs.
             $this->recordJobFailure($e);
 
@@ -193,7 +196,7 @@ class ProcessChunkJob implements ShouldQueue
                 count($collector->failures()),
                 count($collector->discarded()),
             );
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             report($e);
         }
     }
@@ -234,7 +237,7 @@ class ProcessChunkJob implements ShouldQueue
      * attempt; an in-handle throw was already recorded by handle()). Laravel may
      * call this after the run was finalised. Never throws.
      */
-    public function failed(\Throwable $e): void
+    public function failed(Throwable $e): void
     {
         $this->recordJobFailure($e);
     }
@@ -244,7 +247,7 @@ class ProcessChunkJob implements ShouldQueue
      * shows them. Skipped once the job's outcome is recorded (cache marker), so no
      * row is counted twice. Never throws.
      */
-    private function recordJobFailure(\Throwable $e): void
+    private function recordJobFailure(Throwable $e): void
     {
         try {
             if (Cache::has($this->recordedKey())) {
@@ -260,7 +263,7 @@ class ProcessChunkJob implements ShouldQueue
             (new DatabaseBatchSink($this->config->runId))->record(new BatchOutcome(0, $failures));
 
             Cache::put($this->recordedKey(), true, now()->addMinutes($this->throttleWindowMinutes()));
-        } catch (\Throwable $internal) {
+        } catch (Throwable $internal) {
             report($internal);
         }
     }
@@ -302,15 +305,20 @@ class ProcessChunkJob implements ShouldQueue
         $sink->record($processor->writeAll($response));
     }
 
+    /**
+     * The chunk's AI call, retried in place per the run's AI-call retries (spec 55).
+     * A final failure becomes a BatchGenerationException carrying the original as
+     * previous, so the processor fails the chunk with its message.
+     */
     private function generate(): BatchResponse
     {
         if (AiGenerateActionFake::isActive()) {
-            $fake = AiGenerateActionFake::getInstance();
-            $raw = $fake->getResponse();
-            $fake->recordCall($this->config->actionName, $raw, [], [], $this->rowDescriptors);
-
-            if ($fake->shouldSimulateError()) {
-                throw new BatchGenerationException($fake->getErrorMessage());
+            try {
+                $raw = $this->aiRetries()->run(fn (): array => $this->fakeResponse([], $this->rowDescriptors));
+            } catch (AiGenerateActionFakeException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
             }
 
             $this->markWritingStarted();
@@ -318,14 +326,12 @@ class ProcessChunkJob implements ShouldQueue
             return BatchResponse::fromArray($raw);
         }
 
-        $agent = (new SolarisAgent)->configure($this->prompt, [], $this->schemaResolver());
-        $agent->withTemperature($this->config->temperature)
-            ->withMaxTokens($this->config->maxTokens)
-            ->withMaxSteps($this->config->maxSteps)
-            ->withTopP($this->config->topP);
+        $agent = $this->makeAgent();
+        $files = $this->rehydrateAttachments();
+        $user = $this->runUser();
 
         try {
-            $response = $this->callAgent($agent, $this->rehydrateAttachments());
+            $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, $user));
         } catch (AiException $e) {
             throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
         }
@@ -337,8 +343,9 @@ class ProcessChunkJob implements ShouldQueue
 
     /**
      * One call per row: the row's single object (no records envelope). Files sent
-     * are the run-level ones, then the row's own. A throw fails only this row
-     * (`AI call error: …`, via BatchProcessor::processEach()).
+     * are the run-level ones, then the row's own. Retried in place per the run's
+     * AI-call retries; a final throw fails only this row (`AI call error: …`, via
+     * BatchProcessor::processEach()).
      *
      * @param  array<string, mixed>  $row  the row descriptor
      * @param  array<int, File>  $rowFiles
@@ -349,26 +356,17 @@ class ProcessChunkJob implements ShouldQueue
         $files = [...$this->rehydrateAttachments(), ...$rowFiles];
 
         if (AiGenerateActionFake::isActive()) {
-            $fake = AiGenerateActionFake::getInstance();
-            $raw = $fake->getResponse();
-            $fake->recordCall($this->config->actionName, $raw, [], $files, [$row]);
-
-            if ($fake->shouldSimulateError()) {
-                throw new \RuntimeException($fake->getErrorMessage());
-            }
+            $raw = $this->aiRetries()->run(fn (): array => $this->fakeResponse($files, [$row]));
 
             $this->markWritingStarted();
 
             return $raw;
         }
 
-        $agent = (new SolarisAgent)->configure($this->prompt, [], $this->schemaResolver());
-        $agent->withTemperature($this->config->temperature)
-            ->withMaxTokens($this->config->maxTokens)
-            ->withMaxSteps($this->config->maxSteps)
-            ->withTopP($this->config->topP);
+        $agent = $this->makeAgent();
+        $user = $this->runUser();
 
-        $response = $this->callAgent($agent, $files)->toArray();
+        $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, $user))->toArray();
 
         $this->markWritingStarted();
 
@@ -376,12 +374,59 @@ class ProcessChunkJob implements ShouldQueue
     }
 
     /**
+     * One faked AI call: the next canned response, recorded; a Throwable entry or
+     * a simulated error is thrown.
+     *
+     * @param  array<int, File>  $files
+     * @param  array<int, array<string, mixed>>  $batch
+     * @return array<string, mixed>
+     */
+    private function fakeResponse(array $files, array $batch): array
+    {
+        $fake = AiGenerateActionFake::getInstance();
+        $response = $fake->nextResponse();
+        $fake->recordCall($this->config->actionName, $response instanceof Throwable ? [] : $response, [], $files, $batch);
+
+        if ($response instanceof Throwable) {
+            throw $response;
+        }
+
+        if ($fake->shouldSimulateError()) {
+            throw new \RuntimeException($fake->getErrorMessage());
+        }
+
+        return $response;
+    }
+
+    private function makeAgent(): SolarisAgent
+    {
+        $agent = (new SolarisAgent)->configure($this->prompt, [], $this->schemaResolver());
+        $agent->withTemperature($this->config->temperature)
+            ->withMaxTokens($this->config->maxTokens)
+            ->withMaxSteps($this->config->maxSteps)
+            ->withTopP($this->config->topP);
+
+        return $agent;
+    }
+
+    /** The run's AI-call retries (spec 55); off for an older payload. */
+    private function aiRetries(): RetryPolicy
+    {
+        return RetryPolicy::forAiCalls(
+            $this->config->aiRetries,
+            $this->config->aiBackoff,
+            FilamentSolaris::config()->getRetryMaxWaitSeconds(),
+        );
+    }
+
+    /**
      * The AI call with usage events (spec 55): action name/class from the config,
-     * the user from the run row, no Livewire component. Throws AiException.
+     * the user (looked up once by the caller, not per attempt), no Livewire
+     * component. Throws AiException.
      *
      * @param  array<int, File>  $files
      */
-    private function callAgent(SolarisAgent $agent, array $files): StructuredAgentResponse
+    private function callAgent(SolarisAgent $agent, array $files, ?Authenticatable $user): StructuredAgentResponse
     {
         return AgentCaller::call(
             $agent,
@@ -392,7 +437,7 @@ class ProcessChunkJob implements ShouldQueue
             $this->config->timeout,
             $this->config->actionName,
             $this->config->actionClass ?? self::class,
-            $this->runUser(),
+            $user,
             null,
         );
     }

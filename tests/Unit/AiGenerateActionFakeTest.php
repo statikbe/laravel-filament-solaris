@@ -59,3 +59,18 @@ it('throws when fakeEach() queue is exhausted', function () {
     $fake->getResponse();
     $fake->getResponse();
 })->throws(AiGenerateActionFakeException::class, 'fakeEach queue exhausted');
+
+it('throws a Throwable fakeEach() entry for that call, then moves on', function () {
+    $fake = AiGenerateActionFake::fakeEach([new RuntimeException('rate limited'), ['name' => 'Bob']]);
+
+    expect(fn () => $fake->getResponse())->toThrow(RuntimeException::class, 'rate limited')
+        ->and($fake->getResponse())->toBe(['name' => 'Bob']);
+});
+
+it('hands a Throwable fakeEach() entry back from nextResponse()', function () {
+    $error = new RuntimeException('rate limited');
+    $fake = AiGenerateActionFake::fakeEach([$error, ['name' => 'Bob']]);
+
+    expect($fake->nextResponse())->toBe($error)
+        ->and($fake->nextResponse())->toBe(['name' => 'Bob']);
+});

@@ -3,9 +3,12 @@
 namespace Statikbe\FilamentSolaris\Generation;
 
 use InvalidArgumentException;
+use Statikbe\FilamentSolaris\Generation\Concerns\HasAiRetries;
 
 final class Queued
 {
+    use HasAiRetries;
+
     /** @var array<int, class-string> */
     protected array $completionHandlers = [];
 

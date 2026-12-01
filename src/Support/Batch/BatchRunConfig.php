@@ -35,6 +35,9 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *
  * `actionClass` (spec 55) is the generator's source class, reported on the
  * worker's usage events; null (an older payload) falls back to ProcessChunkJob.
+ *
+ * `aiRetries` / `aiBackoff` (spec 55) are the run's AI-call retry settings; an
+ * older payload restores them off.
  */
 final readonly class BatchRunConfig
 {
@@ -50,6 +53,7 @@ final readonly class BatchRunConfig
      * @param  array<string, Type>|null  $customSchema
      * @param  array<string, mixed>  $userInput
      * @param  class-string|null  $actionClass
+     * @param  int|array<int, int>  $aiBackoff
      */
     public function __construct(
         public string $actionName,
@@ -82,6 +86,8 @@ final readonly class BatchRunConfig
         public string $throttleKey = 'solaris',
         public ?int $throttleWindowMinutes = null,
         public ?string $actionClass = null,
+        public int $aiRetries = 0,
+        public int|array $aiBackoff = [5, 30, 120],
     ) {}
 
     /**
