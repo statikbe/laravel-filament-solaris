@@ -194,7 +194,8 @@ final class InlineRunner
 
         return match (true) {
             $collected === [] => [[], false],
-            $run !== null => SummaryResults::fromTable($run->id),
+            // A failed table read falls back to the in-memory results.
+            $run !== null => SummaryResults::fromTable($run->id, $collected),
             default => SummaryResults::fromMemory($collected),
         };
     }

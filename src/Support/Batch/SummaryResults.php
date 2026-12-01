@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
+use Throwable;
 
 /**
  * The collected results a {@see BatchSummary} carries (spec 56): the first
@@ -17,20 +18,32 @@ final class SummaryResults
      * A tracked / queued run's stored results, subject eager-loaded. Fetches one
      * row past the limit to tell whether the list is truncated.
      *
-     * @return array{0: array<int, SolarisBatchResult>, 1: bool}
+     * The run has already completed when this is read, so a failed read (the
+     * migration not run yet, a transient DB error) never fails it: the error is
+     * reported and the summary falls back to `$fallback` — an inline run's
+     * in-memory results, or none on the queued path.
+     *
+     * @param  array<int, CollectedResult>  $fallback
+     * @return array{0: array<int, SolarisBatchResult|CollectedResult>, 1: bool}
      */
-    public static function fromTable(string $runId): array
+    public static function fromTable(string $runId, array $fallback = []): array
     {
         $limit = self::limit();
 
-        $results = SolarisBatchResult::query()
-            ->where('batch_run_id', $runId)
-            ->orderBy('index')
-            ->orderBy('id')
-            ->limit($limit + 1)
-            ->with('subject')
-            ->get()
-            ->all();
+        try {
+            $results = SolarisBatchResult::query()
+                ->where('batch_run_id', $runId)
+                ->orderBy('index')
+                ->orderBy('id')
+                ->limit($limit + 1)
+                ->with('subject')
+                ->get()
+                ->all();
+        } catch (Throwable $e) {
+            report($e);
+
+            return self::fromMemory($fallback);
+        }
 
         return self::cap($results, $limit);
     }

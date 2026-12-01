@@ -1,7 +1,9 @@
 <?php
 
+use Illuminate\Database\QueryException;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
@@ -416,4 +418,57 @@ it('completes a tracked inline run without the results table when collection is 
     expect($summary->succeeded)->toBe(2)
         ->and($summary->results)->toBe([])
         ->and($touched)->toBeEmpty();
+});
+
+// ── Robustness: a failed summary query never fails the run ──────
+
+/** Matches a reported QueryException from reading the results table (not from an insert). */
+function summaryReadReported(): Closure
+{
+    return fn (QueryException $e): bool => str_starts_with(strtolower($e->getSql()), 'select')
+        && str_contains($e->getSql(), 'solaris_batch_results');
+}
+
+it('completes a collecting queued run and runs its handlers when the results table read fails', function () {
+    Exceptions::fake();
+    Schema::drop('solaris_batch_results');
+    fakeThreeCreatedRows();
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::from(queuedCollectRows(3))->perCall(2))
+        ->resultsTo(Create::records()->collectResults())
+        ->runQueued(Queued::make()->onCompletion([RecordingHandler::class]));
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Completed)
+        ->and($run->succeeded)->toBe(3)
+        ->and(queuedSummary()->results)->toBe([])
+        ->and(queuedSummary()->resultsTruncated)->toBeFalse();
+
+    Exceptions::assertReported(summaryReadReported());
+});
+
+it('returns a collecting tracked inline summary from memory when the results table read fails', function () {
+    Exceptions::fake();
+    Schema::drop('solaris_batch_results');
+    config()->set('filament-solaris.batch_tracking.results.summary_limit', 2);
+
+    $summary = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::from(queuedCollectRows(3))->perCall(2))
+        ->resultsTo(Create::records()->collectResults())
+        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
+            'records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => strtoupper($batch[$i]['name'])], array_keys($batch)),
+            'failed' => [],
+        ]))
+        ->runInline(Inline::make()->track()->onCompletion([RecordingHandler::class]));
+
+    expect($summary->succeeded)->toBe(3)
+        ->and(SolarisBatchRun::find($summary->runId)->status)->toBe(BatchRunStatus::Completed)
+        ->and($summary->results)->each->toBeInstanceOf(CollectedResult::class)
+        ->and(array_map(fn (CollectedResult $r) => $r->index, $summary->results))->toBe([0, 1])
+        ->and($summary->resultsTruncated)->toBeTrue()
+        ->and(RecordingHandler::$received)->toHaveCount(1);
+
+    Exceptions::assertReported(summaryReadReported());
 });
