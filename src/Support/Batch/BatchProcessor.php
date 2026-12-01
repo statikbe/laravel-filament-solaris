@@ -108,9 +108,9 @@ final class BatchProcessor
             return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row)]);
         }
 
-        [$succeeded, $failures, $hookErrors] = $this->writeRows([[$identifier, $row, $attrs, $row, $files]]);
+        [$succeeded, $failures, $hookErrors, $results] = $this->writeRows([[$identifier, $row, $attrs, $row, $identifier, $files]]);
 
-        return new BatchOutcome($succeeded, $failures, [], $hookErrors);
+        return new BatchOutcome($succeeded, $failures, [], $hookErrors, $results);
     }
 
     /**
@@ -156,7 +156,9 @@ final class BatchProcessor
             $attrs = $outputRecord;
             unset($attrs[$identifierKey]);
 
-            $matched[$positions[$key]] = [$this->runWideIdentifier($id, $offset), $row, $attrs, $row];
+            // Element 4 is the row's run-wide position, for collected results — also
+            // for write terminals, whose identifiers stay chunk-local.
+            $matched[$positions[$key]] = [$this->runWideIdentifier($id, $offset), $row, $attrs, $row, $offset + $positions[$key]];
         }
 
         // Run-wide terminals (handlers) see rows in input order; write terminals keep
@@ -166,7 +168,7 @@ final class BatchProcessor
         }
         $matched = array_values($matched);
 
-        [$succeeded, $failures, $hookErrors] = $this->writeRows($matched);
+        [$succeeded, $failures, $hookErrors, $results] = $this->writeRows($matched);
 
         foreach ($response->failed as $failure) {
             $id = $failure->identifier;
@@ -182,7 +184,7 @@ final class BatchProcessor
             $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: 'no response from AI', input: $row);
         }
 
-        return new BatchOutcome($succeeded, $failures, $discarded, $hookErrors);
+        return new BatchOutcome($succeeded, $failures, $discarded, $hookErrors, $results);
     }
 
     /**
@@ -190,7 +192,8 @@ final class BatchProcessor
      * returned record with a null input, run the hooks, and carry the AI's
      * `failed[]` over. The caller records the returned outcome to its sink.
      * A run-wide terminal gets each record's position in the response (there
-     * is no input to echo); write terminals keep the echoed identifier.
+     * is no input to echo); write terminals keep the echoed identifier. A
+     * collected result's index is always the record's position in the response.
      */
     public function writeAll(BatchResponse $response): BatchOutcome
     {
@@ -202,14 +205,14 @@ final class BatchProcessor
             $attrs = $record;
             unset($attrs[$this->identifierKey]);
 
-            $identifier = $positional ? $position++ : ($record[$this->identifierKey] ?? $index);
+            $identifier = $positional ? $position : ($record[$this->identifierKey] ?? $index);
 
-            $rows[] = [$identifier, null, $attrs, $record];
+            $rows[] = [$identifier, null, $attrs, $record, $position++];
         }
 
-        [$succeeded, $writeFailures, $hookErrors] = $this->writeRows($rows);
+        [$succeeded, $writeFailures, $hookErrors, $results] = $this->writeRows($rows);
 
-        return new BatchOutcome($succeeded, [...$response->failed, ...$writeFailures], [], $hookErrors);
+        return new BatchOutcome($succeeded, [...$response->failed, ...$writeFailures], [], $hookErrors, $results);
     }
 
     /**
@@ -222,8 +225,13 @@ final class BatchProcessor
      * prefix. A hook that throws is report()ed and becomes a HookError — one per
      * written row for a chunk hook — and never changes `succeeded`.
      *
-     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed, 4?: array<int, File>}>  $rows  [identifier, input, attrs, failure input, row files (one-call-per-row only)]
-     * @return array{0: int, 1: array<int, FailedRecord>, 2: array<int, HookError>}
+     * Once the chunk is committed, a {@see CollectingTerminal} turns its written
+     * rows into collected results (spec 56) — also when a hook failed; a failed
+     * write or commit produces none. Collecting never fails a row: a throw is
+     * report()ed and the chunk keeps no results.
+     *
+     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed, 4: int, 5?: array<int, File>}>  $rows  [identifier, input, attrs, failure input, run-wide position, row files (one-call-per-row only)]
+     * @return array{0: int, 1: array<int, FailedRecord>, 2: array<int, HookError>, 3: array<int, CollectedResult>}
      */
     private function writeRows(array $rows): array
     {
@@ -232,17 +240,17 @@ final class BatchProcessor
         $written = [];
 
         foreach ($rows as $tuple) {
-            [$identifier, $input, $attrs, $failureInput] = $tuple;
+            [$identifier, $input, $attrs, $failureInput, $position] = $tuple;
 
             try {
-                $produced = $this->terminal->writeRow($identifier, $input, $attrs, $tuple[4] ?? []);
+                $produced = $this->terminal->writeRow($identifier, $input, $attrs, $tuple[5] ?? []);
             } catch (\Throwable $e) {
                 $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput);
 
                 continue;
             }
 
-            $written[] = [$identifier, $input, $produced, $failureInput];
+            $written[] = [$identifier, $input, $produced, $failureInput, $position];
 
             try {
                 $this->terminal->afterRow($produced);
@@ -253,7 +261,7 @@ final class BatchProcessor
         }
 
         if ($written === []) {
-            return [0, $failures, $hookErrors];
+            return [0, $failures, $hookErrors, []];
         }
 
         $produced = array_column($written, 2);
@@ -265,8 +273,10 @@ final class BatchProcessor
                 $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput);
             }
 
-            return [0, $failures, $hookErrors];
+            return [0, $failures, $hookErrors, []];
         }
+
+        $results = $this->collectResults($written);
 
         try {
             $this->terminal->afterChunk($produced);
@@ -277,7 +287,29 @@ final class BatchProcessor
             }
         }
 
-        return [count($written), $failures, $hookErrors];
+        return [count($written), $failures, $hookErrors, $results];
+    }
+
+    /**
+     * @param  array<int, array{0: mixed, 1: mixed, 2: mixed, 3: mixed, 4: int}>  $written
+     * @return array<int, CollectedResult>
+     */
+    private function collectResults(array $written): array
+    {
+        if (! $this->terminal instanceof CollectingTerminal) {
+            return [];
+        }
+
+        try {
+            return $this->terminal->collectedResults(array_map(
+                static fn (array $row): array => [$row[4], $row[2]],
+                $written,
+            ));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return [];
+        }
     }
 
     /**

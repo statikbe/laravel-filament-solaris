@@ -8,6 +8,7 @@ use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;
 use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
+use Statikbe\FilamentSolaris\Generation\Concerns\CollectsResults;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Throwable;
 
@@ -23,6 +24,8 @@ use Throwable;
  */
 final class Handle
 {
+    use CollectsResults;
+
     protected int $tries = 1;
 
     /** @var int|array<int, int> */

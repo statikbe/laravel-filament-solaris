@@ -21,7 +21,7 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * resolved from the container); the BatchProcessor turns their throws into
  * hook errors.
  */
-class RecordWriter implements RowTerminal
+class RecordWriter implements CollectingTerminal, RowTerminal
 {
     public const CREATE = 'create';
 
@@ -32,6 +32,8 @@ class RecordWriter implements RowTerminal
      * @param  self::CREATE|self::UPDATE  $terminal
      * @param  class-string<AfterWritten>|Closure(WrittenRecord): void|null  $afterWritten
      * @param  class-string<AfterChunkWritten>|Closure(array<int, WrittenRecord>): void|null  $afterChunkWritten
+     * @param  bool  $collectResults  collect one result per written row, its subject the written model (spec 56)
+     * @param  string  $resultKeyPrefix  a collected result's key is "{prefix}:{index}": the run id, or a per-run UUID when untracked
      */
     public function __construct(
         private string $modelClass,
@@ -39,6 +41,8 @@ class RecordWriter implements RowTerminal
         private ?SanitizerExecutor $sanitizers = null,
         private string|Closure|null $afterWritten = null,
         private string|Closure|null $afterChunkWritten = null,
+        private bool $collectResults = false,
+        private string $resultKeyPrefix = '',
     ) {}
 
     /**
@@ -83,6 +87,28 @@ class RecordWriter implements RowTerminal
         } elseif ($this->afterChunkWritten !== null) {
             app($this->afterChunkWritten)->handle($produced);
         }
+    }
+
+    /**
+     * One result per written row, linked to the written model; [] when
+     * collection is off.
+     *
+     * @param  array<int, array{0: int, 1: mixed}>  $rows
+     * @return array<int, CollectedResult>
+     */
+    public function collectedResults(array $rows): array
+    {
+        if (! $this->collectResults) {
+            return [];
+        }
+
+        $results = [];
+        foreach ($rows as [$index, $written]) {
+            /** @var WrittenRecord $written */
+            $results[] = ResultValue::fromModel($index, $this->resultKeyPrefix.':'.$index, $written->model);
+        }
+
+        return $results;
     }
 
     /**

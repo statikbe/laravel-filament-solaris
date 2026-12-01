@@ -948,29 +948,34 @@ class AiGenerator
     /**
      * The row terminal for this run: a {@see HandlerTerminal} for a Handle
      * destination, else the write-back {@see RecordWriter}. Built after the
-     * tracked run exists, so a handler's RowResult key and runId use its id; an
-     * untracked run keys rows on one UUID per run.
+     * tracked run exists, so a handler's RowResult key and runId — and a
+     * collected result's key — use its id; an untracked run keys rows on one
+     * UUID per run.
      */
     protected function buildTerminal(?SolarisBatchRun $run): RowTerminal
     {
+        $keyPrefix = $run->id ?? (string) Str::uuid();
+
         if ($this->destination instanceof Handle) {
             return new HandlerTerminal(
                 $this->destination,
-                $run->id ?? (string) Str::uuid(),
+                $keyPrefix,
                 $run?->id,
                 $this->resolveUserInput(),
                 $this->resolveSanitizers(),
             );
         }
 
-        return $this->buildRecordWriter();
+        return $this->buildRecordWriter($keyPrefix);
     }
 
     /**
      * The write-back terminal for this run, carrying the destination's hooks
-     * (read at run time, like the other destination values).
+     * and result collection (read at run time, like the other destination values).
+     *
+     * @param  string  $resultKeyPrefix  prefix of a collected result's key: the run id, or a per-run UUID
      */
-    protected function buildRecordWriter(): RecordWriter
+    protected function buildRecordWriter(string $resultKeyPrefix = ''): RecordWriter
     {
         return new RecordWriter(
             $this->modelClass,
@@ -978,6 +983,8 @@ class AiGenerator
             $this->resolveSanitizers(),
             $this->writeDestination()?->getAfterWritten(),
             $this->writeDestination()?->getAfterChunkWritten(),
+            $this->writeDestination()?->collectsResults() ?? false,
+            $resultKeyPrefix,
         );
     }
 

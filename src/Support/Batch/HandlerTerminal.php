@@ -21,9 +21,15 @@ use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
  *
  * @internal
  */
-class HandlerTerminal implements RowTerminal
+class HandlerTerminal implements CollectingTerminal, RowTerminal
 {
     private ?object $resolved = null;
+
+    /** @var array<string, mixed> per-row handler returns of the current chunk, by RowResult key (collection on only) */
+    private array $rowReturns = [];
+
+    /** The per-chunk handler's return for the current chunk (collection on only). */
+    private mixed $chunkReturn = null;
 
     private ?RetryPolicy $retryPolicy = null;
 
@@ -57,7 +63,11 @@ class HandlerTerminal implements RowTerminal
         );
 
         if (! $this->handle->isPerChunk()) {
-            $this->call($row);
+            $returned = $this->call($row);
+
+            if ($this->handle->collectsResults()) {
+                $this->rowReturns[$row->key] = $returned;
+            }
         }
 
         return $row;
@@ -66,9 +76,49 @@ class HandlerTerminal implements RowTerminal
     /** @param  array<int, RowResult>  $produced */
     public function commitChunk(array $produced): void
     {
+        $this->chunkReturn = null;
+
         if ($this->handle->isPerChunk()) {
-            $this->call($produced);
+            $returned = $this->call($produced);
+
+            if ($this->handle->collectsResults()) {
+                $this->chunkReturn = $returned;
+            }
         }
+    }
+
+    /**
+     * One result per committed row: a per-row handler's return, or the
+     * per-chunk handler's return spread over the chunk's rows
+     * ({@see spreadChunkReturn()}).
+     *
+     * @param  array<int, array{0: int, 1: mixed}>  $rows
+     * @return array<int, CollectedResult>
+     */
+    public function collectedResults(array $rows): array
+    {
+        if (! $this->handle->collectsResults()) {
+            return [];
+        }
+
+        /** @var array<int, RowResult> $produced */
+        $produced = array_column($rows, 1);
+
+        if ($this->handle->isPerChunk()) {
+            $returns = $this->spreadChunkReturn($produced, $this->chunkReturn);
+        } else {
+            $returns = array_map(fn (RowResult $row): mixed => $this->rowReturns[$row->key] ?? null, $produced);
+        }
+
+        $this->rowReturns = [];
+        $this->chunkReturn = null;
+
+        $results = [];
+        foreach ($rows as $position => [$index]) {
+            $results[] = ResultValue::fromReturn($index, $produced[$position]->key, $returns[$position]);
+        }
+
+        return $results;
     }
 
     public function afterRow(mixed $produced): void {}
@@ -86,26 +136,61 @@ class HandlerTerminal implements RowTerminal
     }
 
     /**
+     * Line a per-chunk handler's return up with the chunk's rows (spec 56): a
+     * list with exactly one item per row is matched by position; an array keyed
+     * only by the rows' `index` (or only by their `key`) is matched per row, a
+     * row whose key is missing getting an empty result. Anything else — a
+     * scalar, a list of the wrong length, unknown keys — goes whole onto the
+     * first row and the other rows get empty results. An empty result is a
+     * null return (no value, no subject).
+     *
+     * @param  array<int, RowResult>  $rows
+     * @return array<int, mixed> one return per row, by position
+     */
+    private function spreadChunkReturn(array $rows, mixed $returned): array
+    {
+        if (is_array($returned) && array_is_list($returned) && count($returned) === count($rows)) {
+            return $returned;
+        }
+
+        if (is_array($returned) && $returned !== [] && ! array_is_list($returned)) {
+            foreach (['index', 'key'] as $field) {
+                $keys = array_map(fn (RowResult $row): string => (string) $row->{$field}, $rows);
+
+                if (array_diff(array_map('strval', array_keys($returned)), $keys) === []) {
+                    return array_map(
+                        fn (RowResult $row): mixed => $returned[$row->{$field}] ?? null,
+                        $rows,
+                    );
+                }
+            }
+        }
+
+        return [$returned, ...array_fill(0, count($rows) - 1, null)];
+    }
+
+    /**
      * Call the handler, retried per the Handle's tries / backoff / retryWhen
      * (spec 55) — with the same payload on every attempt, so a RowResult's key
      * stays stable. The last error propagates once the tries are used up.
      *
+     * Returns what the successful attempt returned.
+     *
      * @param  RowResult|array<int, RowResult>  $payload
      */
-    private function call(RowResult|array $payload): void
+    private function call(RowResult|array $payload): mixed
     {
         $handler = $this->handle->getHandler();
 
-        $this->retryPolicy()->run(function () use ($handler, $payload): void {
+        return $this->retryPolicy()->run(function () use ($handler, $payload): mixed {
             if ($handler instanceof Closure) {
-                $handler($payload);
-
-                return;
+                return $handler($payload);
             }
 
             /** @var RowHandler|ChunkHandler $instance */
             $instance = $this->resolved ??= app($handler);
-            $instance->handle($payload);
+
+            return $instance->handle($payload);
         });
     }
 
