@@ -251,6 +251,9 @@ abstract class SolarisAction extends Action
      * On success, dispatches {@see SolarisResponseReceived} when the
      * response carries a Usage object and routes the same data through
      * {@see SolarisPromptLogger::logUsage()} for development visibility.
+     * The event carries the provider/model the response's meta names (the
+     * ones actually used, after any failover), falling back to the requested
+     * `$provider` / `$model`, plus laravel/ai's invocation id for agent calls.
      *
      * On AiException, dispatches {@see SolarisResponseFailed} before
      * sending the user-facing error notification. Returns null so the
@@ -309,7 +312,16 @@ abstract class SolarisAction extends Action
         $usage = $this->extractUsage($response);
 
         if ($usage !== null) {
-            $this->dispatchResponseReceived($usage, $provider, $model, $durationMs);
+            // Report what was actually used (after any failover), not what was requested.
+            $meta = $response->meta;
+
+            $this->dispatchResponseReceived(
+                $usage,
+                $meta->provider ?? $provider,
+                $meta->model ?? $model,
+                $durationMs,
+                $response instanceof AgentResponse ? $response->invocationId : null,
+            );
         }
 
         return $response;
@@ -331,6 +343,7 @@ abstract class SolarisAction extends Action
         Lab|array|string|null $provider,
         ?string $model,
         int $durationMs,
+        ?string $invocationId = null,
     ): void {
         SolarisResponseReceived::dispatch(
             $this->getName(),
@@ -341,6 +354,7 @@ abstract class SolarisAction extends Action
             $durationMs,
             auth()->user(),
             $this->getLivewire(),
+            $invocationId,
         );
 
         SolarisPromptLogger::logUsage($this->getName(), $usage, $provider, $model, $durationMs);

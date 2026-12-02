@@ -72,7 +72,8 @@ it('keeps an explicit provider without mixing in the configured default model', 
 
     Event::assertDispatched(
         SolarisResponseReceived::class,
-        fn (SolarisResponseReceived $e) => $e->provider === 'anthropic' && $e->model === null,
+        // The event reports the model actually used: anthropic's own default, not the configured one.
+        fn (SolarisResponseReceived $e) => $e->provider === 'anthropic' && $e->model !== null && $e->model !== 'default-model',
     );
 });
 

@@ -18,8 +18,10 @@ use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
  *
  * On failure it dispatches SolarisResponseFailed and throws an AiException (a
  * non-AiException is wrapped, keeping the original as previous). On success it
- * dispatches SolarisResponseReceived and logs the usage. A throwing listener
- * or logger is report()ed and swallowed (see safely()).
+ * dispatches SolarisResponseReceived with the provider/model the response names
+ * (falling back to the requested ones) and laravel/ai's invocation id, and logs
+ * the usage. A throwing listener or logger is report()ed and swallowed (see
+ * safely()).
  */
 final class AgentCaller
 {
@@ -61,7 +63,11 @@ final class AgentCaller
 
         $durationMs = self::elapsedMs($startedAt);
 
-        self::safely(fn () => SolarisResponseReceived::dispatch($actionName, $actionClass, $response->usage, $provider, $model, $durationMs, $user, $livewire));
+        // Report what was actually used (after any failover), not what was requested.
+        $provider = $response->meta->provider ?? $provider;
+        $model = $response->meta->model ?? $model;
+
+        self::safely(fn () => SolarisResponseReceived::dispatch($actionName, $actionClass, $response->usage, $provider, $model, $durationMs, $user, $livewire, $response->invocationId));
 
         self::safely(fn () => SolarisPromptLogger::logUsage($actionName, $response->usage, $provider, $model, $durationMs));
 

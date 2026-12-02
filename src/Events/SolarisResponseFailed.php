@@ -20,6 +20,9 @@ use Statikbe\FilamentSolaris\Generation\AiGenerator;
  * (which then sends the action-specific error notification and returns null to
  * its caller), or from {@see AiGenerator::runInline()}
  * (which then rethrows the exception for the caller to handle).
+ *
+ * There is no response on failure, so `provider` / `model` are the requested
+ * values (possibly a provider list or null).
  */
 final class SolarisResponseFailed
 {
