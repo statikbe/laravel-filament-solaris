@@ -4,6 +4,7 @@ use Filament\Forms\Components\Textarea;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Support\UserInput;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\GenerateFormComponent;
@@ -105,18 +106,17 @@ it('injects $userInput into the per-row ->prompt() closure in the records loop',
 });
 
 it('appends the ## User context block to the single-call instruction', function () {
-    $action = AiGenerateAction::make('test')
+    SolarisAgent::fake([['x' => 'y']]);
+
+    AiGenerateAction::make('test')
         ->prompt('Do the thing.')
-        ->outputSchema(fn ($s) => ['x' => $s->string()]);
+        ->outputSchema(fn ($s) => ['x' => $s->string()])
+        ->handleUsing(fn (array $data) => null)
+        ->execute(['focus' => 'SEO']);
 
-    $ref = new ReflectionMethod($action, 'resolveInstruction');
-    $ref->setAccessible(true);
-
-    $result = $ref->invoke($action, ['focus' => 'SEO']);
-
-    expect($result)->toContain('Do the thing.')
-        ->and($result)->toContain('## User context')
-        ->and($result)->toContain('"focus": "SEO"');
+    SolarisAgent::assertPrompted(fn ($prompt) => $prompt->contains('Do the thing.')
+        && $prompt->contains('## User context')
+        && $prompt->contains('"focus": "SEO"'));
 });
 
 it('appends ## User context BEFORE ## Records in the batch instruction', function () {
@@ -140,18 +140,17 @@ it('appends ## User context BEFORE ## Records in the batch instruction', functio
 });
 
 it('omits ## User context when $userInput is empty or all-null', function () {
+    SolarisAgent::fake([['x' => 'y'], ['x' => 'y']]);
+
     $action = AiGenerateAction::make('test')
         ->prompt('Do the thing.')
-        ->outputSchema(fn ($s) => ['x' => $s->string()]);
+        ->outputSchema(fn ($s) => ['x' => $s->string()])
+        ->handleUsing(fn (array $data) => null);
 
-    $ref = new ReflectionMethod($action, 'resolveInstruction');
-    $ref->setAccessible(true);
+    $action->execute([]);
+    $action->execute(['x' => null, 'y' => '']);
 
-    $emptyResult = $ref->invoke($action, []);
-    $allNullResult = $ref->invoke($action, ['x' => null, 'y' => '']);
-
-    expect($emptyResult)->not->toContain('## User context')
-        ->and($allNullResult)->not->toContain('## User context');
+    SolarisAgent::assertNotPrompted(fn ($prompt) => $prompt->contains('## User context'));
 });
 
 it('throws BadMethodCallException when ->withDefaultUserInput() is called on AiGenerateAction', function () {
@@ -162,14 +161,14 @@ it('throws BadMethodCallException when ->withDefaultUserInput() is called on AiG
 });
 
 it('injects $userInput into a ->count() closure', function () {
-    $action = AiGenerateAction::make('test')
+    SolarisAgent::fake([['records' => [], 'failed' => []]]);
+
+    AiGenerateAction::make('test')
         ->prompt('Seed.')
         ->forModel(SeedCategory::class)
         ->count(fn (array $userInput) => (int) ($userInput['n'] ?? 1))
-        ->handleUsing(fn () => null);
+        ->handleUsing(fn () => null)
+        ->execute(['n' => 7]);
 
-    $ref = new ReflectionMethod($action, 'resolveInstruction');
-    $ref->setAccessible(true);
-
-    expect($ref->invoke($action, ['n' => 7]))->toContain('Generate 7 records');
+    SolarisAgent::assertPrompted(fn ($prompt) => $prompt->contains('Generate 7 records'));
 });

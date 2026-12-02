@@ -85,22 +85,6 @@ class AiGenerateActionFake
     }
 
     /**
-     * The next canned response; a Throwable fakeEach() entry is thrown.
-     *
-     * @return array<string, mixed>
-     */
-    public function getResponse(): array
-    {
-        $response = $this->nextResponse();
-
-        if ($response instanceof Throwable) {
-            throw $response;
-        }
-
-        return $response;
-    }
-
-    /**
      * The next canned response, or the Throwable fakeEach() entry for this call
      * (returned, not thrown, so the caller can record the call first).
      *
@@ -216,9 +200,9 @@ class AiGenerateActionFake
     }
 
     /**
-     * Record the exact value handed to the handler closure — a raw array in
-     * custom-schema mode, a BatchResponse in forModel mode, a RowResult per row or
-     * an array of RowResults per chunk — so assertHandledWith reflects what the
+     * Record the exact value handed to the handler closure — a raw array on a
+     * custom-schema single call, a RowResult per row, or an array of RowResults per
+     * chunk or forModel() single call — so assertHandledWith reflects what the
      * handler actually received. Per-row / per-chunk rows are also collected for
      * assertRowsHandled.
      */
@@ -257,7 +241,7 @@ class AiGenerateActionFake
 
     /**
      * Assert the ->handleUsing() handler ran, and inspect the exact value it
-     * received (raw array in custom-schema mode, BatchResponse in forModel mode).
+     * received (raw array in custom-schema mode, RowResult[] in forModel mode).
      * Fails if no handler ran — e.g. on a ->createRecords()/->updateRecords() run.
      */
     public function assertHandledWith(Closure $callback): void

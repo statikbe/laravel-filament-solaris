@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\GenerateFormComponent;
@@ -45,7 +45,7 @@ it('shows an error notification when the handler throws', function () {
         ->assertNotified();
 });
 
-it('seeds records via forModel and hands the handler a BatchResponse', function () {
+it('seeds records via forModel and hands the handler RowResult[]', function () {
     Schema::create('seed_categories', function ($table) {
         $table->id();
         $table->string('name');
@@ -63,7 +63,7 @@ it('seeds records via forModel and hands the handler a BatchResponse', function 
     expect(SeedCategory::count())->toBe(2)
         ->and(SeedCategory::pluck('slug')->all())->toEqualCanonicalizing(['tech', 'science']);
 
-    AiGenerateAction::assertHandledWith(fn (BatchResponse $data) => expect($data->records)->toHaveCount(2));
+    AiGenerateAction::assertHandledWith(fn (array $data) => expect($data)->toHaveCount(2)->each->toBeInstanceOf(RowResult::class));
 
     Schema::dropIfExists('seed_categories');
 });

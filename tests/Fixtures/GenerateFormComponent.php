@@ -107,7 +107,7 @@ class GenerateFormComponent extends FormsComponent
             ->prompt('Generate realistic blog categories.')
             ->forModel(SeedCategory::class)
             ->count(2)
-            ->handleUsing(fn ($data) => collect($data->records)->each(fn (array $row) => SeedCategory::create($row)));
+            ->handleUsing(fn (array $data) => collect($data)->each(fn (RowResult $row) => SeedCategory::create($row->output)));
     }
 
     public function importCategoriesAction(): AiGenerateAction
@@ -304,7 +304,7 @@ class GenerateFormComponent extends FormsComponent
 
     public function seedCategoriesCreateAction(): AiGenerateAction
     {
-        // Single-call createRecords (no sourceRecords) — exercises handleSingleCallResponse create path.
+        // Single-call createRecords (no sourceRecords) — the from-scratch create path.
         return AiGenerateAction::make('seedCategoriesCreate')
             ->prompt('Parse the input into categories.')
             ->forModel(SeedCategory::class)

@@ -125,7 +125,7 @@ it('rejects a class-string handleUsing without sourceRecords', function () {
     AiGenerateAction::fake(['plausible' => true]);
 
     expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('classRowHandlerWithoutSource'))
-        ->toThrow(RuntimeException::class, 'AiGenerateAction ->handleUsing(class-string) needs ->sourceRecords(); a single call takes a Closure.');
+        ->toThrow(RuntimeException::class, 'AiGenerateAction ->handleUsing(class-string) needs ->sourceRecords() or ->forModel(); a custom-schema single call takes a Closure.');
 });
 
 it('rejects handleChunkUsing without sourceRecords', function () {

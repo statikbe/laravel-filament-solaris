@@ -44,7 +44,6 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
-use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
@@ -86,7 +85,7 @@ class AiGenerateAction extends SolarisAction
     /** @var array<string, array<int, mixed>> */
     protected array $columnEnums = [];
 
-    /** @var class-string<RowHandler>|Closure|null */
+    /** @var class-string<RowHandler>|class-string<ChunkHandler>|Closure|null */
     protected string|Closure|null $handler = null;
 
     /** @var class-string<ChunkHandler>|Closure|null */
@@ -230,16 +229,17 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Without ->sourceRecords(): one call, a Closure receiving `$data` (custom-schema
-     * mode → raw `array`; forModel mode → a `BatchResponse` with `->records` /
-     * `->failed`), `$userInput`, and Filament's standard DI.
+     * Without ->sourceRecords(): one call. Custom-schema mode → a Closure receiving
+     * the raw `array $data`, `$userInput` and Filament's standard DI. forModel mode →
+     * every generated row at once as `array<int, RowResult>` — a Closure gets it as
+     * `$data` (or `$rows`) with `$userInput`; a class implements {@see ChunkHandler}.
      *
      * With ->sourceRecords(): runs once per generated row. A Closure receives
      * `$result` (the {@see RowResult}), `$output`, `$source`, `$attachments`,
      * `$userInput` or any `RowResult`-typed parameter; a class implementing
      * {@see RowHandler} also runs on the queue.
      *
-     * @param  class-string<RowHandler>|Closure  $handler
+     * @param  class-string<RowHandler>|class-string<ChunkHandler>|Closure  $handler
      */
     public function handleUsing(string|Closure $handler): static
     {
@@ -435,7 +435,7 @@ class AiGenerateAction extends SolarisAction
      * created / updated record for ->createRecords() / ->updateRecords(), the
      * return value (or returned model) for ->handleUsing() / ->handleChunkUsing().
      * Read them on the summary (`$summary->results`) or via
-     * SolarisBatchRun::results(). Ignored on the single-call path.
+     * SolarisBatchRun::results(). Ignored on a custom-schema single call.
      */
     public function collectResults(bool $collect = true): static
     {
@@ -448,8 +448,8 @@ class AiGenerateAction extends SolarisAction
      * A custom completion-notification title (spec 56): a class implementing
      * {@see CompletionMessage} (inline and queued), or a Closure evaluated with
      * `$summary`, `$results` and `$userInput` (inline only — a queued run rejects
-     * it). Returning null / '' keeps the default title. Ignored on the
-     * single-call path.
+     * it). Returning null / '' keeps the default title. Ignored on a
+     * custom-schema single call.
      *
      * @param  class-string<CompletionMessage>|Closure  $message
      */
@@ -623,28 +623,16 @@ class AiGenerateAction extends SolarisAction
             return;
         }
 
-        // From-scratch create (no ->sourceRecords()): a write terminal → the
-        // service seeds + writes + finalizes (inline or queued). Reached only for
-        // createRecords; updateRecords always has a source (validated upstream).
-        if ($this->writeTerminal !== null) {
-            $this->executeFromScratchCreate($userInput);
+        // From scratch (no ->sourceRecords()) with forModel(): the service seeds
+        // ->count() records into createRecords or the handler (Handle::bulk, so
+        // the handler gets RowResult[]). updateRecords always has a source.
+        if ($this->modelClass !== null) {
+            $this->executeFromScratch($userInput);
 
             return;
         }
 
-        if (AiGenerateActionFake::isActive()) {
-            $this->executeFake($userInput);
-
-            return;
-        }
-
-        $result = $this->runSingleCallViaGenerator($userInput);
-
-        if ($result === null) {
-            return;
-        }
-
-        $this->handleSingleCallResponse($result->data, $userInput);
+        $this->executeSingleCall($userInput);
     }
 
     /**
@@ -669,14 +657,13 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Seed-from-scratch create via the headless service. The service throws on an
-     * AI failure (wrapped as BatchGenerationException); convert it back to the
-     * action's user-facing notification — translated for a real AiException, the
-     * raw message for a fake-simulated error (matching the old executeFake UX).
+     * Seed-from-scratch run via the headless service (createRecords, or a
+     * forModel() handler). The service throws on an AI failure (wrapped as
+     * BatchGenerationException); convert it to the action's notification.
      *
      * @param  array<string, mixed>  $userInput
      */
-    protected function executeFromScratchCreate(array $userInput): void
+    protected function executeFromScratch(array $userInput): void
     {
         $generator = $this->makeFromScratchGenerator($userInput);
 
@@ -690,18 +677,29 @@ class AiGenerateAction extends SolarisAction
         try {
             $generator->runInline($this->inlineRunOptions($userInput, tracked: false));
         } catch (BatchGenerationException $e) {
-            $previous = $e->getPrevious();
-
-            $previous instanceof AiException
-                ? SolarisNotification::sendAiErrorNotification($previous)
-                : Notification::make()->title($e->getMessage())->danger()->send();
+            $this->notifyCallFailure($e);
         }
     }
 
     /**
+     * The user-facing notification for a failed AI call: translated for a real
+     * AiException (also as a BatchGenerationException's cause), the raw message
+     * for a fake-simulated error.
+     */
+    protected function notifyCallFailure(AiException|BatchGenerationException $e): void
+    {
+        $cause = $e instanceof BatchGenerationException ? $e->getPrevious() : $e;
+
+        $cause instanceof AiException
+            ? SolarisNotification::sendAiErrorNotification($cause)
+            : Notification::make()->title($e->getMessage())->danger()->send();
+    }
+
+    /**
      * Translate this action's resolved from-scratch config into a headless
-     * {@see AiGenerator} (createRecords, no source). Under a fake, inject the
-     * canned single-call response generator.
+     * {@see AiGenerator} (forModel, no source): ->count() generated rows into
+     * createRecords or the handler. Under a fake, inject the canned single-call
+     * response generator.
      *
      * @param  array<string, mixed>  $userInput
      */
@@ -709,6 +707,7 @@ class AiGenerateAction extends SolarisAction
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         $attachments = $this->resolveAttachments($userInput);
+        $count = $this->resolveRecordCount($userInput);
 
         $generator = AiGenerator::make()
             ->eventSource($this->getName(), static::class)
@@ -717,8 +716,8 @@ class AiGenerateAction extends SolarisAction
             ->except($this->exceptColumns)
             ->columnHints($this->columnHints)
             ->columnEnums($this->columnEnums)
-            ->inputRows(Rows::generate($this->resolveRecordCount($userInput))->userInput($userInput))
-            ->resultsTo($this->withResultCollection($this->withWriteHooks(Create::records())))
+            ->inputRows(Rows::generate($count)->userInput($userInput))
+            ->resultsTo($this->withResultCollection($this->resolveFromScratchDestination($userInput)))
             ->prompt($this->wrapFromScratchInstruction())
             ->provider($provider, $model)
             ->timeout($this->resolveTimeout())
@@ -731,11 +730,30 @@ class AiGenerateAction extends SolarisAction
 
         if (AiGenerateActionFake::isActive()) {
             $generator->responseGenerator(
-                $this->makeFromScratchFakeResponseGenerator($userInput, $attachments, $provider, $model),
+                $this->makeFromScratchFakeResponseGenerator($userInput, $attachments, $count, $provider, $model),
             );
         }
 
         return $generator;
+    }
+
+    /**
+     * The from-scratch destination: a forModel() handler gets every generated
+     * row at once (Handle::bulk, RowResult[]); otherwise createRecords with this
+     * action's write hooks.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function resolveFromScratchDestination(array $userInput): Create|Handle
+    {
+        if ($this->handler === null) {
+            return $this->withWriteHooks(Create::records());
+        }
+
+        /** @var class-string<ChunkHandler>|Closure $handler validateConfiguration() allows only a ChunkHandler class here */
+        $handler = $this->handler;
+
+        return $this->applyHandlerRetries(Handle::bulk($this->wrapChunkHandler($handler, $userInput)));
     }
 
     /**
@@ -792,111 +810,75 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * Fake single-call response generator injected into the from-scratch
-     * {@see AiGenerator} under a fake: replay the canned response, record the call,
-     * fire the fake events — throwing BatchGenerationException on a simulated error.
+     * {@see AiGenerator} under a fake: build the seed prompt (so prompt-closure
+     * errors surface under the fake), then answer with the canned response.
      *
      * @param  array<string, mixed>  $userInput
      * @param  array<int, File>  $attachments
      * @return Closure(array<int, array<string, mixed>|Model>): BatchResponse
      */
-    protected function makeFromScratchFakeResponseGenerator(array $userInput, array $attachments, mixed $provider, ?string $model): Closure
+    protected function makeFromScratchFakeResponseGenerator(array $userInput, array $attachments, int $count, mixed $provider, ?string $model): Closure
     {
-        return function (array $batch) use ($userInput, $attachments, $provider, $model): BatchResponse {
-            $fake = AiGenerateActionFake::getInstance();
-            $rawResponse = $this->nextFakeResponse($userInput, $attachments, [], $provider, $model, batched: true);
+        return function (array $batch) use ($userInput, $attachments, $count, $provider, $model): BatchResponse {
+            BatchPromptBuilder::fromScratch($this->wrapFromScratchInstruction(), $count, $userInput);
 
-            if ($fake->shouldSimulateError()) {
-                $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
-
-                throw new BatchGenerationException($fake->getErrorMessage());
-            }
-
-            $this->dispatchFakeResponseReceived($provider, $model);
-
-            return BatchResponse::fromArray($rawResponse);
+            return BatchResponse::fromArray($this->answerFakeCall($userInput, $attachments, [], $provider, $model));
         };
     }
 
     /**
-     * Resolve the single-call configuration and run it through the headless
-     * AiGenerator. Returns null (after sending the error notification) when the
-     * call fails, so the caller can short-circuit — mirroring the previous
-     * executeAiCall() contract.
+     * Fake single structured call (custom ->outputSchema()), injected into the
+     * {@see AiGenerator} single-response seam: answer with the canned response.
      *
      * @param  array<string, mixed>  $userInput
+     * @return Closure(string, array<int, File>): array<string, mixed>
      */
-    protected function runSingleCallViaGenerator(array $userInput): ?GenerationResult
+    protected function makeSingleFakeResponseGenerator(array $userInput, mixed $provider, ?string $model): Closure
     {
-        ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
-
-        $generator = AiGenerator::make()
-            ->prompt($this->resolveInstruction($userInput))
-            ->schema($this->resolveSchemaResolver())
-            ->provider($provider, $model)
-            ->timeout($this->resolveTimeout())
-            ->options($this->resolveGenerationOptions())
-            ->attachments($this->resolveAttachments($userInput))
-            ->eventSource($this->getName(), static::class)
-            ->forLivewire($this->getLivewire())
-            ->forUser(auth()->user());
-
-        try {
-            return $generator->runInline();
-        } catch (AiException $e) {
-            SolarisNotification::sendAiErrorNotification($e);
-
-            return null;
-        }
+        return fn (string $prompt, array $files): array => $this->answerFakeCall($userInput, $files, [], $provider, $model);
     }
 
     /**
+     * One faked batched or single AI call: consume + record the canned response
+     * and fire the fake event — throwing BatchGenerationException on a simulated error.
+     *
      * @param  array<string, mixed>  $userInput
+     * @param  array<int, File>  $attachments
+     * @param  array<int, array<string, mixed>|Model>  $batch
+     * @return array<string, mixed>
      */
-    protected function executeFake(array $userInput = []): void
+    protected function answerFakeCall(array $userInput, array $attachments, array $batch, mixed $provider, ?string $model): array
     {
         $fake = AiGenerateActionFake::getInstance();
-        $data = $fake->getResponse();
-        $attachments = $this->resolveAttachments($userInput);
-        $fake->recordCall($this->getName(), $data, $userInput, $attachments);
-
-        ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
+        $rawResponse = $this->nextFakeResponse($userInput, $attachments, $batch, $provider, $model, batched: true);
 
         if ($fake->shouldSimulateError()) {
             $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
-            Notification::make()->title($fake->getErrorMessage())->danger()->send();
 
-            return;
+            throw new BatchGenerationException($fake->getErrorMessage());
         }
 
         $this->dispatchFakeResponseReceived($provider, $model);
-        $this->handleSingleCallResponse($data, $userInput);
+
+        return $rawResponse;
     }
 
     /**
-     * Handle the response from a single (non-loop) AI call. In forModel mode the
-     * payload is parsed as a BatchResponse for unified handling; failures are
-     * surfaced via the batch summary. In custom-outputSchema mode the raw assoc
-     * array is handed to the user handler unchanged.
+     * A custom ->outputSchema() single call through the generator's
+     * single-response path; the handler receives the raw structured array.
      *
-     * @param  array<string, mixed>  $responseData
      * @param  array<string, mixed>  $userInput
      */
-    protected function handleSingleCallResponse(array $responseData, array $userInput = []): void
+    protected function executeSingleCall(array $userInput): void
     {
+        $result = $this->runSingleCallViaGenerator($userInput);
+
+        if ($result === null) {
+            return;
+        }
+
         try {
-            if ($this->modelClass !== null) {
-                // forModel handler mode: hand over a BatchResponse with the
-                // synthetic identifier key stripped from each record, so handlers
-                // never see the echoed _index / primary key. (Write terminals never
-                // reach here — createRecords routes through the service.)
-                $batchResponse = BatchResponse::fromArray($responseData);
-                $this->runHandler($this->stripIdentifierKey($batchResponse, $this->resolveIdentifierKey()), $userInput);
-
-                return;
-            }
-
-            // custom outputSchema mode: raw assoc, unchanged.
-            $this->runHandler($responseData, $userInput);
+            $this->runHandler($result->data, $userInput);
         } catch (Throwable $e) {
             report($e);
             Notification::make()
@@ -907,66 +889,77 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Invoke the user handler with the resolved payload, recording the exact
-     * value it received on the fake (so assertHandledWith reflects reality).
+     * Resolve the single-call configuration and run it through the headless
+     * AiGenerator. Returns null (after sending the error notification) when the
+     * call fails, so the caller can short-circuit. Under a fake, the canned
+     * response answers through the generator's single-response seam; the prompt
+     * is built either way.
      *
      * @param  array<string, mixed>  $userInput
      */
-    protected function runHandler(mixed $payload, array $userInput): void
+    protected function runSingleCallViaGenerator(array $userInput): ?GenerationResult
+    {
+        ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
+
+        // validateConfiguration() guarantees ->outputSchema() without ->forModel().
+        assert($this->schemaResolver !== null);
+
+        $instruction = $this->instruction instanceof Closure
+            ? $this->evaluate($this->instruction, ['userInput' => $userInput])
+            : $this->instruction;
+
+        $prompt = BatchPromptBuilder::appendUserContext(
+            (string) ($instruction instanceof View ? $instruction->render() : $instruction),
+            $userInput,
+        );
+
+        $generator = AiGenerator::make()
+            ->prompt($prompt)
+            ->schema($this->schemaResolver)
+            ->provider($provider, $model)
+            ->timeout($this->resolveTimeout())
+            ->options($this->resolveGenerationOptions())
+            ->attachments($this->resolveAttachments($userInput))
+            ->eventSource($this->getName(), static::class)
+            ->forLivewire($this->getLivewire())
+            ->forUser(auth()->user());
+
+        if (AiGenerateActionFake::isActive()) {
+            $generator->singleResponseGenerator($this->makeSingleFakeResponseGenerator($userInput, $provider, $model));
+        }
+
+        try {
+            $result = $generator->runInline();
+            assert($result instanceof GenerationResult);
+
+            return $result;
+        } catch (AiException|BatchGenerationException $e) {
+            $this->notifyCallFailure($e);
+
+            return null;
+        }
+    }
+
+    /**
+     * Invoke the single-call handler with the raw structured array, recording
+     * the exact value it received on the fake (so assertHandledWith reflects reality).
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function runHandler(array $payload, array $userInput): void
     {
         if (AiGenerateActionFake::isActive()) {
             AiGenerateActionFake::getInstance()->recordHandlerCall($payload);
         }
 
-        // validateConfiguration() rejects a class-string handler without a source.
+        // validateConfiguration() rejects a class-string handler on a custom-schema single call.
         assert($this->handler instanceof Closure);
 
         $this->evaluate($this->handler, [
             'data' => $payload,
             'userInput' => $userInput,
         ]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $userInput
-     */
-    protected function resolveInstruction(array $userInput = []): string
-    {
-        $instruction = $this->instruction;
-
-        if ($instruction instanceof Closure) {
-            $instruction = $this->evaluate($instruction, ['userInput' => $userInput]);
-        }
-
-        if ($instruction instanceof View) {
-            $instruction = $instruction->render();
-        }
-
-        $instruction = (string) $instruction;
-
-        if ($this->modelClass !== null) {
-            $count = (int) $this->evaluate($this->recordCount, ['userInput' => $userInput]);
-            $instruction = trim($instruction."\n\nGenerate {$count} records.");
-        }
-
-        $instruction = $this->appendUserContext($instruction, $userInput);
-
-        if ($this->modelClass !== null) {
-            $instruction = $this->appendSingleCallInstructions($instruction);
-        }
-
-        return $instruction;
-    }
-
-    /**
-     * Append a `## User context` JSON block to the instruction when the
-     * user-input modal yielded any filled values. No-op for empty input.
-     *
-     * @param  array<string, mixed>  $userInput
-     */
-    protected function appendUserContext(string $instruction, array $userInput): string
-    {
-        return BatchPromptBuilder::appendUserContext($instruction, $userInput);
     }
 
     /**
@@ -1028,48 +1021,6 @@ class AiGenerateAction extends SolarisAction
         return true;
     }
 
-    /**
-     * @return Closure(JsonSchemaTypeFactory): array<string, Type>
-     */
-    protected function resolveSchemaResolver(): Closure
-    {
-        if ($this->schemaResolver !== null) {
-            return $this->schemaResolver;
-        }
-
-        // validateConfiguration() guarantees a model when no outputSchema is set.
-        assert($this->modelClass !== null);
-
-        $identifierKey = $this->resolveIdentifierKey();
-        $modelClass = $this->modelClass;
-
-        return fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->build(
-            $schema,
-            $modelClass,
-            $identifierKey,
-            $this->onlyColumns,
-            $this->exceptColumns,
-            $this->columnHints,
-            $this->columnEnums,
-        );
-    }
-
-    /**
-     * Identifier key for the records-loop and single-call createRecords paths.
-     * - updateRecords: the model's primary key column name (validated upstream that source rows are Models).
-     * - createRecords (with or without source): `_index`.
-     */
-    protected function resolveIdentifierKey(): string
-    {
-        if ($this->writeTerminal === RecordWriter::UPDATE) {
-            assert($this->modelClass !== null);
-
-            return (new ($this->modelClass)())->getKeyName();
-        }
-
-        return '_index';
-    }
-
     private function validateConfiguration(): void
     {
         $hasSchema = $this->schemaResolver !== null;
@@ -1096,10 +1047,16 @@ class AiGenerateAction extends SolarisAction
             throw new RuntimeException('AiGenerateAction terminals are mutually exclusive: pick one of ->handleUsing(), ->handleChunkUsing(), ->createRecords(), ->updateRecords().');
         }
 
-        // A single call (no source) hands `$data` to a Closure; class row handlers
-        // and chunk handlers only exist on the records loop.
+        // A custom-schema single call hands `$data` to a Closure; a forModel()
+        // single call hands every row at once, so a class must be a ChunkHandler.
         if (is_string($this->handler) && $this->source === null) {
-            throw new RuntimeException('AiGenerateAction ->handleUsing(class-string) needs ->sourceRecords(); a single call takes a Closure.');
+            if (! $hasModel) {
+                throw new RuntimeException('AiGenerateAction ->handleUsing(class-string) needs ->sourceRecords() or ->forModel(); a custom-schema single call takes a Closure.');
+            }
+
+            if (! is_subclass_of($this->handler, ChunkHandler::class)) {
+                throw new RuntimeException('AiGenerateAction ->handleUsing(class-string) on a ->forModel() single call (no ->sourceRecords()) needs a class implementing '.ChunkHandler::class."; got {$this->handler}.");
+            }
         }
 
         if ($this->chunkHandler !== null && $this->source === null) {
@@ -1217,7 +1174,8 @@ class AiGenerateAction extends SolarisAction
         if ($this->modelClass !== null) {
             $generator->forModel($this->modelClass);
         } else {
-            $generator->schema($this->resolveSchemaResolver());
+            assert($this->schemaResolver !== null);
+            $generator->schema($this->schemaResolver);
         }
 
         $this->applySanitizersTo($generator);
@@ -1314,8 +1272,9 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * Wrap a per-chunk handler Closure so it is evaluated with Filament DI
-     * (`$rows`, `$userInput`) and recorded on the fake. A class-string passes
-     * through so it can travel to the queue worker.
+     * (`$rows` — also as `$data`, the forModel() single call's name — and
+     * `$userInput`) and recorded on the fake. A class-string passes through so it
+     * can travel to the queue worker.
      *
      * @param  class-string<ChunkHandler>|Closure  $handler
      * @param  array<string, mixed>  $userInput
@@ -1334,6 +1293,7 @@ class AiGenerateAction extends SolarisAction
 
             return $this->evaluate($handler, [
                 'rows' => $rows,
+                'data' => $rows,
                 'userInput' => $userInput,
             ]);
         };
@@ -1385,19 +1345,9 @@ class AiGenerateAction extends SolarisAction
             // Resolve the instruction so prompt-closure errors still surface under the fake.
             $this->buildBatchInstruction($batch, $userInput);
 
-            $fake = AiGenerateActionFake::getInstance();
             [, $rows] = $this->enrichBatchWithIdentifier($batch);
-            $rawResponse = $this->nextFakeResponse($userInput, $attachments, $rows, $provider, $model, batched: true);
 
-            if ($fake->shouldSimulateError()) {
-                $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
-
-                throw new BatchGenerationException($fake->getErrorMessage());
-            }
-
-            $this->dispatchFakeResponseReceived($provider, $model);
-
-            return BatchResponse::fromArray($rawResponse);
+            return BatchResponse::fromArray($this->answerFakeCall($userInput, $attachments, $rows, $provider, $model));
         };
     }
 
@@ -1488,24 +1438,17 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Copy of a BatchResponse with the synthetic identifier key removed from
-     * every record — so single-call handler-mode consumers never receive the
-     * echoed `_index` / primary key in their `$data->records`.
+     * The records-loop prompt builder the fake uses to render the prompt and
+     * enrich the recorded batch; its identifier key matches AiGenerator's
+     * (the model's primary key for updateRecords, else `_index`).
      */
-    protected function stripIdentifierKey(BatchResponse $response, string $identifierKey): BatchResponse
-    {
-        $records = array_map(static function (array $record) use ($identifierKey): array {
-            unset($record[$identifierKey]);
-
-            return $record;
-        }, $response->records);
-
-        return new BatchResponse($records, $response->failed);
-    }
-
     protected function makeBatchPromptBuilder(): BatchPromptBuilder
     {
-        return new BatchPromptBuilder($this->resolveIdentifierKey(), $this->promptContextColumns);
+        $identifierKey = $this->writeTerminal === RecordWriter::UPDATE && $this->modelClass !== null
+            ? (new ($this->modelClass)())->getKeyName()
+            : '_index';
+
+        return new BatchPromptBuilder($identifierKey, $this->promptContextColumns);
     }
 
     /**
@@ -1538,17 +1481,6 @@ class AiGenerateAction extends SolarisAction
         }
 
         return $this->makeBatchPromptBuilder()->build($instruction, $batch, $userInput);
-    }
-
-    protected function appendSingleCallInstructions(string $instruction): string
-    {
-        $boilerplate = <<<'TXT'
-## Instructions
-Return generated records in the `records` array.
-For any input you cannot process (e.g., malformed line, ambiguous source data), add an entry to `failed` with an `identifier` describing the failed input (line number, source excerpt) and a short `reason`.
-TXT;
-
-        return trim($instruction)."\n\n".$boilerplate;
     }
 
     // ── Testing ──────────────────────────────────────────────────
