@@ -113,7 +113,7 @@ class ProcessChunkJob implements ShouldQueue
 
     private function applyThrottleWindow(): void
     {
-        if ($this->isThrottled() && $this->retryUntilTimestamp === null) {
+        if ($this->isThrottled()) {
             $this->maxExceptions = 1;
             $this->retryUntilTimestamp = now()->addMinutes($this->throttleWindowMinutes())->getTimestamp();
         }
