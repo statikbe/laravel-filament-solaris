@@ -163,7 +163,7 @@ it('reports a per-row handler failure with the run-wide index', function () {
         ->and($problem->identifier)->toBe('12')
         ->and($problem->reason)->toBe('handler error: bad row');
 
-    Exceptions::assertNothingReported();
+    Exceptions::assertReportedCount(1);
 });
 
 it('fails the whole chunk when a bulk handler throws', function () {

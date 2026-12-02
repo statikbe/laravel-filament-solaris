@@ -12,13 +12,15 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
+use Throwable;
 
 /**
  * Terminal for a {@see Handle} destination: turns each reconciled row into a
  * {@see RowResult} and hands it to the user's handler, per row (in writeRow) or
  * per chunk (in commitChunk). Class handlers are resolved from the container
  * once per terminal instance. A failed call is retried per the Handle's
- * tries / backoff / retryWhen (spec 55).
+ * tries / backoff / retryWhen (spec 55); a call that finally fails is
+ * report()ed once (spec 57) before the processor fails the row / chunk.
  *
  * @internal
  */
@@ -180,7 +182,10 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
     /**
      * Call the handler, retried per the Handle's tries / backoff / retryWhen
      * (spec 55) — with the same payload on every attempt, so a RowResult's key
-     * stays stable. The last error propagates once the tries are used up.
+     * stays stable. Once the tries are used up, the last error is report()ed —
+     * once per failed invocation, so a retry that succeeds reports nothing —
+     * and propagates (the processor fails the row / chunk with it, spec 57).
+     * A {@see JobInterruptedException} is never reported.
      *
      * Returns what the successful attempt returned.
      *
@@ -190,16 +195,24 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
     {
         $handler = $this->handle->getHandler();
 
-        return $this->retryPolicy()->run(function () use ($handler, $payload): mixed {
-            if ($handler instanceof Closure) {
-                return $handler($payload);
+        try {
+            return $this->retryPolicy()->run(function () use ($handler, $payload): mixed {
+                if ($handler instanceof Closure) {
+                    return $handler($payload);
+                }
+
+                /** @var RowHandler|ChunkHandler $instance */
+                $instance = $this->resolved ??= app($handler);
+
+                return $instance->handle($payload);
+            });
+        } catch (Throwable $e) {
+            if (! $e instanceof JobInterruptedException) {
+                report($e);
             }
 
-            /** @var RowHandler|ChunkHandler $instance */
-            $instance = $this->resolved ??= app($handler);
-
-            return $instance->handle($payload);
-        });
+            throw $e;
+        }
     }
 
     private function retryPolicy(): RetryPolicy
