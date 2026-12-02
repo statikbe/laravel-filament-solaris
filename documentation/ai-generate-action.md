@@ -32,25 +32,36 @@ AiGenerateAction::make('build-taxonomy')
     ->handleUsing(fn (array $data) => /* build records from $data['taxonomy'] */);
 ```
 
-`->outputSchema()` and `->forModel()` are mutually exclusive — providing both throws a validation error.
+`->outputSchema()` and `->forModel()` are mutually exclusive — providing both throws the generator's `InvalidArgumentException` (`AiGenerator: ->forModel() and ->schema() both define the response schema; use one.`) when the action runs.
 
 ## Model-Derived Schema (seeding)
 
-Use `->forModel()` to derive the output schema automatically from an Eloquent model's database columns. The action introspects the table, honours `$fillable`/`$guarded`, and maps column types to JSON schema types. In `forModel` mode the `->handleUsing()` closure receives a `BatchResponse $data` — read the generated rows from `$data->records` and any AI-reported failures from `$data->failed`. (For the common "just persist them" case, prefer the `->createRecords()` terminal below, which writes for you.)
-
-> **Single-call handler output is raw.** `->sanitize()` / `->sanitizeField()` apply on the write-back paths (`->createRecords()` / `->updateRecords()`) and to per-row / per-chunk handlers (`RowResult::$output` arrives already sanitized, see [Per-row handlers](#per-row-handlers-handleusing--handlechunkusing-with--sourcerecords)). A single-call `->handleUsing()` closure (no `->sourceRecords()`) always receives the model's output untouched — so it can keep the original answer (e.g. as an audit record) — and must sanitize whatever it renders or stores as HTML itself.
+Use `->forModel()` to derive the output schema automatically from an Eloquent model's database columns. The action introspects the table, honours `$fillable`/`$guarded`, and maps column types to JSON schema types. In `forModel` mode, without `->sourceRecords()`, the action runs a from-scratch batch run (`->count()` rows) and the `->handleUsing()` handler receives every generated row at once as `RowResult[]` (as `$rows`, or `$data`): read each row's values from `$row->output`. A class handler must implement `ChunkHandler`. (For the common "just persist them" case, prefer the `->createRecords()` terminal below, which writes for you.)
 
 ```php
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
-use Statikbe\FilamentSolaris\Support\BatchResponse;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 
 AiGenerateAction::make('seed-categories')
     ->prompt('Generate realistic blog categories.')
     ->forModel(Category::class)
     ->count(20)
     ->only(['name', 'slug', 'description'])
-    ->handleUsing(fn (BatchResponse $data) => Category::query()->insert($data->records));
+    ->handleUsing(fn (array $rows) => Category::query()->insert(
+        array_map(fn (RowResult $row) => $row->output, $rows),
+    ));
 ```
+
+Because it is a batch run, the handler call behaves like a [`Handle::bulk()`](ai-generator.md#send-results-to-your-code-handleusing--handlebulk) destination:
+
+- `RowResult::$output` is sanitized by `->sanitize()` / `->sanitizeField()`.
+- The batch completion notification is shown after the run ("Processed N records."). Set its title with `->completionMessage()`, or turn it off with `->onCompletion([])`.
+- A handler that throws marks the rows failed (`handler error: …`): they show up in the completion summary and the failure report, and the exception is not `report()`ed.
+- `->retries()`, `->handlerTries()` / `->handlerBackoff()`, `->collectResults()` and `->completionMessage()` apply.
+- Rows the AI reports in `failed[]` go to the summary and the failure report, not to the handler. When no rows are generated, the handler is not called.
+- `->count()` must resolve to 1 or more.
+
+> **Custom-schema single-call output is raw.** `->sanitize()` / `->sanitizeField()` apply on the write-back paths (`->createRecords()` / `->updateRecords()`), to the `forModel()` handler above and to per-row / per-chunk handlers (`RowResult::$output` arrives already sanitized, see [Per-row handlers](#per-row-handlers-handleusing--handlechunkusing-with--sourcerecords)). The single call is a custom `->outputSchema()` without `->sourceRecords()`: its `->handleUsing()` closure always receives the model's output untouched — so it can keep the original answer (e.g. as an audit record) — and must sanitize whatever it renders or stores as HTML itself.
 
 ### `forModel` options
 
@@ -81,7 +92,7 @@ AiGenerateAction::make('seed-articles')
     ->columnEnum('status', ['draft', 'review', 'published'])    // constrains values
     ->columnHint('title', 'title-case, 50-60 characters, no clickbait')
     ->columnHint('summary', 'one sentence, max 160 chars')
-    ->handleUsing(fn (BatchResponse $data) => Article::query()->insert($data->records));
+    ->createRecords();
 ```
 
 - `->columnEnum()` overrides cast-detected enums if both apply.
@@ -111,9 +122,9 @@ Beyond the basic seed-from-scratch pattern, `AiGenerateAction` can iterate over 
 
 **Mutual exclusivity:** exactly one of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, or `->updateRecords()` is required. Providing more than one, or none, throws a `RuntimeException` at call time.
 
-**`->forModel()` is required** for both terminal methods — the schema is always model-derived.
+**`->forModel()` is required** for both terminal methods — the schema is always model-derived. Without it the generator throws an `InvalidArgumentException` (`AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().`).
 
-**`->updateRecords()` requires `->sourceRecords()`** — there is nothing to update without a source of existing models.
+**`->updateRecords()` requires `->sourceRecords()`** — there is nothing to update without a source of existing models. Without it the generator throws an `InvalidArgumentException` (`AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.`).
 
 ### Seed from scratch
 
@@ -128,7 +139,7 @@ AiGenerateAction::make('seed-categories')
     ->createRecords();
 ```
 
-This is sugar for the longhand `->handleUsing(fn (BatchResponse $data) => Category::query()->insert($data->records))` but with per-record `create()` semantics (model events fire, casts are applied) and built-in partial-failure handling.
+Compared with a `forModel()` `->handleUsing()` handler that inserts the rows itself, `->createRecords()` gives per-record `create()` semantics (model events fire, casts are applied), write hooks and per-row failure handling.
 
 ### Import: transform rows into model records
 
@@ -191,7 +202,7 @@ AiGenerateAction::make('personalise-subject-lines')
     ->updateRecords();
 ```
 
-> **Note:** Declaring `$row` (singular) in a prompt closure throws a `LogicException` at execute time. Always use `$rows`.
+> **Note:** Always declare `$rows`. `$row` (singular) is not injected: a closure that declares it fails with Filament's `BindingResolutionException` (`… but [$row] was unresolvable.`).
 
 ### Partial-failure handling
 
@@ -208,7 +219,7 @@ Failures are surfaced two ways, layered for different audiences:
 1. **Logged** (dev) — the full manifest is written via `Log::warning(...)` whenever any row fails, so failures are never silently dropped, independent of which completion handlers are registered. Toggle with `failure_logging.enabled` (default `true`, or the `FILAMENT_SOLARIS_FAILURE_LOGGING` env var) and route to a dedicated log with `failure_logging.channel`.
 2. **Completion handlers** (app + user) — see the next section. The default handler turns the run into a user-facing summary notification; register your own to take ownership.
 
-> **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed AI call or a throwing *single-call* `->handleUsing()` handler. A throwing per-row or per-chunk handler is an expected per-row outcome: the row is recorded as failed (`handler error: …`) and not `report()`ed. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
+> **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed AI call or a throwing custom-`->outputSchema()` single-call `->handleUsing()` handler. A throwing per-row or per-chunk handler, or a throwing `forModel()` from-scratch handler, is an expected per-row outcome: the row is recorded as failed (`handler error: …`) and not `report()`ed. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
 
 ### Write hooks: `->afterWritten()` / `->afterChunkWritten()`
 
@@ -279,8 +290,8 @@ Delivery adapts to the path: **inline** flashes a session toast; **queued** (no 
 
 ### Per-row handlers: `->handleUsing()` / `->handleChunkUsing()` with `->sourceRecords()`
 
-Without `->sourceRecords()`, `->handleUsing()` is the single-call handler described under
-[Handler Contract](#handler-contract) (Closure only, unchanged). With `->sourceRecords()` it runs
+Without `->sourceRecords()`, `->handleUsing()` is the handler described under
+[Handler Contract](#handler-contract). With `->sourceRecords()` it runs
 **once per generated row** and receives a `RowResult`; `->handleChunkUsing()` runs once per AI call
 with every matched row of that call. Instead of writing to a model, your code decides what to store.
 
@@ -300,9 +311,7 @@ A per-row Closure can take `$result` (the `RowResult`), `$output`, `$source`, `$
 `$userInput`, or any parameter typed `RowResult`, plus Filament's usual injections. A chunk Closure
 takes `$rows` and `$userInput`. A class-string must implement `RowHandler` / `ChunkHandler`
 and is the only kind `->queued()` accepts. `->handleChunkUsing()` needs `->sourceRecords()`, and a
-class-string `->handleUsing()` needs it too.
-
-> **Migrating:** with `->sourceRecords()`, `->handleUsing()` now runs per row and receives a `RowResult` (via `$result`, `$output`, `$source`, …). A closure written for the single call, e.g. typed `BatchResponse $data`, will not resolve per row.
+class-string `->handleUsing()` needs it too, or `->forModel()` (then it must be a `ChunkHandler`).
 
 What a `RowResult` holds, handler errors becoming failed rows, and run-wide failure identifiers
 are those of [`Handle` destinations](ai-generator.md#send-results-to-your-code-handleusing--handlebulk).
@@ -327,8 +336,7 @@ AiGenerateAction::make('proposeBookings')
 ```
 
 - `->rowAttachments(Closure)` is evaluated with Filament DI per row, with `$source` (the source row,
-  as in `RowResult::$source`) and `$userInput`. A closure declaring `$row` throws a
-  `LogicException` (declare `$source` instead). It runs inline just before the call, or at dispatch when queued, so files
+  as in `RowResult::$source`) and `$userInput` (`$row` is not injected: declare `$source`). It runs inline just before the call, or at dispatch when queued, so files
   must be disk-backed or base64 when queued.
 - `->onePerCall()` accepts `bool|Closure`; a closure is evaluated with `$userInput` (e.g. a
   checkbox in the modal). When it resolves false the run is batched as usual and
@@ -348,7 +356,7 @@ Mistakes throw a `RuntimeException`:
 
 Retry a failed step in place instead of losing the row (see [AiGenerator: Retries](ai-generator.md#retries) for the rules, the wait and the worker timeouts). Off by default.
 
-They apply to **batch runs**, inline and `->queued()`: the records loop (`->sourceRecords()`), a from-scratch `->createRecords()` run, and the per-row / per-chunk handlers. The single-call mode (`->handleUsing(Closure)` or `->outputSchema()` without `->sourceRecords()` and without a write terminal) is **not** retried.
+They apply to **batch runs**, inline and `->queued()`: the records loop (`->sourceRecords()`), a from-scratch `->createRecords()` run, a `forModel()` from-scratch handler, and the per-row / per-chunk handlers. The custom-schema single call (`->outputSchema()` without `->sourceRecords()` and without a write terminal) is **not** retried.
 
 ```php
 AiGenerateAction::make('importProposals')
@@ -380,7 +388,7 @@ AiGenerateAction::make('importProposals')
     ->queued();
 ```
 
-- `->collectResults(bool $collect = true)` applies to `->createRecords()` / `->updateRecords()` and the per-row / per-chunk handlers. It is ignored on the single-call path. Turning it on needs the `solaris_batch_results` migration.
+- `->collectResults(bool $collect = true)` applies to `->createRecords()` / `->updateRecords()`, the per-row / per-chunk handlers and the `forModel()` from-scratch handler. It is ignored on the custom-`->outputSchema()` single call. Results are stored in the `solaris_batch_results` table (one of the package migrations).
 - `->completionMessage(class-string<CompletionMessage>|Closure $message)` sets the completion notification title, for example "8 proposals created" instead of "8 succeeded". The Closure is evaluated with Filament injection (`$summary`, `$results`, `$userInput`) and works inline only: a `->queued()` action with a Closure fails at run time with the generator's `RuntimeException`, so use a class there. A class-string is validated at the setter (`InvalidArgumentException`).
 - The message replaces the whole title, also for a run with failures (danger colour), where the default reads "The batch run failed — X of Y records were not processed.". Check `$summary->failed` / `$summary->status` and mention failures in your message when they matter, or return `null` to keep the default for that outcome. See [AiGenerator: Completion message](ai-generator.md#completion-message-completionmessage).
 - A `Stringable` is cast to a string. Returning `null`, `''` or another non-string keeps the default title; a throw is reported and the default is used.
@@ -437,12 +445,12 @@ The number of rows is unknown until the model answers, so the run's `total` stay
 
 ### Testing
 
-Use `AiGenerateAction::fakeEach([...])` to queue a separate canned response per batch call. In `forModel` mode each entry must be a `BatchResponse`-shaped array with `records` and `failed` keys. The fake throws a `RuntimeException` if the action tries to make more calls than responses were provided.
+Use `AiGenerateAction::fakeEach([...])` to queue a separate canned response per batch call. In `forModel` mode each entry must be an array with `records` and `failed` keys. The fake throws a `RuntimeException` if the action tries to make more calls than responses were provided.
 
 ```php
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 
-// forModel mode: each entry is a BatchResponse-shaped array
+// forModel mode: each entry is a {records, failed} array
 AiGenerateAction::fakeEach([
     [
         'records' => [
@@ -479,26 +487,21 @@ AiGenerateAction::assertHandledWith(function (array $data) {
 
 ## Handler Contract
 
-`->handleUsing()` is **required** when not using `->createRecords()` or `->updateRecords()`. What `$data` is depends on the schema source:
+`->handleUsing()` is **required** when not using `->createRecords()` or `->updateRecords()`. Without `->sourceRecords()`, what it receives depends on the schema source:
 
-- **Custom schema** (`->outputSchema()`) → `array $data` — the raw decoded AI response (your schema's shape).
-- **Model-derived** (`->forModel()`) → `BatchResponse $data` — read `$data->records` (the generated rows, as `array<string, mixed>[]`) and `$data->failed` (AI-reported `FailedRecord[]`). The synthetic identifier key is already stripped from each record.
+- **Custom schema** (`->outputSchema()`) → `array $data` — the raw decoded AI response (your schema's shape), unsanitized. This is the single call: one AI call, no batch run. The handler is fully responsible for its own success feedback (notifications, redirects, etc.). If it throws, the action `report()`s the exception and shows a generic error notification to the user.
+- **Model-derived** (`->forModel()`) → `array $rows` (also injected as `$data`) — a `RowResult[]`, one per generated row; read the values from `$row->output`. The synthetic identifier key is already stripped. This runs as a from-scratch batch run: sanitized output, the batch completion notification, and failed rows instead of an error notification when the handler throws (see [Model-Derived Schema](#model-derived-schema-seeding)). A class handler must implement `ChunkHandler`.
 
 The closure also receives `$userInput` (see [User Input](#user-input)) and Filament's standard dependency injection — `$record`, `$livewire`, `$get`, `$operation`, and the rest.
 
-The handler is fully responsible for its own success feedback (notifications, redirects, etc.). If the handler throws, the action catches the exception and shows a generic error notification to the user.
-
 ```php
-use Statikbe\FilamentSolaris\Support\BatchResponse;
+use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 
-->handleUsing(function (BatchResponse $data, $livewire) {
-    Category::query()->insert($data->records);
-
-    Notification::make()
-        ->title('Seeded '.count($data->records).' categories!')
-        ->success()
-        ->send();
+->handleUsing(function (array $rows) {
+    Category::query()->insert(array_map(fn (RowResult $row) => $row->output, $rows));
 })
+->completionMessage(fn (BatchSummary $summary) => "Seeded {$summary->succeeded} categories!")
 ```
 
 ## Prompt
@@ -515,16 +518,23 @@ use Statikbe\FilamentSolaris\Support\BatchResponse;
 
 ## Validation
 
-The action validates its configuration at call time and throws a `RuntimeException` if:
+The action validates its configuration when it runs, before any AI call, and throws a `RuntimeException` if:
 
 - Neither `->outputSchema()` nor `->forModel()` is provided.
-- Both `->outputSchema()` and `->forModel()` are provided at once.
 - None of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, or `->updateRecords()` is set.
 - More than one of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, `->updateRecords()` is set.
-- A class-string `->handleUsing()` is used without `->sourceRecords()` ("needs ->sourceRecords(); a single call takes a Closure").
+- A class-string `->handleUsing()` is used without `->sourceRecords()` and without `->forModel()` ("a custom-schema single call takes a Closure"), or on a `->forModel()` run without `->sourceRecords()` with a class that does not implement `ChunkHandler`.
 - `->handleChunkUsing()` is used without `->sourceRecords()`.
-- `->createRecords()` or `->updateRecords()` is used without `->forModel()`.
-- `->updateRecords()` is used without `->sourceRecords()`.
+- `->count()` is combined with `->sourceRecords()`; `->rowAttachments()` is used without `->onePerCall()`; `->afterWritten()` / `->afterChunkWritten()` is used without `->createRecords()` / `->updateRecords()`.
+- `->queued()` is set on a handler action without `->sourceRecords()` (a handler without a source, `forModel()` or not, cannot be queued).
+
+These come from the [`AiGenerator`](ai-generator.md#mistakes-that-throw) the action runs on, as an `InvalidArgumentException` with the generator's message (still before any AI call):
+
+- Both `->outputSchema()` and `->forModel()` are provided: `AiGenerator: ->forModel() and ->schema() both define the response schema; use one.`
+- `->createRecords()` or `->updateRecords()` is used without `->forModel()`: `AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().`
+- `->updateRecords()` is used without `->sourceRecords()`: `AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.`
+
+`->withPreview()` and `->conversational()` throw an `InvalidArgumentException` as soon as they are called (see the note under [Generation Options](#generation-options)).
 
 ## Provider, Model & Timeout
 
@@ -537,7 +547,7 @@ AiGenerateAction::make('seed-categories')
     ->count(20)
     ->provider('anthropic', 'claude-sonnet-4-5-20250514')
     ->timeout(120)
-    ->handleUsing(fn (BatchResponse $data) => Category::query()->insert($data->records));
+    ->createRecords();
 ```
 
 See [Configuration](configuration.md) for package-wide defaults.
@@ -557,8 +567,8 @@ AiGenerateAction::make('enrich-articles')
 
 - Default `batchSize` is `10`. Reduce it if your row data is large (avoid context-window overflow); increase it for smaller rows where AI-call overhead dominates.
 - `->batchSize()` only applies when iterating a `->sourceRecords()` source. It has **no effect** on a seed-from-scratch (`forModel` + `->count()`) or single-call action — there, `->count()` is the knob (how many records to generate), while `->batchSize()` is rows-per-AI-call over an existing source. Don't reach for `batchSize` to control seed size.
-- Closures receive `$rows` (`array<int, array<string, mixed>>`) — even at `batchSize=1`, you get a one-element array. The legacy `$row` (singular) arg is no longer supported and throws at execute time if declared.
-- `->handleUsing()` receives a `BatchResponse` DTO (`$data->records`, `$data->failed`) in `forModel` mode.
+- Closures receive `$rows` (`array<int, array<string, mixed>>`) — even at `batchSize=1`, you get a one-element array. `$row` (singular) is not injected: a closure that declares it fails with Filament's resolution error.
+- With `->sourceRecords()`, `->handleUsing()` receives a `RowResult` per row and `->handleChunkUsing()` a `RowResult[]` per AI call (see [Per-row handlers](#per-row-handlers-handleusing--handlechunkusing-with--sourcerecords)).
 
 ### Auto-prompt boilerplate
 
@@ -589,7 +599,7 @@ Identifiers are matched tolerantly (string/int coercion). An output row whose id
 
 ## Run tracking & events
 
-Opt a records-loop run into persistence with `->trackBatchRuns()` (or globally via the `batch_tracking.enabled` config / `FILAMENT_SOLARIS_BATCH_TRACKING` env var). Default is **off** — small in-request runs stay zero-overhead. Run the package migrations first to create `solaris_batch_runs` + `solaris_batch_problems` (and `solaris_batch_results`, only needed once you use `->collectResults()`).
+Opt a records-loop run into persistence with `->trackBatchRuns()` (or globally via the `batch_tracking.enabled` config / `FILAMENT_SOLARIS_BATCH_TRACKING` env var). Default is **off** — small in-request runs stay zero-overhead. Run the package migrations first to create `solaris_batch_runs`, `solaris_batch_problems` and `solaris_batch_results`.
 
 A tracked run writes a `SolarisBatchRun` row (`status`, `total` / `succeeded` / `failed` / `discarded`, the triggering `user_id` + Filament `page`), one `SolarisBatchProblem` per failed input row (`type: failure`) **and** per discarded output (`type: discard` — the AI's unmatched/duplicate records, kept for review), and fires `SolarisBatchStarted` / `SolarisBatchCompleted`. Failure surfacing (the manifest log + completion handlers) is described under [Partial-failure handling](#partial-failure-handling).
 
@@ -738,7 +748,7 @@ AiGenerateAction::make('seed-articles')
 Resolution chain per option (highest wins): action → config `default_*` → `laravel/ai` default. See [Configuration](configuration.md) for the package-wide `default_temperature` / `default_max_tokens` / `default_max_steps` / `default_top_p` keys.
 
 > [!NOTE]
-> **Preview and conversational refinement** are not supported on `AiGenerateAction` — the action executes, calls your handler, and returns. These may be added in a later version.
+> **Preview and conversational refinement** are not supported on `AiGenerateAction` — the action executes, calls your handler, and returns. `->withPreview()` and `->conversational()` (with `true` or a Closure) throw an `InvalidArgumentException` when you configure the action; `false` is a no-op. These may be added in a later version.
 
 ## Testing
 
@@ -772,14 +782,12 @@ AiGenerateAction::assertRowsHandled(function (array $rows) {   // array<int, Row
     expect($rows)->toHaveCount(2)->and($rows[0]->output['name'])->toBe('Technology');
 });
 
-// Inspect the EXACT value your ->handleUsing() handler received — a BatchResponse
+// Inspect the EXACT value your ->handleUsing() handler received — a RowResult[]
 // in forModel mode, or the raw array in custom-schema mode. Fails if no handler
 // ran (->createRecords()/->updateRecords() don't invoke a handler).
-use Statikbe\FilamentSolaris\Support\BatchResponse;
-
-AiGenerateAction::assertHandledWith(function (BatchResponse $data) {   // forModel mode
-    expect($data->records)->toHaveCount(2)
-        ->and($data->records[0]['name'])->toBe('Technology');
+AiGenerateAction::assertHandledWith(function (array $rows) {   // forModel mode: RowResult[]
+    expect($rows)->toHaveCount(2)
+        ->and($rows[0]->output['name'])->toBe('Technology');
 });
 
 // custom-schema mode — the handler (and this assertion) get the raw array:

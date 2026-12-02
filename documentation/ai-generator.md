@@ -67,6 +67,9 @@ well — it is shown to the user in the preview conversation.
 A batch run is described by three objects: what goes in (`Rows`), where the results go
 (`Create` / `Update`), and how it runs (`Inline` / `Queued`). Run options only exist on a
 run, so a single call has nothing batch-shaped to misconfigure.
+[AiGenerateAction](ai-generate-action.md) keeps a flat API (`->sourceRecords()`, `->count()`,
+`->createRecords()`, …) and builds these objects for you. The replacements for `AiGenerator`'s
+old flat setters are listed in the [CHANGELOG](../CHANGELOG.md).
 
 ```php
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
@@ -152,6 +155,8 @@ $run = $generator->runQueued(
 Queued runs need a `Create` / `Update` destination or a `Handle` destination with a class handler, and a closure sanitizer cannot be
 serialised to the worker: use a `Sanitizer` class instead.
 
+> **Known limitation:** `tools()` are not carried to the worker. A queued run makes its AI calls without the generator's tools; run inline when the call needs them.
+
 ### Queue, connection and throttle
 
 By default every job (the chunk jobs and the finalizer) lands on the app's default queue and connection. Choose them per run:
@@ -172,7 +177,7 @@ A real exception, including a timeout, still fails a throttled job at once (`max
 
 Job-level failures (window exceeded, the guard above, a crash on the last attempt, any exception thrown while the job runs) record the job's rows as failed with `job failed: <message>`, so counts add up and the failure report lists them. A failure thrown while the job runs is recorded before Laravel's batch bookkeeping, so the completion summary and notification include it. Failures the worker decides on (retry window exceeded, hard crash) are recorded by the job's `failed()` hook, which Laravel may run after the run was finalised: the run row's counts still end correct, but the completion summary and notification may not include those rows.
 
-The re-run guard and the "already recorded" marker (which stops a job's rows being counted twice) live in the cache, so for every queued run, throttled or not, the cache store must be shared by all workers (not `array`, not a per-host `file` store). A finished job's rows are never counted twice, and a `SolarisBatchProgressed` listener that throws no longer fails a finished job. Jobs queued before an upgrade still run: fields they lack get defaults.
+The re-run guard and the "already recorded" marker (which stops a job's rows being counted twice) live in the cache, so for every queued run, throttled or not, the cache store must be shared by all workers (not `array`, not a per-host `file` store). A finished job's rows are never counted twice, and a `SolarisBatchProgressed` listener that throws no longer fails a finished job. Jobs are not upgrade-safe: let the queue drain before you upgrade the package.
 
 Run-level attachments are copied into every job; prefer disk-backed files for large queued runs. A provider's `Retry-After` is honoured by [AI-call retries](#retries) when you enable them.
 
@@ -433,7 +438,7 @@ class SkipValidationErrors implements RetryDecider
 
 ### Collected results: `->collectResults()`
 
-A run's summary carries counts only. `->collectResults()` on `Create`, `Update` or `Handle` also records *what* each accepted row produced, so a notification can link to it. It is off by default and costs nothing until you turn it on: no migration is needed until then (publish and run `create_solaris_batch_results_table` when you first enable it).
+A run's summary carries counts only. `->collectResults()` on `Create`, `Update` or `Handle` also records *what* each accepted row produced, so a notification can link to it. It is off by default and costs nothing until you turn it on. The results live in the `solaris_batch_results` table, created by `create_solaris_batch_results_table`, one of the package migrations.
 
 ```php
 ->resultsTo(Handle::using(CreateProposal::class)->collectResults())
@@ -509,7 +514,7 @@ class ProposalsReadyMessage implements CompletionMessage
 
   `$summary->status` (`BatchRunStatus`) and the `succeeded` / `failed` / `discarded` counts are all available. Return `null` to keep the default title for a given outcome.
 - A `Stringable` (such as `str('...')`) is cast to a string. `null`, `''` or any other non-string return means no custom message. A message that throws is `report()`-ed and the default title is used; so is a class that is missing on the worker.
-- On the queue the class name travels in the run's `meta`. The `meta` keys `collect_results` and `completionMessage` are written only when set (absent means off).
+- On the queue the class name travels in the run's `meta`. `SolarisBatchRun::start()` always writes the `meta` keys `collect_results` and `completionMessage` (`false` / `null` when off); the finalizer relies on them, so create run rows only through `start()`.
 
 ### Mistakes that throw
 
@@ -529,22 +534,6 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `runQueued()` with a closure sanitizer, closure write hook, closure handler, closure `retryWhen` or closure `completionMessage()` (a `RuntimeException`, not an `InvalidArgumentException`).
 - `perCall()` or `Rows::generate()` below 1.
 - `onePerCall()` after an explicit `perCall()`.
-
-### Upgrading from the flat setters
-
-| Removed | Replacement |
-|---|---|
-| `sourceRecords($rows)` | `->inputRows(Rows::from($rows))` |
-| `count($n)` | `->inputRows(Rows::generate($n))` |
-| `batchSize($n)` | `Rows::from(...)->perCall($n)` |
-| `promptContextColumns($cols)` | `Rows::from(...)->context($cols)` |
-| `userInput($input)` | `Rows::...->userInput($input)` |
-| `createRecords()` / `updateRecords()` | `->resultsTo(Create::records())` / `->resultsTo(Update::records())` |
-| `trackBatchRuns()` | `runInline(Inline::make()->track())` |
-| `onCompletion($h)` | `Inline::make()->onCompletion($h)` / `Queued::make()->onCompletion($h)` |
-| `withFailureReport($b)` | `Inline::make()->failureReport($b)` / `Queued::make()->failureReport($b)` |
-
-[AiGenerateAction](ai-generate-action.md) keeps its flat API; it builds the objects for you.
 
 ## Reusable generators
 

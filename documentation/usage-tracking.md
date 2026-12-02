@@ -4,8 +4,12 @@
 
 Every Solaris AI call dispatches one of two events you can listen to for metering, budgeting, or audit purposes:
 
-- **`Statikbe\FilamentSolaris\Events\SolarisResponseReceived`** — fired after each successful call (text, image, or transcription). Carries the laravel/ai `Usage` object (prompt/completion/cache/reasoning token counts) plus Solaris-specific context: action name, action class, resolved provider/model, call duration, the authenticated user (if any), and the Livewire component that owns the form.
-- **`Statikbe\FilamentSolaris\Events\SolarisResponseFailed`** — fired when an `AiException` is caught (rate limit, provider outage, configuration error). Same shape, but carries the exception instead of usage.
+- **`Statikbe\FilamentSolaris\Events\SolarisResponseReceived`** — fired after each successful call (text, image, or transcription). Carries the laravel/ai `Usage` object (prompt/completion/cache/reasoning token counts) plus Solaris-specific context: action name, action class, provider/model, call duration, the authenticated user (if any), the Livewire component that owns the form, and laravel/ai's `invocationId`.
+- **`Statikbe\FilamentSolaris\Events\SolarisResponseFailed`** — fired when an `AiException` is caught (rate limit, provider outage, configuration error). Same shape, but carries the exception instead of usage, and no `invocationId`.
+
+**Provider and model.** On `SolarisResponseReceived`, `provider` and `model` are the ones the response says were used (laravel/ai's `$response->meta`), so after a failover they name the fallback provider that answered, as a string. They fall back to the requested values (which may be a provider list, a `Lab` enum or `null`) only when the response does not name them, as with the Solaris fakes. `SolarisResponseFailed` has no response, so it always carries the requested values.
+
+**`invocationId`.** `SolarisResponseReceived::$invocationId` is laravel/ai's id for the agent call (the same id as on laravel/ai's own `AgentPrompted` event), so you can join the two. It is `null` for image and transcription calls and under the Solaris fakes.
 
 Solaris does **not** persist anything — apps decide what to do with the data. A typical listener:
 
@@ -23,6 +27,8 @@ class TrackAiUsage
             'action_name'             => $event->actionName,
             'action_class'            => $event->actionClass,
             'user_id'                 => $event->user?->getAuthIdentifier(),
+            'invocation_id'           => $event->invocationId,
+            // A string on real calls; the requested value (array / Lab / null) only as a fallback.
             'provider'                => is_array($event->provider)
                 ? ($event->provider[0] ?? null)
                 : (is_object($event->provider) ? $event->provider->value : $event->provider),

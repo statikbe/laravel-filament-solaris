@@ -26,7 +26,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Added
 
-- Collected results and a custom completion message: `->collectResults()` on `Create` / `Update` / `Handle` (and `AiGenerateAction`) stores one result per accepted row in the new `solaris_batch_results` table, with a morph `subject` for the written or returned model and a JSON `value` otherwise. `BatchSummary::$results` / `$resultsTruncated` carry the first `batch_tracking.results.summary_limit` (default 100) results, `CollectedResult` covers untracked inline runs, and `SolarisBatchRun::results()` reads them all. `->completionMessage()` on `Inline` / `Queued` / `AiGenerateAction` (a `CompletionMessage` class, or a Closure inline) sets the completion notification title (`BatchSummary::$message`). Off by default. **Upgrade:** publish and run the new `create_solaris_batch_results_table` migration only when you turn collection on. New config `batch_tracking.database.tables.results` and `batch_tracking.results.summary_limit`. See [AiGenerator](documentation/ai-generator.md#collected-results-collectresults) and [spec 56](specs/56-collected-results-and-completion-message.md).
+- Collected results and a custom completion message: `->collectResults()` on `Create` / `Update` / `Handle` (and `AiGenerateAction`) stores one result per accepted row in the new `solaris_batch_results` table, with a morph `subject` for the written or returned model and a JSON `value` otherwise. `BatchSummary::$results` / `$resultsTruncated` carry the first `batch_tracking.results.summary_limit` (default 100) results, `CollectedResult` covers untracked inline runs, and `SolarisBatchRun::results()` reads them all. `->completionMessage()` on `Inline` / `Queued` / `AiGenerateAction` (a `CompletionMessage` class, or a Closure inline) sets the completion notification title (`BatchSummary::$message`). Off by default. The new `create_solaris_batch_results_table` migration is one of the package migrations: publish and run it with the others. New config `batch_tracking.database.tables.results` and `batch_tracking.results.summary_limit`. See [AiGenerator](documentation/ai-generator.md#collected-results-collectresults) and [spec 56](specs/56-collected-results-and-completion-message.md).
 - Retries: `Inline` / `Queued` `->retries(times, backoff)` retry a failed AI call in place (the same rule as laravel/ai: rate limited, overloaded and connection errors; waits honour the provider's `Retry-After`), `Handle::using(...)->tries()->backoff()->retryWhen()` retries a failing handler with the same `RowResult` key, and the action gets `->retries()`, `->handlerTries()` and `->handlerBackoff()`. New `NotRetryable` and `RetryDecider` contracts, `batch_tracking.retries.max_wait` config (default 60 seconds), and `AiGenerateActionFake::fakeEach()` accepts `Throwable` entries. See [AiGenerator](documentation/ai-generator.md#retries) and [spec 55](specs/55-retries.md).
 
 - Queue plumbing: `queue()`, `connection()` and `throttle(perMinute, key: 'solaris')` on `Queued`, `queue()` / `queueConnection()` / `throttle()` on `AiGenerateAction`, `queue()` / `queueConnection()` on `FilamentSolarisPlugin`, and `batch_tracking.queue.{name,connection,throttle_window}` config. Throttling is a shared rate limit per key. See [AiGenerator](documentation/ai-generator.md#queue-connection-and-throttle) and [spec 54](specs/54-queue-plumbing.md).
@@ -89,6 +89,31 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 - Spec 49's batch-only-setter guard is gone: the setters it guarded no longer exist.
 - Inside an `AiGenerator` subclass, a leftover `$this->userInput([...])` in `setUp()` now fails with an undefined-method error instead of being silently ignored.
 
+### Breaking — upgrading and `AiGenerateAction`
+
+See [spec 57](specs/57-cleanup.md).
+
+- **Drain your queues before upgrading from 0.4.x.** `ProcessChunkJob` and `BatchRunConfig` no longer restore payloads serialised by an older version (the `__unserialize` upgrade code is gone), so jobs queued before the upgrade fail. Let the workers finish all Solaris jobs first.
+- Batch run rows must come from `SolarisBatchRun::start()`. It now always writes the `collect_results` and `completionMessage` meta keys (both parameters are required), and `FinalizeRun` / `NotifyOnBatchCompletion` no longer fall back when a meta key is missing: a run row made by hand (for example in your tests) breaks finalization. `BatchRunConfig::$actionClass` is now a required `string`.
+- `ComponentFactory::toFormValueFromFile()` gained `?string $disk = null, ?string $directory = null, ?string $visibility = null` parameters. Custom factories implementing it must add them to their signature.
+- `AiGenerateAction` with `->forModel()` + `->handleUsing()` and no `->sourceRecords()` now runs as a from-scratch batch run (`Rows::generate($count)` + `Handle::bulk(...)`):
+  - The handler receives `RowResult[]` instead of a `BatchResponse` (as `$rows`; `$data` is still injected as an alias of `$rows`). Read each row from `$row->output`.
+  - A class handler must implement `ChunkHandler`.
+  - The batch completion notification is shown after the run. Turn it off with `->onCompletion([])` or set its title with `->completionMessage()`.
+  - A throwing handler marks the rows failed (`handler error: …`, in the summary and the failure report) instead of showing the `handler_error` notification, and is not `report()`ed.
+  - The output is sanitized by `->sanitize()` / `->sanitizeField()`; `->retries()`, `->handlerTries()` / `->handlerBackoff()`, `->collectResults()` and `->completionMessage()` apply.
+  - `->count()` must resolve to 1 or more. When no rows are generated the handler is not called. The AI's `failed[]` entries go to the summary and the failure report, not to the handler.
+  - A custom `->outputSchema()` single call is unchanged: the handler gets the raw, unsanitized array.
+- `AiGenerateAction` validation now comes from `AiGenerator` for three rules, which throw an `InvalidArgumentException` (a `LogicException`) with the generator's message instead of a `RuntimeException`: `->outputSchema()` together with `->forModel()`, `->createRecords()` / `->updateRecords()` without `->forModel()`, and `->updateRecords()` without `->sourceRecords()`. Code catching `RuntimeException` around these must adapt. The "requires a schema source" rule and the action's other rules stay `RuntimeException`s.
+- `AiGenerateAction::withPreview()` and `::conversational()` (with `true` or a Closure) throw an `InvalidArgumentException` when the action is configured, instead of failing when it is clicked.
+- The `$row` → `$rows` guard is gone: a `fn ($row)` prompt or `->rowAttachments()` closure on `AiGenerateAction` no longer throws a `LogicException` with a hint, it fails with Filament's `BindingResolutionException` (`[$row] was unresolvable`). Declare `$rows` (or `$source` on `->rowAttachments()`).
+
+### Removed
+
+- The `locale.default` config key, `FilamentSolarisConfig::getDefaultLocale()` and `FilamentSolarisPlugin::defaultLocale()`. The key was never read: prompts use the action's `->locale()` or `app()->getLocale()`.
+- `AiFormActionFake::forAction()`.
+- `AiGenerateActionFake::getResponse()` (use `nextResponse()`).
+
 ### Changed (behaviour, headless callers)
 
 - Queued runs now dispatch `SolarisResponseReceived` / `SolarisResponseFailed` from the worker too (action name and class from the run config, user from the run row, `livewireComponent` null). Listeners that assumed a silent worker will now see these events. See [Usage tracking](documentation/usage-tracking.md).
@@ -101,14 +126,17 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Fixed
 
-- Queued jobs serialised before an upgrade still run: fields they lack get defaults.
 - A queued job that fails as a whole (retry window exceeded, crash on its last attempt) now records its rows as failed (`job failed: <message>`) instead of leaving them uncounted.
 - A throwing `SolarisBatchProgressed` listener no longer fails a job that already finished.
 - Compatible with Filament 5.12: `InteractsWithSolarisPreview::unmountAction()` matches the new `bool|string|null $cancelParentActions = null` signature (before, loading a component that uses it was a fatal error on 5.12) and forwards the argument as given, so each Filament version keeps its own default. The `$set` lookup uses `skipComponentsChildSchemasWhileSearching()` where available (renamed in 5.12).
 - Preview Accept writes only the action's target fields. The preview data round-trips through the browser, so before this a tampered request could set any form field.
 - The preview state (`solarisPreviewData`) is now `#[Locked]`: the browser can no longer change the values, labels, metadata or image paths that Accept writes. The field selection moved to its own client-editable property, `solarisPreviewSelected`.
 - `AiGenerator` falls back to the configured `ai.default_provider`, `ai.default_model` and `ai.default_timeout` when none is set, like the actions do. Headless callers (jobs, listeners) no longer hit the laravel/ai default provider.
-- `ImageGenerationAction` honours `->disk()`, `->directory()` and `->visibility()` when it stores a generated image (before, only the testing fake read them; the real path always used the `image_generation.default_*` config). `ComponentFactory::toFormValueFromFile()` gained optional `$disk`, `$directory` and `$visibility` parameters; custom factories implementing it must add them to their signature.
+- `ImageGenerationAction` honours `->disk()`, `->directory()` and `->visibility()` when it stores a generated image, on a direct write and on preview Accept (before, only the testing fake read them; the real path always used the `image_generation.default_*` config). They are ignored for `FileUpload` / `SpatieMediaLibraryFileUpload` targets, which use the component's own storage. `ComponentFactory::toFormValueFromFile()` gained optional `$disk`, `$directory` and `$visibility` parameters; custom factories implementing it must add them to their signature (see Breaking).
+- A refinement turn on `AiFormAction` (`refine()`) now applies the action's `->tools()`, like the first call. Before, follow-up turns ran without tools.
+- `SolarisAgent` no longer overrides laravel/ai's `Promptable::withTools()`: per-call tools go through laravel/ai's own runtime-tools mechanism. `SolarisAgent::tools()` returns `[]`.
+- `SolarisResponseReceived` reports the provider and model that actually answered (from the response's `meta`), so after a failover it names the fallback provider instead of the requested provider list. It also carries laravel/ai's `invocationId` (new trailing constructor argument, `null` for image and transcription calls and under the Solaris fakes). `SolarisResponseFailed` keeps the requested values, since there is no response. See [Usage tracking](documentation/usage-tracking.md).
+- The package's own test suite runs with `vendor/bin/pest --parallel`: each worker compiles views into its own directory.
 
 ### Changed / removed (internal, unreleased)
 

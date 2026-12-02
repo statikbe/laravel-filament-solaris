@@ -109,14 +109,6 @@ AiFormAction::assertCalledWith(function (array $sourceData, string $prompt, $pro
 });
 ```
 
-## Per-Action Fakes
-
-```php
-AiFormAction::fake(['summary' => 'Default summary'])
-    ->forAction('classify')  // override for a specific action name
-    ->forAction('translate');
-```
-
 ## Testing DictationFieldAction
 
 ```php

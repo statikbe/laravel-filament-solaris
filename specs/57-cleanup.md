@@ -1,6 +1,7 @@
 # 57 — Cleanup: bugs, compatibility scaffolding, thin `AiGenerateAction`
 
-> **Status:** Design approved (2026-12-02), not implemented.
+> **Status:** Implemented (2026-12-02), branch `feature/cleanup`. See
+> [Deviations / implementation notes](#deviations--implementation-notes).
 >
 > **Date:** 2026-12-02.
 > **Context:** After [56](56-collected-results-and-completion-message.md) (roadmap step 1 complete).
@@ -106,3 +107,40 @@ spec 58, which rebuilds the fakes on laravel/ai's `Agent::fake()`.
 - `documentation/ai-generate-action.md` (single-call handler payload, preview rejection),
   `documentation/ai-generator.md`, `documentation/configuration.md` (`locale.default` removed, results
   migration standard), CHANGELOG *Unreleased* (Fixed / Removed / **Breaking**), `specs/status.md`.
+
+## Deviations / implementation notes
+
+- **Item 1, contract change.** The storage settings reach the factory through new trailing
+  parameters on `ComponentFactory::toFormValueFromFile(..., ?string $disk = null, ?string $directory = null,
+  ?string $visibility = null)` (base, `TextFactory`, `FileUploadFactory`). Custom factories implementing
+  the method must add them (breaking, in the CHANGELOG). `TextFactory` falls back to the config;
+  `FileUploadFactory` ignores them (Livewire temp upload, the component's disk applies on save), so the
+  settings stay ignored for `FileUpload` targets, as documented.
+- **Item 4, `withTools`.** `SolarisAgent::withTools()` and its `$tools` property are gone; `tools()`
+  returns `[]` and per-call tools go through laravel/ai's runtime tools. Refinement and the first call
+  share `HasPromptPipeline::resolvePipelineTools()`.
+- **Item 5, `invocationId` availability.** `SolarisResponseReceived` gained a trailing
+  `?string $invocationId = null`. It is set for agent calls only (`AgentResponse::$invocationId`); image and
+  transcription responses have none, and on failure it is generated inside laravel/ai's `prompt()` and not
+  reachable, so `SolarisResponseFailed` has no `invocationId` and keeps the requested provider/model.
+  The Solaris fakes still report requested values and a null id.
+- **Item 10, single-call semantics.** `forModel()` + handler without a source runs as a from-scratch batch
+  run (`Handle::bulk`), so beyond the payload (`RowResult[]`, `$data` kept as an alias of `$rows`) it takes
+  batch semantics: the batch completion notification is sent (kept on purpose, opt out with
+  `->onCompletion([])`), a throwing handler fails the rows instead of `report()` + `handler_error`, output is
+  sanitized, retries / `collectResults()` / `completionMessage()` apply, `count()` must be ≥ 1, zero
+  generated rows means no handler call, and the AI's `failed[]` entries go to the summary, not the handler.
+  A class handler must be a `ChunkHandler`. `->queued()` stays rejected for any handler without a source,
+  even a `ChunkHandler` class (possible follow-up). A custom `outputSchema()` single call is unchanged:
+  raw, unsanitized array, `report()` + `handler_error` on a throw.
+- **Item 11, exception class.** The three rules now raised by `AiGenerator::validateRun()`
+  (`outputSchema()` + `forModel()`, write terminal without `forModel()`, `updateRecords()` without a source)
+  throw `InvalidArgumentException` instead of `RuntimeException`, not only with new messages. To make them
+  reachable on every path, `baseGenerator()` passes both schema sources on, the action routes a write
+  terminal without `forModel()` to the from-scratch path instead of the single call, and
+  `resolveFromScratchDestination()` returns `Update` for `updateRecords()`.
+- **Item 11, kept rule.** "requires a schema source" (`RuntimeException`) stays on the action: without it
+  the custom-schema single call would make an unstructured call.
+- **Known limitation, queued tools.** Queued runs do not carry `AiGenerator::tools()` to the worker
+  (`BatchRunConfig` / `ProcessChunkJob` never did). Not a regression; documented in `ai-generator.md`,
+  backlog entry in `status.md` (later spec).

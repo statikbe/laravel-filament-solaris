@@ -62,24 +62,26 @@ Supported image providers in laravel/ai: **OpenAI**, **Gemini**, **xAI (Grok)**.
 
 ## Storage
 
-For `FileUpload` and `SpatieMediaLibraryFileUpload` targets, the generated image is stored as a Livewire temporary upload. Filament's save pipeline handles the rest — including creating Spatie Media records. The image is stored to the disk/directory configured on the component itself.
+For `FileUpload` and `SpatieMediaLibraryFileUpload` targets, the generated image is stored as a Livewire temporary upload. Filament's save pipeline handles the rest — including creating Spatie Media records. The image is stored to the disk/directory configured on the component itself; the action's `->disk()`, `->directory()` and `->visibility()` (and the config defaults below) are ignored for these targets.
 
-For other component types (e.g. `TextInput`), the image is stored to the disk/directory from the package config and the path is set as the field value. Override the storage destination per-action with the fluent setters, or set package-wide defaults in config:
+For other component types (e.g. `TextInput`), the image is stored on the action's disk/directory/visibility, falling back to the package config, and the path is set as the field value. This applies to a direct write and to preview Accept. Override the storage destination per-action with the fluent setters, or set package-wide defaults in config:
 
 ```php
 ImageGenerationAction::make('generate')
     ->prompt('A product photo')
     ->targetField('image_path')
-    ->disk('s3')                  // overrides default_image_disk
-    ->directory('products/ai')    // overrides default_image_directory
-    ->visibility('public');       // overrides default_image_visibility
+    ->disk('s3')                  // overrides image_generation.default_disk
+    ->directory('products/ai')    // overrides image_generation.default_directory
+    ->visibility('public');       // overrides image_generation.default_visibility
 ```
 
 ```php
 // In config/filament-solaris.php — used when the per-action setters aren't called
-'default_image_disk' => null,           // null = default filesystem disk
-'default_image_directory' => 'ai-images',
-'default_image_visibility' => null,     // 'public' or null
+'image_generation' => [
+    'default_disk' => null,           // null = default filesystem disk
+    'default_directory' => 'ai-images',
+    'default_visibility' => null,     // 'public' or null
+],
 ```
 
 `->disk()`, `->directory()`, and `->visibility()` all accept a `Closure` for runtime resolution. Per-panel defaults are available on the plugin (`->defaultImageDisk()`, `->defaultImageDirectory()`, `->defaultImageVisibility()`).

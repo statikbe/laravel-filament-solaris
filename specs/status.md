@@ -11,10 +11,10 @@
 
 | | |
 |---|---|
-| Suite | 1324 Pest tests (observed 2026-12-01), PHPStan level 5 |
-| Numbered specs | 56 in `specs/` |
+| Suite | 1523 Pest tests (observed 2026-12-02, also green with `--parallel`), PHPStan level 5 |
+| Numbered specs | 57 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | spec 52 is merged to `main` but not pushed; spec 53 is merged to `main` but not pushed; spec 54 is merged to `main` (2026-11-30) but not pushed; spec 55's implementation is on branch `feature/retries`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
+| Unpushed | specs 52–56 are merged to `main` but not pushed; spec 57 is implemented on branch `feature/cleanup`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
 
 ---
 
@@ -26,15 +26,19 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
    (write / handler / fan-out), mode-scoped config objects ([spec 41](41-handler-terminal-and-agent-reuse.md)
    §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook (done in spec 51).
    Progress: spec 50 ✅, spec 51 ✅, spec 52 ✅ (`Handle` destinations; spec 41 §7 steps 3-4 partly
-   done: handler terminal and per-row `RowResult`), spec 53 ✅ (one call per row), 54 ✅ (queue plumbing), 55 ✅ (retries, merged), 56 ✅ (collected results + completion message, on branch `feature/collected-results`). Roadmap step 1 is complete; release 0.5 is next. Renumbered 2026-11-30: 54 = queue plumbing (✅ implemented on branch
+   done: handler terminal and per-row `RowResult`), spec 53 ✅ (one call per row), 54 ✅ (queue plumbing), 55 ✅ (retries, merged), 56 ✅ (collected results + completion message, merged). Roadmap step 1 is complete. Then spec 57 ✅ (cleanup, implemented on `feature/cleanup`); next is spec 58. Renumbered 2026-11-30: 54 = queue plumbing (✅ implemented on branch
    `feature/queue-plumbing`, since merged); 55 = retries (decided: retry the failed step in place, inline and
-   queued, backoff waited in between); 56 = `collectResults` + `completionMessage`. Release 0.5 after 56.
-2. **Release 0.5.**
-3. **[Spec 39](39-conversational-preview-exploration.md)** — shared conversational + preview, staging store.
-4. **Guidance re-run seam** (spec 41 §7 step 7) and **presets parity on the generate side**
-   (spec 35 Part A); then the deferred headless batch/queued docs and a service-native
-   `AiGenerator::fake()`, once the API is stable.
-5. **Release 1.0.**
+   queued, backoff waited in between); 56 = `collectResults` + `completionMessage`.
+2. **Spec 58** — fakes on laravel/ai's `Agent::fake()` / `Image::fake()` / `Transcription::fake()`,
+   a native `AiGenerator::fake()`, no fake branches in production code, a shared AI-call helper.
+   (Spec 57, the cleanup before it, is implemented.)
+3. **Release 0.5.**
+4. **[Spec 39](39-conversational-preview-exploration.md)** — `refine()` through `AiGenerator` and
+   continuing conversations via `RemembersConversations` (now unblocked: laravel/ai 1.4.2 rehydrates
+   attachments), shared conversational + preview, staging store.
+5. **Guidance re-run seam** (spec 41 §7 step 7) and **presets parity on the generate side**
+   (spec 35 Part A); then the deferred headless batch/queued docs, once the API is stable.
+6. **Release 1.0.**
 
 Track B (consumer-driven) and Track C (backlog) are picked up alongside, as needed.
 
@@ -54,7 +58,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
 | Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ merged + pushed (2026-11-23) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` is unchanged |
 | Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
-| Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing | Approach A + staged-write-on-approve settled; run reuse, guidance distillation and the attachment round-trip still open |
+| Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing, after spec 58 | Approach A + staged-write-on-approve settled; run reuse and guidance distillation still open. `refine()` through `AiGenerator` + `RemembersConversations` is unblocked by laravel/ai 1.4.2's attachment rehydration |
 | Handler terminal, agent reuse, per-row attachments ([spec 41](41-handler-terminal-and-agent-reuse.md)) | ✅ decided | Decisions taken 2026-09-24 (§6); decision 3 (definition/run split) reversed 2026-10-14. Step 1 of its §7 sequencing is now spec 43 |
 | Per-field selection in the preview — spec 42 step 1 ([spec 44](44-per-field-selection.md)) | ✅ merged | Plumbing generic (keyed by preview item), enabled on `AiFormAction` only. Selectable fields are read from the action's config on accept, never from client state |
 | Per-field metadata core — spec 42 step 2 ([spec 45](45-field-metadata-core.md)) | ✅ merged | `FactorySchema` + `FieldMetadata` envelope wrap/unwrap (reusable presets via subclass + `::make()`), `->fieldMetadata()` / `->fieldMetadataInstructions()` / `->afterFieldsWritten()`, info-icon tooltip in the preview. Preview state is `#[Locked]`; selection lives in `solarisPreviewSelected`; Accept writes only target fields. Tooltip a11y + JSON length cap done in spec 46. Deferred: client `filledLabels` on non-selectable Accept, non-array metadata TypeError, tests for dictation Accept + real refine wrapping |
@@ -68,9 +72,11 @@ generation is callable from a controller, a listener, a command or a queue worke
 | One call per row: `Rows::from()->onePerCall()` + per-row `->attachments()`, one job per row, action `->onePerCall()` / `->rowAttachments()` ([spec 53](53-one-call-per-row.md)) | ✅ merged (2026-11-30, not pushed) | Roadmap step 1, fourth of the spec 50-54 series. `PerRowSource`, `BatchProcessor::processEach()`, single-record prompt, no envelope; per-row file problems fail only that row. Next: spec 54 |
 | Queue plumbing: `Queued::on/connection/throttle`, action + plugin + config queue options, upgrade-safe jobs, per-row job-level failures ([spec 54](54-queue-plumbing.md)) | ✅ merged (2026-11-30, not pushed) | Roadmap step 1, fifth of the series. Shared throttle per key with a retry window and a never-write-twice guard. Provider `Retry-After` handling: done in spec 55 |
 | Retries: `Inline` / `Queued` `->retries()`, `Handle::...->tries()->backoff()->retryWhen()`, action `->retries()` / `->handlerTries()` / `->handlerBackoff()`, `NotRetryable` / `RetryDecider`, `Retry-After`, worker usage events ([spec 55](55-retries.md)) | ✅ merged (2026-12-01, not pushed) | Roadmap step 1, sixth of the series. Retries the failed step in place (AI call or handler), laravel/ai's retry rule, `batch_tracking.retries.max_wait`. Next: spec 56, then release 0.5 |
-| Collected results + completion message: `->collectResults()` on `Create` / `Update` / `Handle` and the action, `solaris_batch_results` table with a morph `subject`, `BatchSummary::$results` / `$message`, `->completionMessage()` ([spec 56](56-collected-results-and-completion-message.md)) | ✅ implemented (2026-12-02, branch feature/collected-results, not merged) | Roadmap step 1 complete. Opt-in; no migration needed until collection is on. Next: release 0.5 |
+| Collected results + completion message: `->collectResults()` on `Create` / `Update` / `Handle` and the action, `solaris_batch_results` table with a morph `subject`, `BatchSummary::$results` / `$message`, `->completionMessage()` ([spec 56](56-collected-results-and-completion-message.md)) | ✅ merged (2026-12-02, not pushed) | Roadmap step 1 complete. Opt-in; the results table is a standard package migration (spec 57) |
+| Cleanup: bug fixes (image storage, refinement tools, `withTools`, parallel tests, actual provider/model + `invocationId` on events), 0.4.x queue-payload upgrade code removed, run meta always written, dead code, `AiGenerateAction` single call + validation through `AiGenerator`, preview rejected up front ([spec 57](57-cleanup.md)) | ✅ implemented (2026-12-02, branch `feature/cleanup`, not merged) | Breaking: `forModel()` + handler single call gets `RowResult[]`, drain 0.4.x queues, `toFormValueFromFile()` signature. Next: spec 58 |
+| Fakes on laravel/ai's fakes (spec 58) | ⏳ next | `Agent::fake()` / `Image::fake()` / `Transcription::fake()` under the Solaris fakes, a native `AiGenerator::fake()`, remove the fake branches from production code (`ProcessChunkJob`, the actions), one shared AI-call helper. Then spec 39 |
 | ~~Headless docs for the batch + queued surface~~ | ✅ done in [spec 50](50-generator-run-api.md) | `documentation/ai-generator.md` now documents the batch + queued run API |
-| Service-native `AiGenerator::fake()` | deferred | Option 2 from spec 37. Today the fake plugs in through the `responseGenerator()` seam |
+| Service-native `AiGenerator::fake()` | → spec 58 | Option 2 from spec 37. Today the fake plugs in through the `responseGenerator()` seam |
 
 ### Known gaps in the routing step (no spec covers these yet)
 
@@ -140,9 +146,13 @@ throttle (§4.2).
   remote; check whether they are fully merged and prune the ones that are.
 - **Streaming / broadcast responses** (MF #3, P1). Open question is whether streaming
   structured output is feasible at all under a JSON-schema constraint.
-- **Cross-session conversation persistence** (MF #11). Blocked: needs a
-  `solaris_conversations` morph table, and `laravel/ai` does not rehydrate
-  `Message::attachments` into `File[]`. Overlaps spec 39 and spec 41 §3.4.
+- **Cross-session conversation persistence** (MF #11). Needs a `solaris_conversations`
+  morph table. The upstream gap is closed: laravel/ai 1.4.2 rehydrates attachments.
+  Overlaps spec 39 and spec 41 §3.4.
+- **Carry tools to queued workers.** `AiGenerator::tools()` is dropped on queued runs:
+  neither `BatchRunConfig` nor `ProcessChunkJob` carries them (tool objects may not
+  serialise; options are a guard or serialising by class name). Documented as a known
+  limitation in `ai-generator.md` (Sten 2026-12-02: later spec).
 - **Retry policy knob** (MF #5). `timeout()` shipped; the retry half didn't.
   `laravel/ai`'s `#[Retries(n)]` is available but not exposed.
 - **Dictation polish** (MF #4, #8). Extra target fields are silently ignored without a

@@ -59,7 +59,7 @@ Default icons for the Solaris action buttons. Each entry accepts a Heroicon name
 
 ## Locale
 
-`default` overrides the locale used in prompts. When `null`, `app()->getLocale()` is used. Individual actions can override this with `->locale()`.
+Prompts use `app()->getLocale()`; individual actions can override this with `->locale()`.
 
 `supported` lists the locales available for the `TranslationPreset` language selector.
 
@@ -73,8 +73,6 @@ Accepts a flat array or key-value array:
 
 ```php
 'locale' => [
-    'default' => null,
-
     // Flat — display names resolved automatically via intl extension
     'supported' => ['en', 'nl', 'fr'],
 
@@ -202,7 +200,7 @@ Defaults for `ImageGenerationAction`. When `null`, the `laravel/ai` default for 
 ],
 ```
 
-The `disk`, `directory`, and `visibility` settings are only used as fallback when the target field is not a `FileUpload` component (e.g. `TextInput`). For `FileUpload` and `SpatieMediaLibraryFileUpload`, the image is stored as a Livewire temporary upload and the component's own disk/directory configuration is used on save.
+The `disk`, `directory`, and `visibility` settings apply when the target field is not a `FileUpload` component (e.g. `TextInput`); the action's `->disk()`, `->directory()` and `->visibility()` override them. For `FileUpload` and `SpatieMediaLibraryFileUpload`, both the config and the action setters are ignored: the image is stored as a Livewire temporary upload and the component's own disk/directory configuration is used on save.
 
 ## Queue
 
@@ -234,7 +232,7 @@ The upper bound for any single wait between retries (a backoff value or a provid
 
 ## Batch results
 
-Collected results ([AiGenerator: Collected results](ai-generator.md#collected-results-collectresults)) live in their own table, which is only needed once you call `->collectResults()`. Publish and run the migration when you first enable it (this is the upgrade step for existing installs):
+Collected results ([AiGenerator: Collected results](ai-generator.md#collected-results-collectresults)) live in their own table, created by one of the package migrations (alongside the runs and problems tables):
 
 ```bash
 php artisan vendor:publish --tag="filament-solaris-migrations"
@@ -315,7 +313,7 @@ Available setters (every Tier-1/2 config key has one):
 - **Image generation:** `defaultImageProvider()`, `defaultImageModel()`, `defaultImageTimeout()`, `defaultImageSize()`, `defaultImageQuality()`, `defaultImageDisk()`, `defaultImageDirectory()`, `defaultImageVisibility()`
 - **Option matching:** `optionFuzzyMatching()`, `optionFuzzyThreshold()`, `optionFuzzyMinLength()`
 - **Logging:** `promptLogging()`, `promptLoggingChannel()`
-- **Locales:** `defaultLocale()`, `locales()`
+- **Locales:** `locales()`
 - **Icons:** `actionIcon()`, `dictationIcon()`, `imageGenerationIcon()`, `conversationSendIcon()`, `conversationAttachmentIcon()`
 - **Tone:** `defaultTone()`
 - **Preset overrides:** `presetProvider()` (single, repeatable) and `presetProviders()` (bulk merge)
