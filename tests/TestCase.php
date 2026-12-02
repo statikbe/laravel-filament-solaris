@@ -22,12 +22,6 @@ class TestCase extends Orchestra
 {
     protected function setUp(): void
     {
-        // Clear compiled views to prevent stale cached views
-        $viewsPath = __DIR__.'/../vendor/orchestra/testbench-core/laravel/storage/framework/views';
-        if (is_dir($viewsPath)) {
-            array_map('unlink', glob("{$viewsPath}/*.php"));
-        }
-
         parent::setUp();
 
         // Filament's bind(DataStore::class, DataStoreOverride::class) breaks
@@ -65,6 +59,13 @@ class TestCase extends Orchestra
         // Enforce FKs on the in-memory SQLite test DB (off by default in Testbench)
         // so cascading deletes behave as they do on MySQL/Postgres in production.
         config()->set('database.connections.testing.foreign_key_constraints', true);
+
+        // Per-worker compiled views dir so parallel workers don't clobber each other.
+        $viewsPath = sys_get_temp_dir().'/solaris-views-'.(getenv('TEST_TOKEN') ?: '0');
+        if (! is_dir($viewsPath)) {
+            @mkdir($viewsPath, 0777, true);
+        }
+        config()->set('view.compiled', $viewsPath);
 
         config()->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
     }
