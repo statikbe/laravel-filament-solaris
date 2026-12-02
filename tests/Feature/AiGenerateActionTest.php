@@ -72,7 +72,7 @@ it('errors when both schema sources are configured', function () {
     AiGenerateAction::fake(['a' => 'x']);
 
     expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('bothSources'))
-        ->toThrow(RuntimeException::class, 'not both');
+        ->toThrow(InvalidArgumentException::class, '->forModel() and ->schema() both define the response schema');
 });
 
 it('injects $record into the handler', function () {
@@ -220,7 +220,7 @@ it('errors when updateRecords is called without ->sourceRecords()', function () 
     AiGenerateAction::fake(['x' => 1]);
 
     expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('updateWithoutRecords'))
-        ->toThrow(RuntimeException::class);
+        ->toThrow(InvalidArgumentException::class, 'without source rows there is nothing to update');
 });
 
 it('errors when both create and update terminals are set', function () {
@@ -234,7 +234,7 @@ it('errors when createRecords is used without ->forModel()', function () {
     AiGenerateAction::fake(['x' => 1]);
 
     expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('createWithoutModel'))
-        ->toThrow(RuntimeException::class, 'require ->forModel()');
+        ->toThrow(InvalidArgumentException::class, '->resultsTo(Create::records() | Update::records()) requires ->forModel()');
 });
 
 it('rejects ->queued() with handler mode (closure cannot serialize)', function () {

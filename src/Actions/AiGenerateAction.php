@@ -623,16 +623,18 @@ class AiGenerateAction extends SolarisAction
             return;
         }
 
-        // From scratch (no ->sourceRecords()) with forModel(): the service seeds
-        // ->count() records into createRecords or the handler (Handle::bulk, so
-        // the handler gets RowResult[]). updateRecords always has a source.
-        if ($this->modelClass !== null) {
-            $this->executeFromScratch($userInput);
+        // A custom ->outputSchema() handler call: one structured call, raw array.
+        if ($this->modelClass === null && $this->writeTerminal === null) {
+            $this->executeSingleCall($userInput);
 
             return;
         }
 
-        $this->executeSingleCall($userInput);
+        // From scratch (no ->sourceRecords()): the service seeds ->count() records
+        // into the write terminal or the handler (Handle::bulk, so the handler gets
+        // RowResult[]). The generator rejects what it cannot run (a write terminal
+        // without forModel(), updateRecords() without a source).
+        $this->executeFromScratch($userInput);
     }
 
     /**
@@ -709,22 +711,10 @@ class AiGenerateAction extends SolarisAction
         $attachments = $this->resolveAttachments($userInput);
         $count = $this->resolveRecordCount($userInput);
 
-        $generator = AiGenerator::make()
-            ->eventSource($this->getName(), static::class)
-            ->forModel($this->modelClass)
-            ->only($this->onlyColumns)
-            ->except($this->exceptColumns)
-            ->columnHints($this->columnHints)
-            ->columnEnums($this->columnEnums)
+        $generator = $this->baseGenerator($provider, $model, $attachments)
             ->inputRows(Rows::generate($count)->userInput($userInput))
             ->resultsTo($this->withResultCollection($this->resolveFromScratchDestination($userInput)))
-            ->prompt($this->wrapFromScratchInstruction())
-            ->provider($provider, $model)
-            ->timeout($this->resolveTimeout())
-            ->options($this->resolveGenerationOptions())
-            ->attachments($attachments)
-            ->forLivewire($this->getLivewire())
-            ->forUser(auth()->user());
+            ->prompt($this->wrapInstruction(withRows: false));
 
         $this->applySanitizersTo($generator);
 
@@ -739,15 +729,15 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * The from-scratch destination: a forModel() handler gets every generated
-     * row at once (Handle::bulk, RowResult[]); otherwise createRecords with this
-     * action's write hooks.
+     * row at once (Handle::bulk, RowResult[]); otherwise the write terminal with
+     * this action's write hooks (Update is passed on so the generator rejects it).
      *
      * @param  array<string, mixed>  $userInput
      */
-    protected function resolveFromScratchDestination(array $userInput): Create|Handle
+    protected function resolveFromScratchDestination(array $userInput): Create|Update|Handle
     {
         if ($this->handler === null) {
-            return $this->withWriteHooks(Create::records());
+            return $this->withWriteHooks($this->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records());
         }
 
         /** @var class-string<ChunkHandler>|Closure $handler validateConfiguration() allows only a ChunkHandler class here */
@@ -791,21 +781,55 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Pre-wrap a Filament-DI instruction closure into the plain `fn($userInput)`
-     * shape {@see BatchPromptBuilder::fromScratch()} expects (string/View pass
-     * through), so the service stays Filament-free.
+     * The generator setup every execute path shares. Both ->forModel() and
+     * ->outputSchema() are passed on when set, so the generator's validateRun()
+     * rejects the pair.
+     *
+     * @param  array<int, File>  $attachments
      */
-    protected function wrapFromScratchInstruction(): string|View|Closure
+    protected function baseGenerator(mixed $provider, ?string $model, array $attachments): AiGenerator
+    {
+        $generator = AiGenerator::make()
+            ->eventSource($this->getName(), static::class)
+            ->provider($provider, $model)
+            ->timeout($this->resolveTimeout())
+            ->options($this->resolveGenerationOptions())
+            ->attachments($attachments)
+            ->forLivewire($this->getLivewire())
+            ->forUser(auth()->user());
+
+        if ($this->modelClass !== null) {
+            $generator->forModel($this->modelClass)
+                ->only($this->onlyColumns)
+                ->except($this->exceptColumns)
+                ->columnHints($this->columnHints)
+                ->columnEnums($this->columnEnums);
+        }
+
+        if ($this->schemaResolver !== null) {
+            $generator->schema($this->schemaResolver);
+        }
+
+        return $generator;
+    }
+
+    /**
+     * Pre-wrap a Filament-DI instruction closure into the plain shape
+     * {@see BatchPromptBuilder} expects — `fn($rows, $userInput)` for the records
+     * loop, `fn($userInput)` from scratch and for the single call — so the
+     * service stays Filament-free. A string/View passes through.
+     */
+    protected function wrapInstruction(bool $withRows): string|View|Closure
     {
         $instruction = $this->instruction;
 
-        if ($instruction instanceof Closure) {
-            $closure = $instruction;
-
-            return fn (array $userInput): mixed => $this->evaluate($closure, ['userInput' => $userInput]);
+        if (! $instruction instanceof Closure) {
+            return $instruction ?? '';
         }
 
-        return $instruction ?? '';
+        return $withRows
+            ? fn (array $rows, array $userInput): mixed => $this->evaluate($instruction, ['rows' => $rows, 'userInput' => $userInput])
+            : fn (array $userInput): mixed => $this->evaluate($instruction, ['userInput' => $userInput]);
     }
 
     /**
@@ -820,7 +844,7 @@ class AiGenerateAction extends SolarisAction
     protected function makeFromScratchFakeResponseGenerator(array $userInput, array $attachments, int $count, mixed $provider, ?string $model): Closure
     {
         return function (array $batch) use ($userInput, $attachments, $count, $provider, $model): BatchResponse {
-            BatchPromptBuilder::fromScratch($this->wrapFromScratchInstruction(), $count, $userInput);
+            BatchPromptBuilder::fromScratch($this->wrapInstruction(withRows: false), $count, $userInput);
 
             return BatchResponse::fromArray($this->answerFakeCall($userInput, $attachments, [], $provider, $model));
         };
@@ -901,28 +925,10 @@ class AiGenerateAction extends SolarisAction
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
 
-        // validateConfiguration() guarantees ->outputSchema() without ->forModel().
-        assert($this->schemaResolver !== null);
-
-        $instruction = $this->instruction instanceof Closure
-            ? $this->evaluate($this->instruction, ['userInput' => $userInput])
-            : $this->instruction;
-
-        $prompt = BatchPromptBuilder::appendUserContext(
-            (string) ($instruction instanceof View ? $instruction->render() : $instruction),
-            $userInput,
-        );
-
-        $generator = AiGenerator::make()
-            ->prompt($prompt)
-            ->schema($this->schemaResolver)
-            ->provider($provider, $model)
-            ->timeout($this->resolveTimeout())
-            ->options($this->resolveGenerationOptions())
-            ->attachments($this->resolveAttachments($userInput))
-            ->eventSource($this->getName(), static::class)
-            ->forLivewire($this->getLivewire())
-            ->forUser(auth()->user());
+        // execute() routes here only without ->forModel(); validateConfiguration()
+        // then guarantees ->outputSchema(). Not sanitized: the handler gets raw output.
+        $generator = $this->baseGenerator($provider, $model, $this->resolveAttachments($userInput))
+            ->prompt($this->renderSingleCallPrompt($userInput));
 
         if (AiGenerateActionFake::isActive()) {
             $generator->singleResponseGenerator($this->makeSingleFakeResponseGenerator($userInput, $provider, $model));
@@ -938,6 +944,26 @@ class AiGenerateAction extends SolarisAction
 
             return null;
         }
+    }
+
+    /**
+     * The single-call prompt: the instruction (closure/View resolved) plus the
+     * `## User context` block.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function renderSingleCallPrompt(array $userInput): string
+    {
+        $instruction = $this->wrapInstruction(withRows: false);
+
+        if ($instruction instanceof Closure) {
+            $instruction = $instruction($userInput);
+        }
+
+        return BatchPromptBuilder::appendUserContext(
+            (string) ($instruction instanceof View ? $instruction->render() : $instruction),
+            $userInput,
+        );
     }
 
     /**
@@ -1021,16 +1047,18 @@ class AiGenerateAction extends SolarisAction
         return true;
     }
 
+    /**
+     * The action's own rules: how its setters map onto one generator run. Rules
+     * about the run itself (->forModel() with ->outputSchema(), a write terminal
+     * without ->forModel(), updateRecords() without a source) are the generator's
+     * validateRun(), which fires before any AI call, run row or job.
+     */
     private function validateConfiguration(): void
     {
-        $hasSchema = $this->schemaResolver !== null;
         $hasModel = $this->modelClass !== null;
 
-        if ($hasSchema && $hasModel) {
-            throw new RuntimeException('AiGenerateAction: use either ->outputSchema() or ->forModel(), not both.');
-        }
-
-        if (! $hasSchema && ! $hasModel) {
+        // The single-call path would otherwise make an unstructured call.
+        if ($this->schemaResolver === null && ! $hasModel) {
             throw new RuntimeException('AiGenerateAction requires a schema source: ->outputSchema() or ->forModel().');
         }
 
@@ -1063,16 +1091,6 @@ class AiGenerateAction extends SolarisAction
             throw new RuntimeException('AiGenerateAction ->handleChunkUsing() needs ->sourceRecords().');
         }
 
-        // createRecords/updateRecords need forModel (no custom schema for write-back).
-        if ($this->writeTerminal !== null && ! $hasModel) {
-            throw new RuntimeException('AiGenerateAction ->createRecords()/->updateRecords() require ->forModel().');
-        }
-
-        // updateRecords needs a source — without records() there is nothing to update.
-        if ($this->writeTerminal === RecordWriter::UPDATE && $this->source === null) {
-            throw new RuntimeException('AiGenerateAction ->updateRecords() requires ->sourceRecords() — without a source there is nothing to update.');
-        }
-
         // count() drives the seed-from-scratch array size; with a real source,
         // the source defines the iteration count, so count() is meaningless.
         // recordCount defaults to 1; treat any non-1 with source set as misuse.
@@ -1101,7 +1119,32 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Preview/conversational are unsupported — unreachable guards required by SolarisAction.
+     * The preview modal is not supported: rejected at configuration. Disabling it is a no-op.
+     */
+    public function withPreview(bool $preview = true): static
+    {
+        if ($preview) {
+            throw new InvalidArgumentException('AiGenerateAction does not support ->withPreview(); the preview modal is only available on AiFormAction.');
+        }
+
+        return $this;
+    }
+
+    /**
+     * Conversational refinement is not supported: rejected at configuration
+     * (a closure too — it cannot be resolved yet). Disabling it is a no-op.
+     */
+    public function conversational(bool|Closure $conversational = true): static
+    {
+        if ($conversational !== false) {
+            throw new InvalidArgumentException('AiGenerateAction does not support ->conversational(); conversational refinement is only available on AiFormAction.');
+        }
+
+        return $this;
+    }
+
+    /**
+     * Preview/conversational are rejected at configuration — unreachable guards required by SolarisAction.
      *
      * @param  array<string, mixed>  $data
      */
@@ -1154,29 +1197,10 @@ class AiGenerateAction extends SolarisAction
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         $attachments = $this->resolveAttachments($userInput);
 
-        $generator = AiGenerator::make()
-            ->eventSource($this->getName(), static::class)
-            ->only($this->onlyColumns)
-            ->except($this->exceptColumns)
-            ->columnHints($this->columnHints)
-            ->columnEnums($this->columnEnums)
+        $generator = $this->baseGenerator($provider, $model, $attachments)
             ->inputRows($this->makeSourceRows($userInput, $onePerCall))
             ->resultsTo($this->withResultCollection($this->resolveBatchDestination($userInput)))
-            ->prompt($this->wrapBatchInstruction())
-            ->provider($provider, $model)
-            ->timeout($this->resolveTimeout())
-            ->options($this->resolveGenerationOptions())
-            ->attachments($attachments)
-            ->forLivewire($this->getLivewire())
-            ->forUser(auth()->user());
-
-        // Write terminals always have a model; a handler run may use ->outputSchema().
-        if ($this->modelClass !== null) {
-            $generator->forModel($this->modelClass);
-        } else {
-            assert($this->schemaResolver !== null);
-            $generator->schema($this->schemaResolver);
-        }
+            ->prompt($this->wrapInstruction(withRows: true));
 
         $this->applySanitizersTo($generator);
 
@@ -1300,27 +1324,6 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Pre-wrap a Filament-DI instruction closure into the plain
-     * `fn($rows, $userInput)` shape {@see BatchPromptBuilder} expects (string/View
-     * pass through unchanged), so the service stays Filament-free.
-     */
-    protected function wrapBatchInstruction(): string|View|Closure
-    {
-        $instruction = $this->instruction;
-
-        if ($instruction instanceof Closure) {
-            $closure = $instruction;
-
-            return fn (array $rows, array $userInput): mixed => $this->evaluate($closure, [
-                'rows' => $rows,
-                'userInput' => $userInput,
-            ]);
-        }
-
-        return $instruction ?? '';
-    }
-
-    /**
      * @return array<int, class-string>
      */
     protected function resolveCompletionHandlers(): array
@@ -1413,24 +1416,19 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
+     * The ->sourceRecords() value, a closure resolved; {@see Rows::from()}
+     * materialises a Builder.
+     *
      * @param  array<string, mixed>  $userInput
-     * @return iterable<int, array<string, mixed>|Model>
+     * @return iterable<int, array<string, mixed>|Model>|Builder<Model>
      */
-    protected function resolveRecordsSource(array $userInput = []): iterable
+    protected function resolveRecordsSource(array $userInput = []): iterable|Builder
     {
         $source = $this->source instanceof Closure
             ? $this->evaluate($this->source, ['userInput' => $userInput])
             : $this->source;
 
-        if ($source instanceof Builder) {
-            return $source->get();
-        }
-
-        if ($source instanceof EloquentCollection || $source instanceof Collection) {
-            return $source;
-        }
-
-        if (is_array($source)) {
+        if ($source instanceof Builder || is_iterable($source)) {
             return $source;
         }
 
@@ -1461,26 +1459,15 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Pre-wrap a Filament-DI instruction closure into the plain
-     * `fn($rows, $userInput)` shape {@see BatchPromptBuilder} expects, so prompt
-     * assembly stays Filament-free while the action keeps closure DI.
+     * The records-loop prompt for one batch (the fake builds it so prompt-closure
+     * errors still surface).
      *
      * @param  array<int, array<string, mixed>|Model>  $batch
      * @param  array<string, mixed>  $userInput
      */
     protected function buildBatchInstruction(array $batch, array $userInput): string
     {
-        $instruction = $this->instruction;
-
-        if ($instruction instanceof Closure) {
-            $closure = $instruction;
-            $instruction = fn (array $rows, array $userInput): mixed => $this->evaluate($closure, [
-                'rows' => $rows,
-                'userInput' => $userInput,
-            ]);
-        }
-
-        return $this->makeBatchPromptBuilder()->build($instruction, $batch, $userInput);
+        return $this->makeBatchPromptBuilder()->build($this->wrapInstruction(withRows: true), $batch, $userInput);
     }
 
     // ── Testing ──────────────────────────────────────────────────
