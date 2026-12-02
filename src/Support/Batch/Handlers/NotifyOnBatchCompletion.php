@@ -89,8 +89,9 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
             return false;
         }
 
-        // The per-action override (->withFailureReport()) or the global config,
-        // resolved at dispatch and stashed in run.meta.
+        // Resolved at dispatch and stashed in run.meta: on AiGenerateAction the
+        // ->withFailureReport() override or the global config; on a headless run
+        // the Inline/Queued ->failureReport() option (defaults to true).
         return (bool) $summary->run()?->meta['attach_failure_report'];
     }
 

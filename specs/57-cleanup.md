@@ -131,7 +131,8 @@ spec 58, which rebuilds the fakes on laravel/ai's `Agent::fake()`.
   sanitized, retries / `collectResults()` / `completionMessage()` apply, `count()` must be ≥ 1, zero
   generated rows means no handler call, and the AI's `failed[]` entries go to the summary, not the handler.
   A class handler must be a `ChunkHandler`. `->queued()` stays rejected for any handler without a source,
-  even a `ChunkHandler` class (possible follow-up). A custom `outputSchema()` single call is unchanged:
+  even a `ChunkHandler` class (possible follow-up); a closure-gated `->queued(fn () => …)` is ignored on
+  such a call, which runs inline (as before spec 57; the custom-schema single call likewise). A custom `outputSchema()` single call is unchanged:
   raw, unsanitized array, `report()` + `handler_error` on a throw.
 - **Item 11, exception class.** The three rules now raised by `AiGenerator::validateRun()`
   (`outputSchema()` + `forModel()`, write terminal without `forModel()`, `updateRecords()` without a source)

@@ -56,7 +56,8 @@ class SolarisAgent implements Agent, HasStructuredOutput, HasTools
      * {@inheritDoc}
      *
      * Declares none: per-call tools go through laravel/ai's runtime override,
-     * {@see Promptable::withTools()}.
+     * {@see Promptable::withTools()}. Those runtime tools replace what a subclass
+     * declares here, they are not merged with it.
      *
      * @return iterable<Tool|ProviderTool>
      */

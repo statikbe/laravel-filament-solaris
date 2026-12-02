@@ -189,6 +189,8 @@ A package-wide default can be set in the config (`default_timeout`). See [Config
 
 Pass tools to the underlying `laravel/ai` agent for this action. Tools are provider-specific — refer to your provider's laravel/ai documentation for available tool classes.
 
+The tools passed with `->tools()` replace any tools an agent subclass declares in its own `tools()` method; they are not merged (laravel/ai's `withTools()` semantics).
+
 ```php
 use OpenAI\Laravel\Facades\OpenAI;
 

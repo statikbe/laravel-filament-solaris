@@ -356,7 +356,7 @@ Mistakes throw a `RuntimeException`:
 
 Retry a failed step in place instead of losing the row (see [AiGenerator: Retries](ai-generator.md#retries) for the rules, the wait and the worker timeouts). Off by default.
 
-They apply to **batch runs**, inline and `->queued()`: the records loop (`->sourceRecords()`), a from-scratch `->createRecords()` run, a `forModel()` from-scratch handler, and the per-row / per-chunk handlers. The custom-schema single call (`->outputSchema()` without `->sourceRecords()` and without a write terminal) is **not** retried.
+They apply to **batch runs**: the records loop (`->sourceRecords()`) and a from-scratch `->createRecords()` run, inline and `->queued()`; a `forModel()` from-scratch handler (inline only, it cannot be queued); and the per-row / per-chunk handlers. The custom-schema single call (`->outputSchema()` without `->sourceRecords()` and without a write terminal) is **not** retried.
 
 ```php
 AiGenerateAction::make('importProposals')
@@ -441,8 +441,6 @@ The number of rows is unknown until the model answers, so the run's `total` stay
 
 > **Headless `execute()`:** an action with **no attachment channel** (no `->attachmentField()` / `->attachmentFromUserInput()` / `->attachments()`) can be `->execute()`'d outside a Livewire request — e.g. from a queued job or console command. If you do configure attachments, `execute()` still needs a mounted Livewire host to read the form fields.
 
-> **Completion notification & live updates:** `->queued()` sends a *started* notification in-request and fires `SolarisBatchCompleted` when done. A configurable completion-handler strategy (e.g. a custom "done" notification) and a live-progress spinner are planned follow-ups; until then, listen for `SolarisBatchCompleted` to react when a run finishes.
-
 ### Testing
 
 Use `AiGenerateAction::fakeEach([...])` to queue a separate canned response per batch call. In `forModel` mode each entry must be an array with `records` and `failed` keys. The fake throws a `RuntimeException` if the action tries to make more calls than responses were provided.
@@ -526,7 +524,7 @@ The action validates its configuration when it runs, before any AI call, and thr
 - A class-string `->handleUsing()` is used without `->sourceRecords()` and without `->forModel()` ("a custom-schema single call takes a Closure"), or on a `->forModel()` run without `->sourceRecords()` with a class that does not implement `ChunkHandler`.
 - `->handleChunkUsing()` is used without `->sourceRecords()`.
 - `->count()` is combined with `->sourceRecords()`; `->rowAttachments()` is used without `->onePerCall()`; `->afterWritten()` / `->afterChunkWritten()` is used without `->createRecords()` / `->updateRecords()`.
-- `->queued()` is set on a handler action without `->sourceRecords()` (a handler without a source, `forModel()` or not, cannot be queued).
+- `->queued()` is set on a handler action without `->sourceRecords()` (a handler without a source, `forModel()` or not, cannot be queued). A closure-gated `->queued(fn () => ...)` is not rejected there: it is ignored and the call runs inline.
 
 These come from the [`AiGenerator`](ai-generator.md#mistakes-that-throw) the action runs on, as an `InvalidArgumentException` with the generator's message (still before any AI call):
 
