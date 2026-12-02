@@ -25,6 +25,10 @@ spec 58, which rebuilds the fakes on laravel/ai's `Agent::fake()`.
    instead of `BatchResponse`.
 3. The fake-plumbing merge is **not** in this spec (option a): spec 58 rebuilds the fakes on
    laravel/ai's fakes; spec 57 only adapts the existing fakes as far as item 10 needs.
+4. (2026-12-03) **Handler exceptions are `report()`ed** (item 14): once per handler invocation that
+   finally fails (after its retries), per-row and bulk, inline and queued. Rows still fail as
+   before. `Create` / `Update` write failures are **not** reported (data errors, visible in the
+   failure report). `JobInterruptedException` is never reported.
 
 ## Bugs
 
@@ -83,6 +87,14 @@ spec 58, which rebuilds the fakes on laravel/ai's `Agent::fake()`.
     through `Rows::from()` (drop the action's own handling in `resolveRecordsSource()`).
 13. **Preview mode rejected up front.** `withPreview()` / `conversational()` on `AiGenerateAction`
     throw `InvalidArgumentException` at configuration, not at click time.
+
+14. **Report handler exceptions.** `HandlerTerminal` `report()`s the exception when a handler
+    (`Handle::using` per row, `Handle::bulk` per chunk) finally fails after its retries — once per
+    failed invocation; a retried handler that eventually succeeds reports nothing. Applies to every
+    path through the terminal (inline, queued worker, `AiGenerateAction` handlers incl. the
+    `forModel()` single call). Counts and `handler error: …` failure reasons are unchanged.
+    `RecordWriter` (Create / Update) failures stay unreported; `JobInterruptedException` is never
+    reported.
 
 ## Non-goals
 
