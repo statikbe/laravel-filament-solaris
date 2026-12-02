@@ -82,6 +82,7 @@ it('finalizes a run: marks completed and fires SolarisBatchCompleted', function 
         'action_name' => 'importCategories',
         'status' => BatchRunStatus::Processing,
         'total' => 3, 'succeeded' => 2, 'failed' => 1,
+        'meta' => runMeta(),
     ]);
 
     (new FinalizeRun($run->id, 'importCategories'))->handle();
@@ -95,7 +96,7 @@ it('finalizes a run: marks completed and fires SolarisBatchCompleted', function 
 it('finalizes a cancelled batch as Failed', function () {
     Event::fake([SolarisBatchCompleted::class]);
 
-    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 3]);
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 3, 'meta' => runMeta()]);
 
     (new FinalizeRun($run->id, 'importCategories', cancelled: true))->handle();
 
@@ -153,7 +154,7 @@ it('runs completion handlers from meta after marking the run, with queued summar
     $run = SolarisBatchRun::create([
         'action_name' => 'importCategories', 'status' => BatchRunStatus::Processing,
         'total' => 2, 'succeeded' => 2, 'failed' => 0,
-        'meta' => ['userInput' => ['focus' => 'seo'], 'completionHandlers' => [RecordingHandler::class]],
+        'meta' => runMeta(['userInput' => ['focus' => 'seo'], 'completionHandlers' => [RecordingHandler::class]]),
     ]);
 
     (new FinalizeRun($run->id, 'importCategories'))->handle();
@@ -165,7 +166,7 @@ it('runs completion handlers from meta after marking the run, with queued summar
 });
 
 it('marks a run Failed when the batch had job-level failures', function () {
-    $run = SolarisBatchRun::create(['action_name' => 'a', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    $run = SolarisBatchRun::create(['action_name' => 'a', 'status' => BatchRunStatus::Processing, 'total' => 1, 'meta' => runMeta()]);
 
     (new FinalizeRun($run->id, 'a', cancelled: false, hasFailures: true))->handle();
 
@@ -177,7 +178,7 @@ it('counts hook errors on the queued summary', function () {
     $run = SolarisBatchRun::create([
         'action_name' => 'importCategories', 'status' => BatchRunStatus::Processing,
         'total' => 3, 'succeeded' => 3, 'failed' => 0,
-        'meta' => ['completionHandlers' => [RecordingHandler::class]],
+        'meta' => runMeta(['completionHandlers' => [RecordingHandler::class]]),
     ]);
     foreach (['1', '2'] as $id) {
         SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'hook_error', 'identifier' => $id, 'reason' => 'hook boom']);

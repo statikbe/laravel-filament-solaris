@@ -13,7 +13,6 @@ use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
-use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AgainRetryDecider;
@@ -227,17 +226,8 @@ it('carries the handler retry settings in the queued run config', function () {
         ->and($config->handlerRetryWhen)->toBe(AgainRetryDecider::class);
 });
 
-it('restores handler retries off from an older payload', function () {
-    $config = new BatchRunConfig(
-        actionName: 'a', modelClass: null, onlyColumns: [], exceptColumns: [], columnHints: [], columnEnums: [],
-        identifierKey: '_index', writeTerminal: null, provider: null, model: null, timeout: null, runId: 'r',
-        temperature: null, maxTokens: null, maxSteps: null, topP: null,
-    );
-    $data = (array) $config;
-    unset($data['handlerTries'], $data['handlerBackoff'], $data['handlerRetryWhen']);
-
-    $restored = (new ReflectionClass(BatchRunConfig::class))->newInstanceWithoutConstructor();
-    $restored->__unserialize($data);
+it('defaults handler retries to one attempt and keeps them through serialize()', function () {
+    $restored = unserialize(serialize(makeRunConfig('r')));
 
     expect($restored->handlerTries)->toBe(1)
         ->and($restored->handlerBackoff)->toBe([5, 30, 120])

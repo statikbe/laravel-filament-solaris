@@ -35,17 +35,16 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * dispatch and stretched to cover the run's size; null falls back to config.
  *
  * `actionClass` (spec 55) is the generator's source class, reported on the
- * worker's usage events; null (an older payload) falls back to ProcessChunkJob.
+ * worker's usage events.
  *
- * `aiRetries` / `aiBackoff` (spec 55) are the run's AI-call retry settings; an
- * older payload restores them off.
+ * `aiRetries` / `aiBackoff` (spec 55) are the run's AI-call retry settings.
  *
  * `handlerTries` / `handlerBackoff` / `handlerRetryWhen` (spec 55) are the Handle's
  * retry settings; the decider travels as a RetryDecider class-string only (a
- * closure is rejected at dispatch). An older payload restores one attempt.
+ * closure is rejected at dispatch).
  *
  * `collectResults` (spec 56) turns result collection on for the worker's
- * terminal (write or Handle); an older payload restores it off.
+ * terminal (write or Handle).
  */
 final readonly class BatchRunConfig
 {
@@ -60,7 +59,7 @@ final readonly class BatchRunConfig
      * @param  class-string<RowHandler>|class-string<ChunkHandler>|null  $handler
      * @param  array<string, Type>|null  $customSchema
      * @param  array<string, mixed>  $userInput
-     * @param  class-string|null  $actionClass
+     * @param  class-string  $actionClass
      * @param  int|array<int, int>  $aiBackoff
      * @param  int|array<int, int>  $handlerBackoff
      * @param  class-string<RetryDecider>|null  $handlerRetryWhen
@@ -82,6 +81,7 @@ final readonly class BatchRunConfig
         public ?int $maxTokens,
         public ?int $maxSteps,
         public ?float $topP,
+        public string $actionClass,
         public ?SanitizerExecutor $sanitizers = null,
         public ?string $afterWritten = null,
         public ?string $afterChunkWritten = null,
@@ -95,7 +95,6 @@ final readonly class BatchRunConfig
         public ?int $throttlePerMinute = null,
         public string $throttleKey = 'solaris',
         public ?int $throttleWindowMinutes = null,
-        public ?string $actionClass = null,
         public int $aiRetries = 0,
         public int|array $aiBackoff = [5, 30, 120],
         public int $handlerTries = 1,
@@ -103,24 +102,4 @@ final readonly class BatchRunConfig
         public ?string $handlerRetryWhen = null,
         public bool $collectResults = false,
     ) {}
-
-    /**
-     * Restore every property from the payload, giving a field the payload lacks
-     * its constructor default: a job queued by an older release (e.g. 0.4.1,
-     * which ended at `sanitizers`) still runs after an upgrade.
-     *
-     * @param  array<string, mixed>  $data
-     */
-    public function __unserialize(array $data): void
-    {
-        foreach ((new \ReflectionMethod(self::class, '__construct'))->getParameters() as $parameter) {
-            $name = $parameter->getName();
-
-            if (array_key_exists($name, $data)) {
-                $this->{$name} = $data[$name];
-            } elseif ($parameter->isDefaultValueAvailable()) {
-                $this->{$name} = $parameter->getDefaultValue();
-            }
-        }
-    }
 }

@@ -206,3 +206,35 @@ it('sets the marker after the AI call on a one-call-per-row job', function () {
     expect(SeedCategory::where('name', 'A')->count())->toBe(1)
         ->and(Cache::has('solaris:job:'.$job->markerId().':writing'))->toBeTrue();
 });
+
+it('keeps the marker id and retry window across a serialize round trip', function () {
+    $job = new ProcessChunkJob(throttledConfig('run-1'), 'Prompt', [['_index' => 0, 'name' => 'A']], chunkOffset: 3);
+
+    $this->travel(5)->minutes();
+
+    /** @var ProcessChunkJob $restored */
+    $restored = unserialize(serialize($job));
+
+    expect($restored->markerId())->toBe($job->markerId())
+        ->and($restored->retryUntil()?->getTimestamp())->toBe($job->retryUntil()?->getTimestamp())
+        ->and($restored->chunkOffset)->toBe(3)
+        ->and($restored->maxExceptions)->toBe(1);
+});
+
+it('runs a job restored from a serialize round trip', function () {
+    $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
+    $job = new ProcessChunkJob(makeRunConfig($run->id), 'Create the records below.', [['_index' => 0, 'name' => 'A']]);
+
+    /** @var ProcessChunkJob $restored */
+    $restored = unserialize(serialize($job));
+
+    expect($restored->markerId())->toBe($job->markerId())
+        ->and($restored->retryUntil())->toBeNull()
+        ->and($restored->maxExceptions)->toBeNull();
+
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    $restored->handle();
+
+    expect(SeedCategory::where('name', 'A')->count())->toBe(1)
+        ->and($run->refresh()->succeeded)->toBe(1);
+});

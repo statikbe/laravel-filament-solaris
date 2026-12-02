@@ -169,7 +169,7 @@ it('resolves the message on a tracked inline run too', function () {
         ->completionMessage(ResultCountCompletionMessage::class));
 
     expect($summary->message)->toBe('3 done, 3 collected')
-        ->and(SolarisBatchRun::find($summary->runId)->meta)->not->toHaveKey('completionMessage');
+        ->and(SolarisBatchRun::find($summary->runId)->meta['completionMessage'])->toBeNull();
 });
 
 // ── Queued ───────────────────────────────────────────────────────
@@ -182,10 +182,10 @@ it('stores the message class in the run meta and resolves it on the worker', fun
         ->and(RecordingHandler::$received[0]->message)->toBe('2 done, 2 collected');
 });
 
-it('writes no completionMessage meta key without a message', function () {
+it('writes a null completionMessage without a message', function () {
     $run = messageQueuedRun(Queued::make());
 
-    expect($run->refresh()->meta)->not->toHaveKey('completionMessage')
+    expect($run->refresh()->meta['completionMessage'])->toBeNull()
         ->and(RecordingHandler::$received[0]->message)->toBeNull();
 });
 

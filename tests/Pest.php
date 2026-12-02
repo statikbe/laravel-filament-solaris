@@ -27,7 +27,26 @@ function makeRunConfig(string $runId, string $writeTerminal = 'create', string $
         provider: null, model: null, timeout: null,
         runId: $runId,
         temperature: null, maxTokens: null, maxSteps: null, topP: null,
+        actionClass: 'App\\Actions\\ImportCategories',
     );
+}
+
+/**
+ * The meta SolarisBatchRun::start() writes, for tests that create a run row directly.
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function runMeta(array $overrides = []): array
+{
+    return [
+        'userInput' => [],
+        'completionHandlers' => [],
+        'attach_failure_report' => true,
+        'collect_results' => false,
+        'completionMessage' => null,
+        ...$overrides,
+    ];
 }
 
 function createTempUploadedFile(string $originalName, string $mimeType, string $contents): TemporaryUploadedFile

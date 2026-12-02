@@ -220,7 +220,7 @@ it('records collect_results in the run meta at dispatch', function () {
         ->runQueued();
 
     expect($on->refresh()->meta['collect_results'])->toBeTrue()
-        ->and($off->refresh()->meta)->not->toHaveKey('collect_results');
+        ->and($off->refresh()->meta['collect_results'])->toBeFalse();
 });
 
 // ── The summary ──────────────────────────────────────────────────
@@ -245,7 +245,7 @@ it('fills the queued summary with the results ordered by index, subject eager-lo
 });
 
 it('orders FinalizeRun summary results by index whatever the insert order', function () {
-    $run = SolarisBatchRun::start('act', null, null, 3, [], [RecordingHandler::class], true, collectResults: true);
+    $run = SolarisBatchRun::start('act', null, null, 3, [], [RecordingHandler::class], true, collectResults: true, completionMessage: null);
     $models = [SeedCategory::create(['name' => 'a']), SeedCategory::create(['name' => 'b']), SeedCategory::create(['name' => 'c'])];
 
     foreach ([2, 0, 1] as $index) {
@@ -385,10 +385,9 @@ it('completes a queued run without the results table when collection is off, and
         ->and($touched)->toBeEmpty();
 });
 
-it('finalizes a run whose meta predates collect_results without querying the results table', function () {
+it('finalizes a run that does not collect without querying the results table', function () {
     Schema::drop('solaris_batch_results');
-    $run = SolarisBatchRun::start('act', null, null, 0, [], [RecordingHandler::class], true);
-    $run->update(['meta' => ['userInput' => [], 'completionHandlers' => [RecordingHandler::class]]]);
+    $run = SolarisBatchRun::start('act', null, null, 0, [], [RecordingHandler::class], true, collectResults: false, completionMessage: null);
     DB::enableQueryLog();
 
     (new FinalizeRun($run->id, 'act'))->handle();

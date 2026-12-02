@@ -47,8 +47,8 @@ class FinalizeRun implements ShouldQueue
 
         SolarisBatchCompleted::dispatch($run->id, $run->action_name, $run->succeeded, $run->failed, $run->discarded, $status);
 
-        // Only a run that collected reads the results table (an absent flag — also a pre-spec-56 run — means off).
-        [$results, $resultsTruncated] = ($run->meta['collect_results'] ?? false) === true
+        // Only a run that collected reads the results table.
+        [$results, $resultsTruncated] = $run->meta['collect_results'] === true
             ? SummaryResults::fromTable($run->id)
             : [[], false];
 
@@ -60,16 +60,16 @@ class FinalizeRun implements ShouldQueue
             discarded: $run->discarded,
             status: $status,
             queued: true,
-            userInput: $run->meta['userInput'] ?? [],
+            userInput: $run->meta['userInput'],
             hookErrors: SolarisBatchProblem::where('batch_run_id', $run->id)->where('type', 'hook_error')->count(),
             results: $results,
             resultsTruncated: $resultsTruncated,
         );
 
-        $message = $run->meta['completionMessage'] ?? null;
+        $message = $run->meta['completionMessage'];
         $summary = CompletionMessageResolver::apply(is_string($message) ? $message : null, $summary);
 
-        $handlers = CompletionHandlerRunner::resolve($run->meta['completionHandlers'] ?? null);
+        $handlers = CompletionHandlerRunner::resolve($run->meta['completionHandlers']);
 
         (new CompletionHandlerRunner)->run($handlers, $summary);
     }

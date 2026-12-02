@@ -30,6 +30,8 @@ it('creates a processing run with meta + started_at and fires SolarisBatchStarte
         userInput: ['locale' => 'fr'],
         completionHandlers: ['App\\Handler'],
         attachFailureReport: true,
+        collectResults: false,
+        completionMessage: null,
     );
 
     expect($run->action_name)->toBe('import')
@@ -42,6 +44,8 @@ it('creates a processing run with meta + started_at and fires SolarisBatchStarte
             'userInput' => ['locale' => 'fr'],
             'completionHandlers' => ['App\\Handler'],
             'attach_failure_report' => true,
+            'collect_results' => false,
+            'completionMessage' => null,
         ]);
 
     Event::assertDispatched(
@@ -59,6 +63,8 @@ it('accepts a null total and null user', function () {
         userInput: [],
         completionHandlers: [],
         attachFailureReport: false,
+        collectResults: false,
+        completionMessage: null,
     );
 
     expect($run->total)->toBeNull()

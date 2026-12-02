@@ -69,16 +69,14 @@ use Throwable;
  *
  * With `collectResults` (spec 56) the terminal collects one result per accepted
  * row, keyed "{runId}:{index}" on the run-wide index; the DatabaseBatchSink stores
- * them. Off (also for an older payload), the results table is never touched.
+ * them. Off, the results table is never touched.
  *
  * A job that throws inside handle() records its rows as failed before rethrowing:
  * Laravel's batch bookkeeping (which may run FinalizeRun) runs before failed().
  */
 class ProcessChunkJob implements ShouldQueue
 {
-    use Batchable, Dispatchable, InteractsWithQueue, Queueable, SerializesModels {
-        SerializesModels::__unserialize as restoreSerializedProperties;
-    }
+    use Batchable, Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 1;
 
@@ -113,32 +111,6 @@ class ProcessChunkJob implements ShouldQueue
         $this->applyThrottleWindow();
     }
 
-    /**
-     * Restore through SerializesModels, then default every property added since
-     * 0.4.1 that an older payload lacks, so a job queued before an upgrade runs.
-     *
-     * @param  array<string, mixed>  $values
-     */
-    public function __unserialize(array $values): void
-    {
-        $this->restoreSerializedProperties($values);
-
-        $defaults = ['attachments' => [], 'chunkOffset' => 0, 'rowAttachments' => []];
-
-        foreach ($defaults as $property => $default) {
-            if (! (new \ReflectionProperty($this, $property))->isInitialized($this)) {
-                $this->{$property} = $default;
-            }
-        }
-
-        // Deterministic, so every instance of the same old payload (handle() and failed()) shares one marker.
-        if (! (new \ReflectionProperty($this, 'markerId'))->isInitialized($this)) {
-            $this->markerId = hash('xxh128', $this->config->runId.':'.$this->chunkOffset.':'.serialize($this->rowDescriptors));
-        }
-
-        $this->applyThrottleWindow();
-    }
-
     private function applyThrottleWindow(): void
     {
         if ($this->isThrottled() && $this->retryUntilTimestamp === null) {
@@ -147,7 +119,7 @@ class ProcessChunkJob implements ShouldQueue
         }
     }
 
-    /** The run's throttle window (stretched at dispatch), or the config value for an older payload. */
+    /** The run's throttle window (stretched at dispatch), or the config value when the run set none. */
     private function throttleWindowMinutes(): int
     {
         return $this->config->throttleWindowMinutes ?? FilamentSolaris::config()->getThrottleWindowMinutes();
@@ -418,7 +390,7 @@ class ProcessChunkJob implements ShouldQueue
         return $agent;
     }
 
-    /** The run's AI-call retries (spec 55); off for an older payload. */
+    /** The run's AI-call retries (spec 55). */
     private function aiRetries(): RetryPolicy
     {
         return RetryPolicy::forAiCalls(
@@ -444,7 +416,7 @@ class ProcessChunkJob implements ShouldQueue
             $this->config->model,
             $this->config->timeout,
             $this->config->actionName,
-            $this->config->actionClass ?? self::class,
+            $this->config->actionClass,
             $this->runUser(),
             null,
         );

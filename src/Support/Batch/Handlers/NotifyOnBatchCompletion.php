@@ -89,10 +89,9 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
             return false;
         }
 
-        // Per-action override (->withFailureReport()) is stashed in run.meta at
-        // dispatch; fall back to the global config for runs without it.
-        return (bool) ($summary->run()?->meta['attach_failure_report']
-            ?? FilamentSolaris::config()->shouldAttachBatchFailureReport());
+        // The per-action override (->withFailureReport()) or the global config,
+        // resolved at dispatch and stashed in run.meta.
+        return (bool) $summary->run()?->meta['attach_failure_report'];
     }
 
     protected function sendToRunUser(Notification $notification, BatchSummary $summary): void

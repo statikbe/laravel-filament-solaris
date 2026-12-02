@@ -123,25 +123,6 @@ it('dispatches SolarisResponseFailed from a failed per-row worker call, wrapping
     expect(SolarisBatchProblem::where('batch_run_id', $run->id)->value('reason'))->toBe('AI call error: socket closed');
 });
 
-it('falls back to ProcessChunkJob as action class for an older payload without one', function () {
-    Event::fake([SolarisResponseReceived::class]);
-    SolarisAgent::fake([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
-    $run = usageRun();
-
-    (new ProcessChunkJob(usageConfig($run->id, ['actionClass' => null]), 'p', [['_index' => 0, 'name' => 'a']]))->handle();
-
-    Event::assertDispatched(SolarisResponseReceived::class, fn (SolarisResponseReceived $e): bool => $e->actionClass === ProcessChunkJob::class);
-});
-
-it('defaults actionClass to null when an older payload lacks it', function () {
-    $properties = get_object_vars(usageConfig('run-1'));
-    unset($properties['actionClass']);
-    $body = implode('', array_map(fn (string $name): string => serialize($name).serialize($properties[$name]), array_keys($properties)));
-    $old = 'O:'.strlen(BatchRunConfig::class).':"'.BatchRunConfig::class.'":'.count($properties).':{'.$body.'}';
-
-    expect(unserialize($old)->actionClass)->toBeNull();
-});
-
 it('carries the generator source class into the run config', function () {
     Bus::fake();
 

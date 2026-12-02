@@ -69,8 +69,8 @@ class SolarisBatchRun extends Model
         array $userInput,
         array $completionHandlers,
         bool $attachFailureReport,
-        bool $collectResults = false,
-        ?string $completionMessage = null,
+        bool $collectResults,
+        ?string $completionMessage,
     ): self {
         $run = self::create([
             'action_name' => $actionName,
@@ -82,10 +82,8 @@ class SolarisBatchRun extends Model
                 'userInput' => $userInput,
                 'completionHandlers' => $completionHandlers,
                 'attach_failure_report' => $attachFailureReport,
-                // Only when on: an absent key (also every run from before spec 56) means off.
-                ...($collectResults ? ['collect_results' => true] : []),
-                // Only when set: the CompletionMessage class the worker resolves (spec 56).
-                ...($completionMessage !== null ? ['completionMessage' => $completionMessage] : []),
+                'collect_results' => $collectResults,
+                'completionMessage' => $completionMessage,
             ],
             'started_at' => now(),
         ]);

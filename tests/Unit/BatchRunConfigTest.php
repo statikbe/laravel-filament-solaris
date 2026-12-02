@@ -24,6 +24,7 @@ it('is constructible from scalars and survives php serialize() round-trip', func
         maxTokens: null,
         maxSteps: null,
         topP: null,
+        actionClass: 'App\\Actions\\ImportCategories',
     );
 
     $restored = unserialize(serialize($config));
@@ -39,6 +40,7 @@ it('carries afterWritten / afterChunkWritten class-strings (default null) throug
         'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => 'create',
         'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
         'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+        'actionClass' => 'App\\Actions\\ImportCategories',
     ];
 
     $default = new BatchRunConfig(...$args);
@@ -60,6 +62,7 @@ it('carries the handler, custom schema and userInput (defaulted) through seriali
         'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => null,
         'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
         'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+        'actionClass' => 'App\\Actions\\ImportCategories',
     ];
 
     $default = new BatchRunConfig(...$args);
@@ -96,6 +99,7 @@ it('carries the onePerCall flag (default false) through serialize()', function (
         'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => null,
         'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
         'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+        'actionClass' => 'App\\Actions\\ImportCategories',
     ];
 
     expect((new BatchRunConfig(...$args))->onePerCall)->toBeFalse()
@@ -108,6 +112,7 @@ it('carries queue, connection and throttle (defaults none) through serialize()',
         'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => 'create',
         'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
         'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+        'actionClass' => 'App\\Actions\\ImportCategories',
     ];
 
     $default = new BatchRunConfig(...$args);
@@ -125,47 +130,51 @@ it('carries queue, connection and throttle (defaults none) through serialize()',
         ->and($set->throttleKey)->toBe('openai');
 });
 
-it('carries the AI retry settings (default off) through serialize(), and an older payload restores them off', function () {
+it('carries the AI retry settings (default off) through serialize()', function () {
     $args = [
         'actionName' => 'a', 'modelClass' => null, 'onlyColumns' => [], 'exceptColumns' => [],
         'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => 'create',
         'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
         'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+        'actionClass' => 'App\\Actions\\ImportCategories',
     ];
 
     $default = new BatchRunConfig(...$args);
     $set = unserialize(serialize(new BatchRunConfig(...$args, aiRetries: 3, aiBackoff: [1, 2])));
 
-    $properties = get_object_vars($set);
-    unset($properties['aiRetries'], $properties['aiBackoff']);
-    $body = implode('', array_map(fn (string $name): string => serialize($name).serialize($properties[$name]), array_keys($properties)));
-    $old = unserialize('O:'.strlen(BatchRunConfig::class).':"'.BatchRunConfig::class.'":'.count($properties).':{'.$body.'}');
-
     expect($default->aiRetries)->toBe(0)
         ->and($default->aiBackoff)->toBe([5, 30, 120])
         ->and($set->aiRetries)->toBe(3)
-        ->and($set->aiBackoff)->toBe([1, 2])
-        ->and($old->aiRetries)->toBe(0)
-        ->and($old->aiBackoff)->toBe([5, 30, 120]);
+        ->and($set->aiBackoff)->toBe([1, 2]);
 });
 
-it('carries collectResults (default off) through serialize(), and an older payload restores it off', function () {
+it('carries collectResults (default off) through serialize()', function () {
     $args = [
         'actionName' => 'a', 'modelClass' => null, 'onlyColumns' => [], 'exceptColumns' => [],
         'columnHints' => [], 'columnEnums' => [], 'identifierKey' => '_index', 'writeTerminal' => 'create',
         'provider' => null, 'model' => null, 'timeout' => null, 'runId' => 'run-1',
         'temperature' => null, 'maxTokens' => null, 'maxSteps' => null, 'topP' => null,
+        'actionClass' => 'App\\Actions\\ImportCategories',
     ];
 
     $default = new BatchRunConfig(...$args);
     $set = unserialize(serialize(new BatchRunConfig(...$args, collectResults: true)));
 
-    $properties = get_object_vars($set);
-    unset($properties['collectResults']);
-    $body = implode('', array_map(fn (string $name): string => serialize($name).serialize($properties[$name]), array_keys($properties)));
-    $old = unserialize('O:'.strlen(BatchRunConfig::class).':"'.BatchRunConfig::class.'":'.count($properties).':{'.$body.'}');
-
     expect($default->collectResults)->toBeFalse()
-        ->and($set->collectResults)->toBeTrue()
-        ->and($old->collectResults)->toBeFalse();
+        ->and($set->collectResults)->toBeTrue();
+});
+
+it('round-trips a current BatchRunConfig unchanged', function () {
+    $config = new BatchRunConfig(...[
+        ...get_object_vars(makeRunConfig('run-1')),
+        'handlerPerChunk' => true,
+        'userInput' => ['tone' => 'formal'],
+        'onePerCall' => true,
+        'queue' => 'ai',
+        'connection' => 'redis',
+        'throttlePerMinute' => 5,
+        'throttleKey' => 'tenant-1',
+    ]);
+
+    expect(unserialize(serialize($config)))->toEqual($config);
 });

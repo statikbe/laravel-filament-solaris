@@ -29,6 +29,7 @@ it('round-trips attachments through File::toArray()/fromArray()', function () {
             provider: null, model: null, timeout: null,
             runId: 'run-x',
             temperature: null, maxTokens: null, maxSteps: null, topP: null,
+            actionClass: 'App\\Actions\\ImportCategories',
         ),
         prompt: 'Extract products from the PDF.',
         rowDescriptors: [],

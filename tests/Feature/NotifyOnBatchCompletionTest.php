@@ -89,6 +89,7 @@ it('attaches CSV + XLSX download actions to a queued completion with failures', 
     $run = SolarisBatchRun::create([
         'action_name' => 'x', 'user_id' => (string) $user->getKey(),
         'status' => BatchRunStatus::Completed, 'succeeded' => 2, 'failed' => 1,
+        'meta' => runMeta(),
     ]);
 
     app(NotifyOnBatchCompletion::class)->handle(
@@ -115,7 +116,7 @@ it('omits download actions when there are no failures', function () {
 
 it('attaches the failure report when only hooks failed, still as a success notification', function () {
     $user = NotifiableUser::create(['name' => 'H', 'email' => 'h@x.test', 'password' => 'x']);
-    $run = SolarisBatchRun::create(['action_name' => 'x', 'user_id' => (string) $user->getKey(), 'status' => BatchRunStatus::Completed, 'succeeded' => 3, 'failed' => 0]);
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'user_id' => (string) $user->getKey(), 'status' => BatchRunStatus::Completed, 'succeeded' => 3, 'failed' => 0, 'meta' => runMeta()]);
 
     app(NotifyOnBatchCompletion::class)->handle(
         new BatchSummary('x', $run->id, 3, 0, 0, BatchRunStatus::Completed, queued: true, hookErrors: 1),
@@ -127,9 +128,8 @@ it('attaches the failure report when only hooks failed, still as a success notif
 });
 
 it('omits download actions when attach_failure_report is off', function () {
-    config()->set('filament-solaris.batch_tracking.completion.failure_report', false);
     $user = NotifiableUser::create(['name' => 'C', 'email' => 'c@x.test', 'password' => 'x']);
-    $run = SolarisBatchRun::create(['action_name' => 'x', 'user_id' => (string) $user->getKey(), 'status' => BatchRunStatus::Failed, 'succeeded' => 0, 'failed' => 2]);
+    $run = SolarisBatchRun::create(['action_name' => 'x', 'user_id' => (string) $user->getKey(), 'status' => BatchRunStatus::Failed, 'succeeded' => 0, 'failed' => 2, 'meta' => runMeta(['attach_failure_report' => false])]);
 
     app(NotifyOnBatchCompletion::class)->handle(
         new BatchSummary('x', $run->id, 0, 2, 0, BatchRunStatus::Failed, queued: true),
@@ -204,6 +204,7 @@ it('keeps the colour and download actions when a message replaces the title', fu
     $run = SolarisBatchRun::create([
         'action_name' => 'x', 'user_id' => (string) $user->getKey(),
         'status' => $status, 'succeeded' => $succeeded, 'failed' => $failed,
+        'meta' => runMeta(),
     ]);
 
     app(NotifyOnBatchCompletion::class)->handle(
