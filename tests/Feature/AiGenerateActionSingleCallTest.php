@@ -1,5 +1,8 @@
 <?php
 
+use Filament\Notifications\Livewire\Notifications;
+use Filament\Notifications\Notification;
+use Filament\Notifications\NotificationMailbox;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
@@ -232,3 +235,64 @@ it('fires the failed event once and skips the handler when a faked single call e
     Event::assertNotDispatched(SolarisResponseReceived::class);
     expect(fn () => AiGenerateAction::assertHandledWith(fn () => null))->toThrow(AssertionFailedError::class);
 })->with('single call modes');
+
+// ── completion notification (review ruling: kept, like from-scratch createRecords) ──
+
+/** @return array<int, ?string> titles of the notifications sent so far (read the way Notification::assertNotified() does) */
+function singleCallNotificationTitles(): array
+{
+    app(NotificationMailbox::class)->flush();
+
+    $component = new Notifications;
+    $component->mount();
+    $component->pullNotifications();
+
+    return $component->notifications->map(fn (Notification $notification): ?string => $notification->getTitle())->values()->all();
+}
+
+it('sends the batch completion notification once after a forModel single-call handler', function () {
+    AiGenerateAction::fake(singleCallRecords());
+
+    AiGenerateAction::make('seed')
+        ->prompt('x')
+        ->forModel(SeedCategory::class)
+        ->count(3)
+        ->handleUsing(fn ($data) => null)
+        ->execute();
+
+    expect(singleCallNotificationTitles())
+        ->toBe([filament_solaris_trans('notifications.batch_completed', ['count' => 3])]);
+});
+
+it('titles the single-call completion notification with ->completionMessage()', function () {
+    AiGenerateAction::fake(singleCallRecords());
+
+    AiGenerateAction::make('seed')
+        ->prompt('x')
+        ->forModel(SeedCategory::class)
+        ->count(3)
+        ->handleUsing(fn ($data) => null)
+        ->completionMessage(fn () => 'Seeded!')
+        ->execute();
+
+    expect(singleCallNotificationTitles())->toBe(['Seeded!']);
+});
+
+it('sends no batch notification on a single call with ->onCompletion([])', function () {
+    AiGenerateAction::fake(singleCallRecords());
+
+    $received = null;
+
+    AiGenerateAction::make('seed')
+        ->prompt('x')
+        ->forModel(SeedCategory::class)
+        ->count(3)
+        ->handleUsing(function ($data) use (&$received) {
+            $received = $data;
+        })
+        ->onCompletion([])
+        ->execute();
+
+    expectSingleCallRows($received);
+    expect(singleCallNotificationTitles())->toBe([]);
+});
