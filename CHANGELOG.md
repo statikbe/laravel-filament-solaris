@@ -100,7 +100,7 @@ See [spec 57](specs/57-cleanup.md).
   - The handler receives `RowResult[]` instead of a `BatchResponse` (as `$rows`; `$data` is still injected as an alias of `$rows`). Read each row from `$row->output`.
   - A class handler must implement `ChunkHandler`.
   - The batch completion notification is shown after the run. Turn it off with `->onCompletion([])` or set its title with `->completionMessage()`.
-  - A throwing handler marks the rows failed (`handler error: …`, in the summary and the failure report) instead of showing the `handler_error` notification, and is not `report()`ed.
+  - A throwing handler marks the rows failed (`handler error: …`, in the summary and the failure report) instead of showing the `handler_error` notification. The exception is `report()`ed once after the handler's tries are used up.
   - The output is sanitized by `->sanitize()` / `->sanitizeField()`; `->retries()`, `->handlerTries()` / `->handlerBackoff()`, `->collectResults()` and `->completionMessage()` apply.
   - `->count()` must resolve to 1 or more. When no rows are generated the handler is not called. The AI's `failed[]` entries go to the summary and the failure report, not to the handler.
   - A custom `->outputSchema()` single call is unchanged: the handler gets the raw, unsanitized array.
@@ -118,6 +118,7 @@ See [spec 57](specs/57-cleanup.md).
 
 - Queued runs now dispatch `SolarisResponseReceived` / `SolarisResponseFailed` from the worker too (action name and class from the run config, user from the run row, `livewireComponent` null). Listeners that assumed a silent worker will now see these events. See [Usage tracking](documentation/usage-tracking.md).
 - A single `AiGenerator` call now honours `forModel()` and `sanitize()` (both were silently ignored before). `forModel()` combined with `->schema()` throws an `InvalidArgumentException` on every mode.
+- A `Handle::using()` / `Handle::bulk()` handler that still fails after its tries is now `report()`ed: once per failed call (once per chunk for `Handle::bulk()`), inline and queued, including the `AiGenerateAction` handlers. A retry that succeeds reports nothing. The row still fails with `handler error: …` and the counts are unchanged. `Create` / `Update` write failures are still not reported.
 
 ### Removed (breaking for subclasses)
 

@@ -56,7 +56,7 @@ Because it is a batch run, the handler call behaves like a [`Handle::bulk()`](ai
 
 - `RowResult::$output` is sanitized by `->sanitize()` / `->sanitizeField()`.
 - The batch completion notification is shown after the run ("Processed N records."). Set its title with `->completionMessage()`, or turn it off with `->onCompletion([])`.
-- A handler that throws marks the rows failed (`handler error: …`): they show up in the completion summary and the failure report, and the exception is not `report()`ed.
+- A handler that throws marks the rows failed (`handler error: …`): they show up in the completion summary and the failure report, and the exception is `report()`ed once (after the handler's tries).
 - `->retries()`, `->handlerTries()` / `->handlerBackoff()`, `->collectResults()` and `->completionMessage()` apply.
 - Rows the AI reports in `failed[]` go to the summary and the failure report, not to the handler. When no rows are generated, the handler is not called.
 - `->count()` must resolve to 1 or more.
@@ -219,7 +219,7 @@ Failures are surfaced two ways, layered for different audiences:
 1. **Logged** (dev) — the full manifest is written via `Log::warning(...)` whenever any row fails, so failures are never silently dropped, independent of which completion handlers are registered. Toggle with `failure_logging.enabled` (default `true`, or the `FILAMENT_SOLARIS_FAILURE_LOGGING` env var) and route to a dedicated log with `failure_logging.channel`.
 2. **Completion handlers** (app + user) — see the next section. The default handler turns the run into a user-facing summary notification; register your own to take ownership.
 
-> **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed AI call or a throwing custom-`->outputSchema()` single-call `->handleUsing()` handler. A throwing per-row or per-chunk handler, or a throwing `forModel()` from-scratch handler, is an expected per-row outcome: the row is recorded as failed (`handler error: …`) and not `report()`ed. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
+> **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed AI call or a throwing handler. A per-row or per-chunk handler, or a `forModel()` from-scratch handler, that still throws after its tries is `report()`ed once per failed call (once per chunk for a chunk handler) and its rows are recorded as failed (`handler error: …`); a retry that succeeds reports nothing. A throwing custom-`->outputSchema()` single-call `->handleUsing()` handler is `report()`ed too. Write errors (`->createRecords()` / `->updateRecords()`) are not `report()`ed. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
 
 ### Write hooks: `->afterWritten()` / `->afterChunkWritten()`
 
@@ -488,7 +488,7 @@ AiGenerateAction::assertHandledWith(function (array $data) {
 `->handleUsing()` is **required** when not using `->createRecords()` or `->updateRecords()`. Without `->sourceRecords()`, what it receives depends on the schema source:
 
 - **Custom schema** (`->outputSchema()`) → `array $data` — the raw decoded AI response (your schema's shape), unsanitized. This is the single call: one AI call, no batch run. The handler is fully responsible for its own success feedback (notifications, redirects, etc.). If it throws, the action `report()`s the exception and shows a generic error notification to the user.
-- **Model-derived** (`->forModel()`) → `array $rows` (also injected as `$data`) — a `RowResult[]`, one per generated row; read the values from `$row->output`. The synthetic identifier key is already stripped. This runs as a from-scratch batch run: sanitized output, the batch completion notification, and failed rows instead of an error notification when the handler throws (see [Model-Derived Schema](#model-derived-schema-seeding)). A class handler must implement `ChunkHandler`.
+- **Model-derived** (`->forModel()`) → `array $rows` (also injected as `$data`) — a `RowResult[]`, one per generated row; read the values from `$row->output`. The synthetic identifier key is already stripped. This runs as a from-scratch batch run: sanitized output, the batch completion notification, and failed rows instead of an error notification when the handler throws (the exception is `report()`ed once) (see [Model-Derived Schema](#model-derived-schema-seeding)). A class handler must implement `ChunkHandler`.
 
 The closure also receives `$userInput` (see [User Input](#user-input)) and Filament's standard dependency injection — `$record`, `$livewire`, `$get`, `$operation`, and the rest.
 

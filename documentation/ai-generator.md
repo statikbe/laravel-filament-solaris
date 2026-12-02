@@ -302,7 +302,9 @@ A `RowResult` carries:
 
 A handler that throws fails the row, not the run: per row, that row becomes a failure with reason
 `handler error: <message>`; per chunk, every row passed to the handler does. The run continues,
-failures show in the failure report, and the throw is not `report()`ed (like write errors). Rows
+failures show in the failure report, and the exception is `report()`ed once per failed call (once
+per chunk for `Handle::bulk()`, after the handler's tries are used up; `Create` / `Update` write
+failures are not reported). Rows
 the AI itself failed never reach the handler. On handler runs, failure identifiers (problem rows,
 failure report) carry the run-wide `index`, so a failed row matches the `key` you may already have
 processed.
@@ -415,7 +417,7 @@ AiGenerator::make()
 
 **Failures stay as before.** After the last attempt the rows fail with the last error's message (`AI call error: ...` per row, the chunk's rows when batched); the attempt count is not added to the reason. The "writing started" marker is only set after a successful response, so a retried call never sets it early.
 
-**Handler retries.** The handler is called again with the **same** `RowResult`, so `$result->key` is stable across attempts: use it as the idempotency key for your own side effects (an API call, an insert); a retry cannot undo what an earlier attempt already did. For `Handle::bulk()` the whole chunk call is repeated with the same `RowResult`s. An exception implementing `Statikbe\FilamentSolaris\Contracts\NotRetryable` is never retried (the row fails at once); for any other exception `retryWhen` decides, and without one the row is retried. The wait is `backoff`, capped at `max_wait` (no `Retry-After`: it is your code). After the last attempt the row fails with `handler error: <message>`.
+**Handler retries.** The handler is called again with the **same** `RowResult`, so `$result->key` is stable across attempts: use it as the idempotency key for your own side effects (an API call, an insert); a retry cannot undo what an earlier attempt already did. For `Handle::bulk()` the whole chunk call is repeated with the same `RowResult`s. An exception implementing `Statikbe\FilamentSolaris\Contracts\NotRetryable` is never retried (the row fails at once); for any other exception `retryWhen` decides, and without one the row is retried. The wait is `backoff`, capped at `max_wait` (no `Retry-After`: it is your code). After the last attempt the row fails with `handler error: <message>` and the last exception is `report()`ed once; a retry that succeeds reports nothing.
 
 ```php
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;

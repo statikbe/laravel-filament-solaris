@@ -220,9 +220,11 @@ final class BatchProcessor
      * follow-ups: afterRow() after each successful write, then — when at least
      * one row was written — commitChunk() and afterChunk() once with every
      * produced value. A write that throws is a FailedRecord; a commitChunk() that
-     * throws fails every written row of the chunk (not report()ed, `succeeded`
-     * 0, afterChunk() skipped); both reasons carry the terminal's failure
-     * prefix. A hook that throws is report()ed and becomes a HookError — one per
+     * throws fails every written row of the chunk (`succeeded` 0, afterChunk()
+     * skipped); both reasons carry the terminal's failure prefix. The processor
+     * does not report() these: a {@see HandlerTerminal} reports its handler's
+     * final failure itself (spec 57), a {@see RecordWriter} write failure stays
+     * unreported. A hook that throws is report()ed and becomes a HookError — one per
      * written row for a chunk hook — and never changes `succeeded`.
      *
      * Once the chunk is committed, a {@see CollectingTerminal} turns its written
