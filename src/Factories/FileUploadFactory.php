@@ -195,10 +195,19 @@ class FileUploadFactory extends ComponentFactory
      * following the same pathway as a user upload. This ensures compatibility
      * with both FileUpload and SpatieMediaLibraryFileUpload components.
      *
+     * The storage arguments are ignored: the file is staged in Livewire's
+     * temporary upload storage and the component's own disk/directory apply
+     * when the form is saved.
+     *
      * @return array<string, TemporaryUploadedFile>
      */
-    public function toFormValueFromFile(string $content, string $mimeType): mixed
-    {
+    public function toFormValueFromFile(
+        string $content,
+        string $mimeType,
+        ?string $disk = null,
+        ?string $directory = null,
+        ?string $visibility = null,
+    ): mixed {
         $extension = match ($mimeType) {
             'image/jpeg' => 'jpg',
             'image/webp' => 'webp',

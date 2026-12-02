@@ -341,7 +341,7 @@ classDiagram
         <<interface>>
         +responseSchema(JsonSchemaTypeFactory): Type
         +toFormValue(mixed): mixed
-        +toFormValueFromFile(string, string): mixed
+        +toFormValueFromFile(string, string, ?string, ?string, ?string): mixed
         +toPromptContext(mixed): mixed
         +toPreviewDisplay(mixed): array
         +afterStateHydration(mixed, LivewireComponent): void

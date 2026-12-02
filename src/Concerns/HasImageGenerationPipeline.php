@@ -370,7 +370,13 @@ trait HasImageGenerationPipeline
      */
     protected function applyImageToTarget(ComponentFactory $factory, string $content, string $mimeType): void
     {
-        $formValue = $factory->toFormValueFromFile($content, $mimeType);
+        $formValue = $factory->toFormValueFromFile(
+            $content,
+            $mimeType,
+            disk: $this->resolveStorageDisk(),
+            directory: $this->resolveStorageDirectory(),
+            visibility: $this->resolveStorageVisibility(),
+        );
 
         $factory->getComponent()->state($formValue);
         $factory->afterStateHydration($formValue, $this->getLivewire());

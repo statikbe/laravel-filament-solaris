@@ -56,14 +56,20 @@ class TextFactory extends ComponentFactory
     /**
      * {@inheritDoc}
      *
-     * Stores the file to disk and returns the path string.
+     * Stores the file to disk and returns the path string. Storage settings
+     * not passed in fall back to the `image_generation.default_*` config.
      */
-    public function toFormValueFromFile(string $content, string $mimeType): mixed
-    {
+    public function toFormValueFromFile(
+        string $content,
+        string $mimeType,
+        ?string $disk = null,
+        ?string $directory = null,
+        ?string $visibility = null,
+    ): mixed {
         $config = FilamentSolaris::config();
-        $directory = $config->getDefaultImageDirectory();
-        $disk = $config->getDefaultImageDisk();
-        $visibility = $config->getDefaultImageVisibility();
+        $directory ??= $config->getDefaultImageDirectory();
+        $disk ??= $config->getDefaultImageDisk();
+        $visibility ??= $config->getDefaultImageVisibility();
 
         $extension = match ($mimeType) {
             'image/jpeg' => 'jpg',

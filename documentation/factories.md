@@ -8,7 +8,7 @@ Factories are the bridge between Filament components and AI. Each factory implem
 |---|---|
 | `responseSchema(JsonSchema $schema): Type` | Returns the JSON schema fragment for this field, constraining the AI's output format |
 | `toFormValue(mixed $aiValue): mixed` | Transforms the AI's raw JSON response into valid Filament form state |
-| `toFormValueFromFile(string $content, string $mimeType): mixed` | Transforms generated file content (e.g. from `ImageGenerationAction`) into valid form state |
+| `toFormValueFromFile(string $content, string $mimeType, ?string $disk = null, ?string $directory = null, ?string $visibility = null): mixed` | Transforms generated file content (e.g. from `ImageGenerationAction`) into valid form state. The storage arguments carry the action's resolved `->disk()` / `->directory()` / `->visibility()` |
 | `toPromptContext(mixed $formValue): mixed` | Transforms the current form state into a human-readable string for the prompt |
 
 ## Supported Components

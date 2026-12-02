@@ -61,11 +61,25 @@ interface ComponentFactory
      * - FileUploadFactory: creates a Livewire TemporaryUploadedFile
      * - TextFactory: stores to disk and returns the path string
      *
+     * The storage arguments carry the calling action's resolved `->disk()`,
+     * `->directory()` and `->visibility()`. Factories that persist the file
+     * themselves honour them (null = their own default); factories that stage
+     * the file elsewhere (FileUpload's Livewire temp storage) ignore them.
+     *
      * @param  string  $content  Raw binary file content
      * @param  string  $mimeType  MIME type (e.g. 'image/png')
+     * @param  string|null  $disk  Storage disk (null = factory default)
+     * @param  string|null  $directory  Storage directory (null = factory default)
+     * @param  string|null  $visibility  'public' or null
      * @return mixed Value suitable for Filament's form state
      */
-    public function toFormValueFromFile(string $content, string $mimeType): mixed;
+    public function toFormValueFromFile(
+        string $content,
+        string $mimeType,
+        ?string $disk = null,
+        ?string $directory = null,
+        ?string $visibility = null,
+    ): mixed;
 
     /**
      * Transform form state into prompt-friendly context.

@@ -108,6 +108,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 - Preview Accept writes only the action's target fields. The preview data round-trips through the browser, so before this a tampered request could set any form field.
 - The preview state (`solarisPreviewData`) is now `#[Locked]`: the browser can no longer change the values, labels, metadata or image paths that Accept writes. The field selection moved to its own client-editable property, `solarisPreviewSelected`.
 - `AiGenerator` falls back to the configured `ai.default_provider`, `ai.default_model` and `ai.default_timeout` when none is set, like the actions do. Headless callers (jobs, listeners) no longer hit the laravel/ai default provider.
+- `ImageGenerationAction` honours `->disk()`, `->directory()` and `->visibility()` when it stores a generated image (before, only the testing fake read them; the real path always used the `image_generation.default_*` config). `ComponentFactory::toFormValueFromFile()` gained optional `$disk`, `$directory` and `$visibility` parameters; custom factories implementing it must add them to their signature.
 
 ### Changed / removed (internal, unreleased)
 

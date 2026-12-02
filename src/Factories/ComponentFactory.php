@@ -74,8 +74,13 @@ abstract class ComponentFactory implements ComponentFactoryContract
      *
      * @throws UnsupportedFactoryOperationException
      */
-    public function toFormValueFromFile(string $content, string $mimeType): mixed
-    {
+    public function toFormValueFromFile(
+        string $content,
+        string $mimeType,
+        ?string $disk = null,
+        ?string $directory = null,
+        ?string $visibility = null,
+    ): mixed {
         throw UnsupportedFactoryOperationException::fileOutput(static::class);
     }
 

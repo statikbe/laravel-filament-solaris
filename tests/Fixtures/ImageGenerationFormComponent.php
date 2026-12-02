@@ -92,6 +92,19 @@ class ImageGenerationFormComponent extends FormsComponent
     }
 
     /**
+     * Image generation with per-action storage settings.
+     */
+    public function generateWithStorageAction(): ImageGenerationAction
+    {
+        return ImageGenerationAction::make('generateWithStorage')
+            ->prompt('Generate a product photo')
+            ->targetField('featured_image')
+            ->disk('images')
+            ->directory('hero-images')
+            ->visibility('public');
+    }
+
+    /**
      * Image generation with user input.
      */
     public function generateWithUserInputAction(): ImageGenerationAction
