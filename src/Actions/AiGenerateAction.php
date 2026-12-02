@@ -669,7 +669,9 @@ class AiGenerateAction extends SolarisAction
     {
         $generator = $this->makeFromScratchGenerator($userInput);
 
-        if ($this->isQueued($userInput)) {
+        // A handler without a source never queues: queued(true) is rejected in
+        // validateConfiguration(), and a closure-gated flag is ignored (runs inline).
+        if ($this->writeTerminal !== null && $this->isQueued($userInput)) {
             $generator->runQueued($this->queuedRunOptions($userInput));
             $this->sendQueuedStartedNotification();
 
@@ -1112,7 +1114,8 @@ class AiGenerateAction extends SolarisAction
         $queued = $this->queued === true;
 
         // A handler run with a source queues (the generator's runQueued() rejects a
-        // closure handler); only the single-call handler cannot be queued.
+        // closure handler); only the single-call handler cannot be queued. A
+        // closure-gated flag on a single-call handler is ignored: it runs inline.
         if ($queued && $this->writeTerminal === null && $this->source === null) {
             throw new RuntimeException('AiGenerateAction ->queued() requires ->sourceRecords() with a handler, or ->createRecords() / ->updateRecords(); a single-call handler cannot be queued.');
         }

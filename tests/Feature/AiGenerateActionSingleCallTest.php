@@ -4,7 +4,9 @@ use Filament\Notifications\Livewire\Notifications;
 use Filament\Notifications\Notification;
 use Filament\Notifications\NotificationMailbox;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\AssertionFailedError;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
@@ -295,4 +297,73 @@ it('sends no batch notification on a single call with ->onCompletion([])', funct
 
     expectSingleCallRows($received);
     expect(singleCallNotificationTitles())->toBe([]);
+});
+
+// ── closure-gated ->queued() is ignored on a handler single call ─────
+// queued(true) is rejected at configuration for a handler without a source;
+// a closure-gated flag resolving true must not reach runQueued(): it runs inline.
+
+it('runs a forModel single-call closure handler inline when queued() is closure-gated', function () {
+    Bus::fake();
+    Queue::fake();
+    SolarisAgent::fake([singleCallRecords()]);
+
+    $received = null;
+
+    AiGenerateAction::make('seed')
+        ->prompt('Generate categories.')
+        ->forModel(SeedCategory::class)
+        ->count(3)
+        ->queued(fn () => true)
+        ->handleUsing(function ($data) use (&$received) {
+            $received = $data;
+        })
+        ->execute();
+
+    expectSingleCallRows($received);
+    Bus::assertNothingDispatched();
+    Bus::assertNothingBatched();
+    Queue::assertNothingPushed();
+});
+
+it('runs a forModel single-call ChunkHandler class inline when queued() is closure-gated', function () {
+    Bus::fake();
+    Queue::fake();
+    SolarisAgent::fake([singleCallRecords()]);
+
+    AiGenerateAction::make('seed')
+        ->prompt('Generate categories.')
+        ->forModel(SeedCategory::class)
+        ->count(3)
+        ->queued(fn () => true)
+        ->handleUsing(RecordingChunkHandler::class)
+        ->execute();
+
+    expect(RecordingChunkHandler::$received)->toHaveCount(1);
+    expectSingleCallRows(RecordingChunkHandler::$received[0]);
+    Bus::assertNothingDispatched();
+    Bus::assertNothingBatched();
+    Queue::assertNothingPushed();
+});
+
+it('runs a custom-schema single call inline when queued() is closure-gated', function () {
+    Bus::fake();
+    Queue::fake();
+    SolarisAgent::fake([['summary' => 'All good']]);
+
+    $received = null;
+
+    AiGenerateAction::make('summarise')
+        ->prompt('Summarise this.')
+        ->outputSchema(fn (JsonSchemaTypeFactory $s) => ['summary' => $s->string()])
+        ->queued(fn () => true)
+        ->handleUsing(function (array $data) use (&$received) {
+            $received = $data;
+        })
+        ->execute();
+
+    expect($received)->toBe(['summary' => 'All good']);
+    Bus::assertNothingDispatched();
+    Bus::assertNothingBatched();
+    Queue::assertNothingPushed();
 });
