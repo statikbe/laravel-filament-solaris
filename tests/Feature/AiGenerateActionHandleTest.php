@@ -149,13 +149,6 @@ it('still rejects afterWritten with a handler', function () {
         ->toThrow(RuntimeException::class, 'AiGenerateAction ->afterWritten()/->afterChunkWritten() require ->createRecords() or ->updateRecords().');
 });
 
-it('still rejects a $row closure parameter', function () {
-    AiGenerateAction::fake(['records' => []]);
-
-    expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('rowHandlerRowParam'))
-        ->toThrow(LogicException::class, 'must declare `$rows` (plural), not `$row`');
-});
-
 it('records per-row handled rows on the fake', function () {
     AiGenerateAction::fakeEach([
         ['records' => [

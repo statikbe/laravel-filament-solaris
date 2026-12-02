@@ -144,15 +144,6 @@ it('marks the whole batch failed when the AI call errors', function () {
     expect(SeedCategory::count())->toBe(0);
 });
 
-it('throws LogicException at execute time when a closure declares $row', function () {
-    AiGenerateAction::fakeEach([
-        ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []],
-    ]);
-
-    expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('batchedRowClosure'))
-        ->toThrow(LogicException::class, '`$rows` (plural)');
-});
-
 it('passes the batch as $rows to prompt closures', function () {
     AiGenerateAction::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'X', 'slug' => 'x']], 'failed' => []],
@@ -240,13 +231,6 @@ it('filters the $rows passed to a prompt closure to ->promptContextColumns()', f
 
     expect($instruction)->toContain('Visible')
         ->and($instruction)->not->toContain('secret-slug');
-});
-
-it('throws on a legacy $row closure even on the single-call path', function () {
-    AiGenerateAction::fake(['records' => [], 'failed' => []]);
-
-    expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('singleCallRowClosure'))
-        ->toThrow(LogicException::class, '`$rows` (plural)');
 });
 
 it('resolves ->batchSize() as a closure with $userInput', function () {

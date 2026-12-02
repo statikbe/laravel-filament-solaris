@@ -269,11 +269,6 @@ class FilamentSolarisPlugin implements Plugin
     //  Locales
     // ──────────────────────────────────────────────────────────────
 
-    public function defaultLocale(?string $locale): static
-    {
-        return $this->override('locale.default', $locale);
-    }
-
     /**
      * @param  array<int|string, string>  $locales  Flat list or [code => name] map.
      */

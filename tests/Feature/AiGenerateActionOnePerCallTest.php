@@ -172,13 +172,6 @@ it('rejects rowAttachments without onePerCall', function () {
         ->toThrow(RuntimeException::class, 'AiGenerateAction ->rowAttachments() needs ->onePerCall().');
 });
 
-it('rejects a $row parameter on rowAttachments with its own message', function () {
-    AiGenerateAction::fake([]);
-
-    expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('rowAttachmentsRowParam'))
-        ->toThrow(LogicException::class, 'AiGenerateAction ->rowAttachments() closures receive $source (the source row) and $userInput, not $row.');
-});
-
 it('propagates a prompt that throws on the fake per-row path', function () {
     AiGenerateAction::fakeEach([['plausible' => true], ['plausible' => true]]);
 

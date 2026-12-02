@@ -614,7 +614,6 @@ class AiGenerateAction extends SolarisAction
     public function execute(array $userInput = []): void
     {
         $this->validateConfiguration();
-        $this->guardClosureArgs();
 
         $onePerCall = $this->resolveOnePerCall($userInput);
 
@@ -1142,47 +1141,6 @@ class AiGenerateAction extends SolarisAction
         if ($queued && $this->writeTerminal === null && $this->source === null) {
             throw new RuntimeException('AiGenerateAction ->queued() requires ->sourceRecords() with a handler, or ->createRecords() / ->updateRecords(); a single-call handler cannot be queued.');
         }
-    }
-
-    /**
-     * Throws if any dev-supplied closure declares `$row` (singular).
-     * Spec 27 removed the per-row code path; closures now always receive `$rows` (plural).
-     */
-    protected function guardClosureArgs(): void
-    {
-        // ->rowAttachments() runs per source row (Filament DI: $source, $userInput),
-        // so the spec 27 "declare $rows" advice does not apply to it.
-        if ($this->rowAttachments !== null && self::declaresRowParam($this->rowAttachments)) {
-            throw new LogicException('AiGenerateAction ->rowAttachments() closures receive $source (the source row) and $userInput, not $row.');
-        }
-
-        $closures = array_filter([
-            $this->instruction instanceof Closure ? $this->instruction : null,
-            $this->handler instanceof Closure ? $this->handler : null,
-            $this->chunkHandler instanceof Closure ? $this->chunkHandler : null,
-            $this->source instanceof Closure ? $this->source : null,
-        ]);
-
-        foreach ($closures as $closure) {
-            if (self::declaresRowParam($closure)) {
-                throw new LogicException(
-                    'AiGenerateAction closures must declare `$rows` (plural), not `$row`. '.
-                    'The single-row code path was removed in spec 27; even at batchSize=1, '.
-                    'closures receive a batch (array of rows). See documentation/ai-generate-action.md#batching.'
-                );
-            }
-        }
-    }
-
-    private static function declaresRowParam(Closure $closure): bool
-    {
-        foreach ((new \ReflectionFunction($closure))->getParameters() as $param) {
-            if ($param->getName() === 'row') {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

@@ -170,11 +170,9 @@ it('overrides prompt-logging via the plugin', function () {
 
 it('overrides locales via the plugin', function () {
     registerSolarisPlugin()
-        ->defaultLocale('fr')
         ->locales(['fr', 'nl']);
 
-    expect(FilamentSolaris::config()->getDefaultLocale())->toBe('fr')
-        ->and(FilamentSolaris::config()->getSupportedLocales())->toBe(['fr', 'nl']);
+    expect(FilamentSolaris::config()->getSupportedLocales())->toBe(['fr', 'nl']);
 });
 
 it('overrides icons via the plugin', function () {

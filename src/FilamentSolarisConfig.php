@@ -83,14 +83,6 @@ class FilamentSolarisConfig
     }
 
     /**
-     * Get the default locale override.
-     */
-    public function getDefaultLocale(): ?string
-    {
-        return $this->resolveConfig('locale.default');
-    }
-
-    /**
      * Get the action icon.
      */
     public function getActionIcon(): string|\BackedEnum

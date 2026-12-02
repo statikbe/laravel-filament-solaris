@@ -124,9 +124,6 @@ return [
     | Locale
     |--------------------------------------------------------------------------
     |
-    | `default` — override the locale used for AI prompts. When null, the
-    | application locale (app()->getLocale()) is used.
-    |
     | `supported` — locales available for the TranslatePreset language
     | selector. Fallback chain (first non-null wins):
     |   1. Runtime: FilamentSolaris::setLocales([...]) from a service provider.
@@ -143,7 +140,6 @@ return [
     */
 
     'locale' => [
-        'default' => null,
         'supported' => null,
     ],
 

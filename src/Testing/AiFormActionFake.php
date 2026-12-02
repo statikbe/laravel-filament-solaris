@@ -122,20 +122,6 @@ class AiFormActionFake
     }
 
     /**
-     * Register a fake for a specific action name.
-     */
-    public function forAction(string $actionName): static
-    {
-        if (! empty($this->defaultResponse)) {
-            $this->actionResponses[$actionName] = $this->defaultResponse;
-        }
-
-        $this->currentActionName = $actionName;
-
-        return $this;
-    }
-
-    /**
      * Resolve the response for a given action name.
      *
      * @return array<string, mixed>|null

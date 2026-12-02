@@ -6,9 +6,7 @@ use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
-use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
-use Statikbe\FilamentSolaris\Generation\Rows;
 
 beforeEach(function () {
     // Persisting a conversation for a user needs laravel/ai's conversation tables.
@@ -58,14 +56,6 @@ it('works without a user', function () {
 
     expect(conversationalGenerator()->runInline()->data['t'])->toBe('x');
 });
-
-it('rejects conversational() on a batch run', function () {
-    conversationalGenerator()->inputRows(Rows::generate(2))->resultsTo(Create::records())->runInline();
-})->throws(InvalidArgumentException::class, 'conversational() is only supported on a single call, not on a batch run.');
-
-it('rejects conversational() on a queued run', function () {
-    conversationalGenerator()->inputRows(Rows::generate(2))->resultsTo(Create::records())->runQueued();
-})->throws(InvalidArgumentException::class, 'conversational() is only supported on a single call, not on a batch run.');
 
 it('is off by default', function () {
     SolarisAgent::fake([['t' => 'x']]);

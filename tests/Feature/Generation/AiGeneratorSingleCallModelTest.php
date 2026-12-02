@@ -5,8 +5,6 @@ use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
-use Statikbe\FilamentSolaris\Generation\Create;
-use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
@@ -84,22 +82,6 @@ it('throws when forModel() and schema() are both set on a single call', function
         ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->forModel() and ->schema() both define the response schema; use one.');
 
     SolarisAgent::assertNeverPrompted();
-});
-
-it('throws when forModel() and schema() are both set on a batch run', function () {
-    SolarisAgent::fake()->preventStrayPrompts();
-
-    expect(fn () => AiGenerator::make()->prompt('P')
-        ->forModel(SeedCategory::class)
-        ->schema(fn ($s) => ['t' => $s->string()])
-        ->resultsTo(Create::records())
-        ->inputRows(Rows::generate(1))
-        ->runInline())
-        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->forModel() and ->schema() both define the response schema; use one.');
-
-    // Rule 7 now applies to every mode: the batch path no longer ignores ->schema().
-    SolarisAgent::assertNeverPrompted();
-    expect(SeedCategory::count())->toBe(0);
 });
 
 it('combines conversational() with forModel()', function () {

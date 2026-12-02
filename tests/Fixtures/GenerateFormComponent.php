@@ -302,17 +302,6 @@ class GenerateFormComponent extends FormsComponent
             ->createRecords();
     }
 
-    public function batchedRowClosureAction(): AiGenerateAction
-    {
-        // Intentionally declares $row — should throw LogicException at execute.
-        return AiGenerateAction::make('batchedRowClosure')
-            ->forModel(SeedCategory::class)
-            ->prompt(fn (array $row) => "Process {$row['name']}.")
-            ->sourceRecords([['name' => 'A', 'slug' => 'a']])
-            ->batchSize(10)
-            ->createRecords();
-    }
-
     public function seedCategoriesCreateAction(): AiGenerateAction
     {
         // Single-call createRecords (no sourceRecords) — exercises handleSingleCallResponse create path.
@@ -373,16 +362,6 @@ class GenerateFormComponent extends FormsComponent
             ->batchSize(2)
             ->prompt(fn (array $rows) => 'x')
             ->createRecords();
-    }
-
-    public function singleCallRowClosureAction(): AiGenerateAction
-    {
-        // Illegal $row (singular) on the single-call path — must throw at execute.
-        return AiGenerateAction::make('singleCallRowClosure')
-            ->forModel(SeedCategory::class)
-            ->count(1)
-            ->prompt(fn (array $row) => "Make {$row['x']}")
-            ->handleUsing(fn () => null);
     }
 
     public function closureBatchSizeAction(): AiGenerateAction
@@ -676,15 +655,6 @@ class GenerateFormComponent extends FormsComponent
             ->afterWritten(RecordingAfterWritten::class);
     }
 
-    public function rowHandlerRowParamAction(): AiGenerateAction
-    {
-        return AiGenerateAction::make('rowHandlerRowParam')
-            ->prompt('x')
-            ->outputSchema(fn ($schema) => ['plausible' => $schema->boolean()->required()])
-            ->sourceRecords([['label' => 'A']])
-            ->handleUsing(fn ($row) => null);
-    }
-
     // ── Spec 53: one call per row ────────────────────────────────
 
     public function proposeBookingsAction(): AiGenerateAction
@@ -785,17 +755,6 @@ class GenerateFormComponent extends FormsComponent
             ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
             ->sourceRecords([['label' => 'A']])
             ->rowAttachments(fn (array $source) => [])
-            ->handleUsing(fn ($result) => null);
-    }
-
-    public function rowAttachmentsRowParamAction(): AiGenerateAction
-    {
-        return AiGenerateAction::make('rowAttachmentsRowParam')
-            ->prompt('x')
-            ->outputSchema(fn ($s) => ['plausible' => $s->boolean()->required()])
-            ->sourceRecords([['label' => 'A']])
-            ->onePerCall()
-            ->rowAttachments(fn (array $row) => [])
             ->handleUsing(fn ($result) => null);
     }
 
