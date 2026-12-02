@@ -488,8 +488,10 @@ trait HasPromptPipeline
             ->forUser(auth()->user())
             ->conversational($this->isConversational());
 
-        if ($this->pipelineTools !== null) {
-            $generator->tools($this->evaluate($this->pipelineTools));
+        $tools = $this->resolvePipelineTools();
+
+        if ($tools !== null) {
+            $generator->tools($tools);
         }
 
         return $generator;
@@ -570,13 +572,30 @@ trait HasPromptPipeline
     }
 
     /**
-     * Configure the agent's prompt and schema. With field metadata on, every
-     * target field's schema is wrapped in a {value, ...metadata} envelope.
+     * The action's tools, evaluated; null when none are set.
+     *
+     * @return ?iterable<Tool|ProviderTool>
+     */
+    protected function resolvePipelineTools(): ?iterable
+    {
+        return $this->pipelineTools !== null ? $this->evaluate($this->pipelineTools) : null;
+    }
+
+    /**
+     * Configure the agent's prompt, schema and tools (refinement turns). With
+     * field metadata on, every target field's schema is wrapped in a
+     * {value, ...metadata} envelope.
      *
      * @param  array<string, ComponentFactory>  $factories
      */
     protected function configureAgent(SolarisAgent $agent, string $prompt, array $factories): void
     {
+        $tools = $this->resolvePipelineTools();
+
+        if ($tools !== null) {
+            $agent->withTools($tools);
+        }
+
         $metadata = $this->getFieldMetadata();
 
         if ($metadata === null) {

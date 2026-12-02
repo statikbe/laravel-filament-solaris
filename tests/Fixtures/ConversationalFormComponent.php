@@ -80,6 +80,19 @@ class ConversationalFormComponent extends FormsComponent
     }
 
     /**
+     * Conversational refinement with tools.
+     */
+    public function generateWithToolsAction(): AiFormAction
+    {
+        return AiFormAction::make('generateWithTools')
+            ->sourceFields(['title', 'body'])
+            ->targetField('summary')
+            ->prompt('Summarize the content in one sentence.')
+            ->tools([new LookupTool])
+            ->conversational();
+    }
+
+    /**
      * Conversational refinement with a selectable preview.
      */
     public function generateSelectableAction(): AiFormAction

@@ -4,6 +4,7 @@ use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
@@ -17,6 +18,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\ConversationalFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\CustomGeneratorAiFormAction;
 use Statikbe\FilamentSolaris\Tests\Fixtures\CustomGeneratorFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\DictationFormComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\LookupTool;
 use Statikbe\FilamentSolaris\Tests\Fixtures\PreviewFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ProviderFormComponent;
 
@@ -247,4 +249,34 @@ it('keeps the fake attached when a subclass overrides buildPipelineGenerator() w
     expect(CustomGeneratorAiFormAction::$builds)->toBe(1);
     AiFormAction::assertCalledTimes(1);
     SolarisAgent::assertNeverPrompted();
+});
+
+it('keeps the action tools on a real refinement turn', function () {
+    if (! Schema::hasTable('agent_conversations')) {
+        (require __DIR__.'/../../vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
+    }
+
+    $user = new User;
+    $user->id = 1;
+    $this->actingAs($user);
+
+    ConversationalSolarisAgent::fake([
+        ['_message' => 'hi', 'summary' => 'S'],
+        ['_message' => 'shorter', 'summary' => 'Short'],
+    ]);
+
+    $component = Livewire::test(ConversationalFormComponent::class)
+        ->fillForm(['title' => 'T', 'body' => 'B'])
+        ->callAction('generateWithTools');
+
+    $component->call('solarisRefinePreview', 'Make it shorter');
+
+    expect($component->get('solarisPreviewData.values.summary'))->toBe('Short');
+
+    // The tools laravel/ai hands the provider: the runtime override, else the agent's declared tools.
+    $usesLookupTool = fn (AgentPrompt $prompt): bool => collect($prompt->tools ?? [...$prompt->agent->tools()])
+        ->contains(fn ($tool) => $tool instanceof LookupTool);
+
+    ConversationalSolarisAgent::assertPrompted(fn (AgentPrompt $prompt) => $prompt->contains('Summarize the content') && $usesLookupTool($prompt));
+    ConversationalSolarisAgent::assertPrompted(fn (AgentPrompt $prompt) => $prompt->contains('Make it shorter') && $usesLookupTool($prompt));
 });

@@ -28,9 +28,6 @@ class SolarisAgent implements Agent, HasStructuredOutput, HasTools
 
     protected ?Closure $schemaResolver = null;
 
-    /** @var iterable<Tool|ProviderTool> */
-    protected iterable $tools = [];
-
     protected ?float $temperature = null;
 
     protected ?int $maxTokens = null;
@@ -56,25 +53,16 @@ class SolarisAgent implements Agent, HasStructuredOutput, HasTools
     }
 
     /**
-     * Set the tools available to the agent for this call.
-     *
-     * @param  iterable<Tool|ProviderTool>  $tools
-     */
-    public function withTools(iterable $tools): static
-    {
-        $this->tools = $tools;
-
-        return $this;
-    }
-
-    /**
      * {@inheritDoc}
+     *
+     * Declares none: per-call tools go through laravel/ai's runtime override,
+     * {@see Promptable::withTools()}.
      *
      * @return iterable<Tool|ProviderTool>
      */
     public function tools(): iterable
     {
-        return $this->tools;
+        return [];
     }
 
     public function withTemperature(?float $temperature): static
