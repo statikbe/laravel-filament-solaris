@@ -26,7 +26,7 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
-use Statikbe\FilamentSolaris\Support\Batch\AgentCaller;
+use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
@@ -1306,15 +1306,17 @@ class AiGenerator
      */
     protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null): StructuredAgentResponse
     {
-        return AgentCaller::call(
-            $agent,
-            $prompt,
-            $attachments ?? $this->attachments,
-            $this->resolveProvider(),
-            $this->resolveModel(),
-            $this->resolveTimeout(),
+        $files = $attachments ?? $this->attachments;
+        $provider = $this->resolveProvider();
+        $model = $this->resolveModel();
+        $timeout = $this->resolveTimeout();
+
+        return AiCaller::call(
+            fn (): StructuredAgentResponse => $agent->prompt($prompt, $files, $provider, $model, $timeout),
             $this->sourceName,
             $this->sourceClass,
+            $provider,
+            $model,
             $this->hasUser ? $this->user : auth()->user(),
             $this->livewire,
         );

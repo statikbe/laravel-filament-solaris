@@ -6,10 +6,7 @@ use Closure;
 use Filament\Actions\Action;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
-use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Usage;
-use Laravel\Ai\Responses\ImageResponse;
-use Laravel\Ai\Responses\TranscriptionResponse;
 use Statikbe\FilamentSolaris\Concerns\HasAttachments;
 use Statikbe\FilamentSolaris\Concerns\HasConversational;
 use Statikbe\FilamentSolaris\Concerns\HasPreviewModal;
@@ -18,6 +15,7 @@ use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
+use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 
@@ -245,19 +243,13 @@ abstract class SolarisAction extends Action
     }
 
     /**
-     * Execute an AI call with standardized AiException handling and
-     * usage-tracking event dispatch.
+     * Execute an AI call through {@see AiCaller} (caller context, timing,
+     * SolarisResponseReceived/Failed, error wrapping) with this action as the
+     * caller, and turn a failure into a user-facing notification.
      *
-     * On success, dispatches {@see SolarisResponseReceived} when the
-     * response carries a Usage object and routes the same data through
-     * {@see SolarisPromptLogger::logUsage()} for development visibility.
-     * The event carries the provider/model the response's meta names (the
-     * ones actually used, after any failover), falling back to the requested
-     * `$provider` / `$model`, plus laravel/ai's invocation id for agent calls.
-     *
-     * On AiException, dispatches {@see SolarisResponseFailed} before
-     * sending the user-facing error notification. Returns null so the
-     * caller can short-circuit.
+     * On failure, `$onError` (or the generic Solaris error notification)
+     * gets the AiException and null is returned so the caller can
+     * short-circuit.
      *
      * Returns `mixed` because laravel/ai response types don't share a
      * common ancestor — text returns AgentResponse, image returns
@@ -266,7 +258,7 @@ abstract class SolarisAction extends Action
      *
      * @template TResponse
      *
-     * @param  Closure(): TResponse  $callback
+     * @param  Closure(): TResponse  $callback  the provider call itself
      * @param  Lab|array<string, string>|array<int, string>|string|null  $provider  resolved provider for context (event + log)
      * @param  ?Closure(AiException): void  $onError  custom error-notification handler; falls back to the generic Solaris error notification
      * @return TResponse|null
@@ -277,28 +269,17 @@ abstract class SolarisAction extends Action
         ?string $model = null,
         ?Closure $onError = null,
     ): mixed {
-        $startedAt = microtime(true);
-
         try {
-            $response = $callback();
-        } catch (\Throwable $original) {
-            $durationMs = (int) ((microtime(true) - $startedAt) * 1000);
-
-            // Catch every Throwable, not just AiException — providers can leak
-            // raw `Illuminate\Http\Client\RequestException` (e.g. Mistral's
-            // 422 on an unsupported language code) past laravel/ai's failover
-            // wrapper. Without this, those bubble up as a generic 500 and the
-            // user-facing notification never fires.
-            //
-            // Non-AiException is wrapped so the dispatched event + $onError
-            // contract stay typed; the original is preserved as previous() so
-            // the exception tracker keeps the real stack trace.
-            $e = $original instanceof AiException
-                ? $original
-                : new AiException($original->getMessage(), $original->getCode(), $original);
-
-            $this->dispatchResponseFailed($e, $provider, $model, $durationMs);
-
+            return AiCaller::call(
+                $callback,
+                $this->getName(),
+                static::class,
+                $provider,
+                $model,
+                auth()->user(),
+                $this->getLivewire(),
+            );
+        } catch (AiException $e) {
             if ($onError !== null) {
                 $onError($e);
             } else {
@@ -307,31 +288,12 @@ abstract class SolarisAction extends Action
 
             return null;
         }
-
-        $durationMs = (int) ((microtime(true) - $startedAt) * 1000);
-        $usage = $this->extractUsage($response);
-
-        if ($usage !== null) {
-            // Report what was actually used (after any failover), not what was requested.
-            $meta = $response->meta;
-
-            $this->dispatchResponseReceived(
-                $usage,
-                $meta->provider ?? $provider,
-                $meta->model ?? $model,
-                $durationMs,
-                $response instanceof AgentResponse ? $response->invocationId : null,
-            );
-        }
-
-        return $response;
     }
 
     /**
      * Dispatch the success event + route the same data to the prompt logger.
      *
-     * Used by {@see executeAiCall()} on the real path and called directly
-     * by the fake pipelines so consumer-side listeners fire under
+     * Called directly by the fake pipelines so consumer-side listeners fire under
      * `AiFormAction::fake()` / `ImageGenerationAction::fake()` /
      * `DictationFieldAction::fake()` too. Fakes pass a zero-token Usage by
      * default since they bypass the real model.
@@ -413,23 +375,6 @@ abstract class SolarisAction extends Action
         ?string $model,
     ): void {
         $this->dispatchResponseFailed(new AiException($message), $provider, $model, 0);
-    }
-
-    /**
-     * Extract the laravel/ai Usage object from a response, if it carries one.
-     *
-     * AgentResponse, ImageResponse, and TranscriptionResponse all expose
-     * `->usage`. Anything else returns null and skips dispatch silently
-     * so future response types can flow through without surprises.
-     */
-    private function extractUsage(mixed $response): ?Usage
-    {
-        return match (true) {
-            $response instanceof AgentResponse => $response->usage,
-            $response instanceof ImageResponse => $response->usage,
-            $response instanceof TranscriptionResponse => $response->usage,
-            default => null,
-        };
     }
 
     /**

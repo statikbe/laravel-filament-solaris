@@ -8,6 +8,7 @@ use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Support\AiCaller;
 
 /**
  * Dispatched when a Solaris AI call raises an AiException.
@@ -16,10 +17,10 @@ use Statikbe\FilamentSolaris\Generation\AiGenerator;
  * Useful for catching rate limits, provider outages, and configuration
  * errors in production without tailing logs.
  *
- * Dispatched on a failed AI call: from {@see SolarisAction::executeAiCall()}
- * (which then sends the action-specific error notification and returns null to
- * its caller), or from {@see AiGenerator::runInline()}
- * (which then rethrows the exception for the caller to handle).
+ * Dispatched on a failed AI call by {@see AiCaller::call()}, used by
+ * {@see SolarisAction::executeAiCall()} (which then sends the action-specific
+ * error notification and returns null to its caller), the inline
+ * {@see AiGenerator} and the queued worker (which rethrow it).
  *
  * There is no response on failure, so `provider` / `model` are the requested
  * values (possibly a provider list or null).

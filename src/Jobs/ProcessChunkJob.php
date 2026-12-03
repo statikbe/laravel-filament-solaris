@@ -28,7 +28,7 @@ use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
-use Statikbe\FilamentSolaris\Support\Batch\AgentCaller;
+use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
@@ -403,20 +403,21 @@ class ProcessChunkJob implements ShouldQueue
     /**
      * The AI call with usage events (spec 55): action name/class from the config,
      * the run's user (see runUser()), no Livewire component. Throws AiException.
+     * The call runs as the config's action class, or the generator for a
+     * headless run ({@see AiCaller::callerFor()}).
      *
      * @param  array<int, File>  $files
      */
     private function callAgent(SolarisAgent $agent, array $files): StructuredAgentResponse
     {
-        return AgentCaller::call(
-            $agent,
-            $this->prompt,
-            $files,
-            $this->config->provider,
-            $this->config->model,
-            $this->config->timeout,
-            $this->config->actionName,
-            $this->config->actionClass,
+        $config = $this->config;
+
+        return AiCaller::call(
+            fn (): StructuredAgentResponse => $agent->prompt($this->prompt, $files, $config->provider, $config->model, $config->timeout),
+            $config->actionName,
+            $config->actionClass,
+            $config->provider,
+            $config->model,
             $this->runUser(),
             null,
         );

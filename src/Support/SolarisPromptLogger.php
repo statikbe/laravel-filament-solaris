@@ -10,7 +10,6 @@ use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Responses\Data\Usage;
 use Psr\Log\LoggerInterface;
-use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Contracts\ComponentFactory;
 use Statikbe\FilamentSolaris\Events\SolarisOptionMatched;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -146,7 +145,7 @@ class SolarisPromptLogger
     /**
      * Log the token usage + duration for an AI call.
      *
-     * Called from {@see SolarisAction::executeAiCall()}
+     * Called from {@see AiCaller::call()}
      * after a successful response. Same gating as the other log methods —
      * silent unless `prompt_logging.enabled` is true.
      */
