@@ -6,19 +6,15 @@ use Closure;
 use Filament\Actions\Action;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
-use Laravel\Ai\Responses\Data\Usage;
 use Statikbe\FilamentSolaris\Concerns\HasAttachments;
 use Statikbe\FilamentSolaris\Concerns\HasConversational;
 use Statikbe\FilamentSolaris\Concerns\HasPreviewModal;
 use Statikbe\FilamentSolaris\Concerns\InteractsWithSolarisPreview;
-use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
-use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
-use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 
 /**
  * Abstract base for every Solaris action.
@@ -292,93 +288,6 @@ abstract class SolarisAction extends Action
 
             return null;
         }
-    }
-
-    /**
-     * Dispatch the success event + route the same data to the prompt logger.
-     *
-     * Called directly by the fake pipelines so consumer-side listeners fire under
-     * `AiFormAction::fake()` / `ImageGenerationAction::fake()` /
-     * `DictationFieldAction::fake()` too. Fakes pass a zero-token Usage by
-     * default since they bypass the real model.
-     *
-     * @param  Lab|array<string, string>|array<int, string>|string|null  $provider
-     */
-    protected function dispatchResponseReceived(
-        Usage $usage,
-        Lab|array|string|null $provider,
-        ?string $model,
-        int $durationMs,
-        ?string $invocationId = null,
-    ): void {
-        SolarisResponseReceived::dispatch(
-            $this->getName(),
-            static::class,
-            $usage,
-            $provider,
-            $model,
-            $durationMs,
-            auth()->user(),
-            $this->getLivewire(),
-            $invocationId,
-        );
-
-        SolarisPromptLogger::logUsage($this->getName(), $usage, $provider, $model, $durationMs);
-    }
-
-    /**
-     * Dispatch the failure event.
-     *
-     * @param  Lab|array<string, string>|array<int, string>|string|null  $provider
-     */
-    protected function dispatchResponseFailed(
-        AiException $exception,
-        Lab|array|string|null $provider,
-        ?string $model,
-        int $durationMs,
-    ): void {
-        SolarisResponseFailed::dispatch(
-            $this->getName(),
-            static::class,
-            $exception,
-            $provider,
-            $model,
-            $durationMs,
-            auth()->user(),
-            $this->getLivewire(),
-        );
-    }
-
-    /**
-     * Dispatch the success event for a fake pipeline call.
-     *
-     * Fakes bypass the real provider, so there is no Usage to extract and no
-     * meaningful duration to measure. The synthetic zero-token Usage exists
-     * solely so consumer listeners can be exercised under `::fake()` without
-     * a real provider call.
-     *
-     * @param  Lab|array<string, string>|array<int, string>|string|null  $provider
-     */
-    protected function dispatchFakeResponseReceived(Lab|array|string|null $provider, ?string $model): void
-    {
-        $this->dispatchResponseReceived(new Usage, $provider, $model, 0);
-    }
-
-    /**
-     * Dispatch the failure event for a fake pipeline error/timeout.
-     *
-     * Mirrors {@see dispatchFakeResponseReceived()} for the failure path:
-     * synthesizes an AiException so listeners can assert against a real
-     * exception type even when the fake bypassed the provider entirely.
-     *
-     * @param  Lab|array<string, string>|array<int, string>|string|null  $provider
-     */
-    protected function dispatchFakeResponseFailed(
-        string $message,
-        Lab|array|string|null $provider,
-        ?string $model,
-    ): void {
-        $this->dispatchResponseFailed(new AiException($message), $provider, $model, 0);
     }
 
     /**
