@@ -138,6 +138,27 @@ class ImageGenerationFormComponent extends FormsComponent
     }
 
     /**
+     * Image generation onto a disk resolved by a closure.
+     */
+    public function generateOnClosureDiskAction(): ImageGenerationAction
+    {
+        return ImageGenerationAction::make('generateOnClosureDisk')
+            ->prompt('Generate a product photo')
+            ->targetField('featured_image')
+            ->disk(fn (): string => 'other');
+    }
+
+    /**
+     * Image generation into a FileUpload field.
+     */
+    public function generateIntoFileUploadAction(): ImageGenerationAction
+    {
+        return ImageGenerationAction::make('generateIntoFileUpload')
+            ->prompt('Generate a product photo')
+            ->targetField('reference_image');
+    }
+
+    /**
      * Invalid — no target field.
      */
     public function generateNoTargetAction(): ImageGenerationAction

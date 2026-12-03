@@ -11,6 +11,5 @@ trait WithAiFormActionFake
     {
         AiFormActionFake::reset();
         DictationFieldActionFake::reset();
-        ImageGenerationActionFake::reset();
     }
 }

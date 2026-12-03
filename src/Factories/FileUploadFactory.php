@@ -6,7 +6,6 @@ use Filament\Schemas\Components\Component;
 use Illuminate\Http\UploadedFile;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Ai\Files\Audio;
 use Laravel\Ai\Files\Document;
@@ -233,11 +232,10 @@ class FileUploadFactory extends ComponentFactory
             @unlink($tmpPath);
         }
 
-        $directory = FileUploadConfiguration::directory();
-        $disk = FileUploadConfiguration::disk();
-        $path = $directory.'/'.$filename;
+        $path = FileUploadConfiguration::directory().'/'.$filename;
 
-        Storage::disk($disk)->put($path, $content, 'public');
+        // Livewire's own temporary-upload storage (it fakes its test disk on first use, as for a real upload).
+        FileUploadConfiguration::storage()->put($path, $content, 'public');
 
         $tempFile = TemporaryUploadedFile::createFromLivewire($filename);
 

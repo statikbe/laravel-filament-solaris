@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Prompts\ImagePrompt;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Livewire;
 use PHPUnit\Framework\ExpectationFailedException;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
@@ -142,4 +143,70 @@ it('answers a refinement turn through the fake and records it as a refinement', 
         expect($message)->toBe('Make it warmer');
     });
     ImageGenerationAction::assertGenerated(fn (ImagePrompt $prompt): bool => $prompt->contains('Feedback: Make it warmer'));
+});
+
+// ──────────────────────────────────────────────────────────────
+//  The fake never writes to a real disk
+// ──────────────────────────────────────────────────────────────
+
+it('fakes the action disk when the test did not, so nothing reaches the real disk', function () {
+    $realRoot = config('filesystems.disks.'.config('filesystems.default').'.root');
+    ImageGenerationAction::fake();
+
+    $path = Livewire::test(ImageGenerationFormComponent::class)
+        ->callAction('generateImage')
+        ->assertHasNoActionErrors()
+        ->get('data.featured_image');
+
+    Storage::disk()->assertExists($path);
+    expect(Storage::disk()->path(''))->toStartWith(storage_path('framework/testing/disks/'))
+        ->and(file_exists($realRoot.'/'.$path))->toBeFalse();
+});
+
+it('keeps a disk the test already faked, with its seeded files', function () {
+    Storage::fake('public');
+    Storage::disk('public')->put('seeded.txt', 'seed');
+    ImageGenerationAction::fake();
+
+    $path = Livewire::test(ImageGenerationFormComponent::class)
+        ->fillForm(['title' => 'Red Shoes'])
+        ->callAction('generateFullOptions')
+        ->assertHasNoActionErrors()
+        ->get('data.featured_image');
+
+    Storage::disk('public')->assertExists('seeded.txt');
+    Storage::disk('public')->assertExists($path);
+});
+
+it('fakes a disk the action resolves from a closure', function () {
+    $realRoot = sys_get_temp_dir().'/solaris-other-disk-'.uniqid();
+    config()->set('filesystems.disks.other', ['driver' => 'local', 'root' => $realRoot]);
+    ImageGenerationAction::fake();
+
+    $path = Livewire::test(ImageGenerationFormComponent::class)
+        ->callAction('generateOnClosureDisk')
+        ->assertHasNoActionErrors()
+        ->get('data.featured_image');
+
+    Storage::disk('other')->assertExists($path);
+    expect(Storage::disk('other')->path(''))->toStartWith(storage_path('framework/testing/disks/'))
+        ->and(file_exists($realRoot.'/'.$path))->toBeFalse();
+});
+
+it('stages the faked image as an upload on a FileUpload target', function () {
+    ImageGenerationAction::fake();
+
+    $component = Livewire::test(ImageGenerationFormComponent::class)
+        ->callAction('generateIntoFileUpload')
+        ->assertHasNoActionErrors();
+
+    $files = $component->instance()->form->getRawState()['reference_image'] ?? null;
+
+    expect($files)->toBeArray()->toHaveCount(1);
+
+    $file = array_values($files)[0];
+    expect($file)->toBeInstanceOf(TemporaryUploadedFile::class)
+        ->and($file->get())->toStartWith("\x89PNG");
+
+    ImageGenerationAction::assertCalled();
 });
