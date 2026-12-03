@@ -394,7 +394,7 @@ class AiFormAction extends SolarisAction
             throw new \RuntimeException('AiFormAction requires a prompt, preset, or custom promptBuilder.');
         }
 
-        // Fail before any AI call (and on the fake path) on a reserved key.
+        // Fail before any AI call on a reserved key.
         $fieldMetadata = $this->getFieldMetadata();
         $fieldMetadata?->resolveKeys(new JsonSchemaTypeFactory);
 
