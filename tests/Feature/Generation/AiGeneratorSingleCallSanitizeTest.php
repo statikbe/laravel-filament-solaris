@@ -26,9 +26,10 @@ it('applies sanitizeField() only to that field', function () {
     expect($result->data['a'])->toBe('x')->and($result->data['b'])->toBe('<b>y</b>');
 });
 
-it('sanitizes on the single-call seam path too', function () {
-    $result = AiGenerator::make()->prompt('P')
-        ->singleResponseGenerator(fn () => ['body' => '<b>x</b>'])
+it('sanitizes under AiGenerator::fake() too', function () {
+    AiGenerator::fake(['body' => '<b>x</b>']);
+
+    $result = AiGenerator::make()->prompt('P')->schema(fn ($s) => ['body' => $s->string()])
         ->sanitize(new StripTagsSanitizer)->runInline();
 
     expect($result->data['body'])->toBe('x')
@@ -45,16 +46,18 @@ it('accepts a closure sanitizer on a single call', function () {
 });
 
 it('passes non-string values through a string sanitizer', function () {
-    $result = AiGenerator::make()->prompt('P')
-        ->singleResponseGenerator(fn () => ['n' => 3, 'ok' => true, 'tags' => ['<b>a</b>'], 's' => '<i>z</i>'])
+    AiGenerator::fake(['n' => 3, 'ok' => true, 'tags' => ['<b>a</b>'], 's' => '<i>z</i>']);
+
+    $result = AiGenerator::make()->prompt('P')->schema(fn ($s) => ['body' => $s->string()])
         ->sanitize(new StripTagsSanitizer)->runInline();
 
     expect($result->data)->toBe(['n' => 3, 'ok' => true, 'tags' => ['<b>a</b>'], 's' => 'z']);
 });
 
 it('ignores sanitizeField() for a key the model did not return', function () {
-    $result = AiGenerator::make()->prompt('P')
-        ->singleResponseGenerator(fn () => ['body' => '<b>x</b>'])
+    AiGenerator::fake(['body' => '<b>x</b>']);
+
+    $result = AiGenerator::make()->prompt('P')->schema(fn ($s) => ['body' => $s->string()])
         ->sanitizeField('missing', new StripTagsSanitizer)->runInline();
 
     expect($result->data)->toBe(['body' => '<b>x</b>']);
@@ -72,8 +75,9 @@ it('logs the raw response, not the sanitized data', function () {
         return true;
     });
 
-    AiGenerator::make()->prompt('P')
-        ->singleResponseGenerator(fn () => ['body' => '<b>x</b>'])
+    AiGenerator::fake(['body' => '<b>x</b>']);
+
+    AiGenerator::make()->prompt('P')->schema(fn ($s) => ['body' => $s->string()])
         ->sanitize(new StripTagsSanitizer)->runInline();
 
     expect($messages['Filament Solaris — Response']['response']['body'])->toBe('<b>x</b>');

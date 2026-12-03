@@ -17,7 +17,7 @@ use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AfterWrittenWithDependency;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterChunkWritten;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterWritten;
@@ -27,7 +27,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingAfterWritten;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     RecordingAfterWritten::reset();
     RecordingAfterChunkWritten::reset();
     ThrowingAfterWritten::reset();
@@ -56,7 +56,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
@@ -85,7 +85,7 @@ it('returns the run handle and dispatches one ProcessChunkJob per chunk', functi
 it('end-to-end: runQueued() processes the batch and completes the run (sync queue)', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a'], ['_index' => 1, 'name' => 'B', 'slug' => 'b']], 'failed' => []],
         ['records' => [['_index' => 0, 'name' => 'C', 'slug' => 'c']], 'failed' => []],
     ]);
@@ -105,7 +105,7 @@ it('end-to-end: runQueued() processes the batch and completes the run (sync queu
 it('sanitizes records on the queued worker (class sanitizer travels in the config)', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'Hi <script>x</script>', 'slug' => 'a']], 'failed' => []],
     ]);
 
@@ -134,7 +134,7 @@ it('rejects a closure sanitizer on runQueued() — it cannot serialise to the wo
 it('dispatches a from-scratch queued single call (no source)', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::activate([
+    AiGenerator::fake([
         'records' => [['_index' => 0, 'name' => 'Seeded', 'slug' => 'seeded']],
         'failed' => [],
     ]);
@@ -154,7 +154,7 @@ it('dispatches a from-scratch queued single call (no source)', function () {
 it('runs a class afterWritten hook on the worker with the plain-array descriptor as input', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
     ]);
 
@@ -178,7 +178,7 @@ it('runs a class afterWritten hook on the worker with the plain-array descriptor
 it('runs afterChunkWritten on the worker once per chunk', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
         ['records' => [['_index' => 0, 'name' => 'C']], 'failed' => []],
     ]);
@@ -198,7 +198,7 @@ it('runs afterChunkWritten on the worker once per chunk', function () {
 it('runs hooks on a queued from-scratch create', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::activate([
+    AiGenerator::fake([
         'records' => [['_index' => 0, 'name' => 'One'], ['_index' => 1, 'name' => 'Two']],
         'failed' => [],
     ]);
@@ -243,7 +243,7 @@ it('leaves a deleted update target out of afterChunkWritten', function () {
 
     $two->delete();
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['id' => $one->id, 'name' => 'new-1'], ['id' => $two->id, 'name' => 'new-2']], 'failed' => []],
     ]);
 
@@ -262,7 +262,7 @@ it('leaves a deleted update target out of afterChunkWritten', function () {
 it('resolves a hook with constructor dependencies on the worker', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
     ]);
 
@@ -280,7 +280,7 @@ it('resolves a hook with constructor dependencies on the worker', function () {
 it('records a hook_error problem on the worker and keeps counters', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
     ]);
 
@@ -358,7 +358,7 @@ function queuedVerdictSchema(): Closure
 it('runs a class row handler on the worker', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
     ]);
 
@@ -390,7 +390,7 @@ it('runs a class row handler on the worker', function () {
 it('runs a class chunk handler once per chunk on the worker', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'A'], ['_index' => 1, 'verdict' => 'B']], 'failed' => []],
         ['records' => [['_index' => 0, 'verdict' => 'C']], 'failed' => []],
     ]);
@@ -415,7 +415,7 @@ it('runs a class chunk handler once per chunk on the worker', function () {
 it('carries run-wide indexes across queued chunks', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'A'], ['_index' => 1, 'verdict' => 'B']], 'failed' => []],
         ['records' => [['_index' => 0, 'verdict' => 'C']], 'failed' => []],
     ]);
@@ -486,7 +486,7 @@ it('runs a custom-schema handler run without a model class', function () {
         ->and($job->config->handlerPerChunk)->toBeFalse()
         ->and(array_keys($job->config->customSchema))->toBe(['verdict']);
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []],
     ]);
 
@@ -499,7 +499,7 @@ it('runs a custom-schema handler run without a model class', function () {
 it('runs a handler on a queued from-scratch run with positional indexes', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::activate([
+    AiGenerator::fake([
         'records' => [['_index' => 5, 'verdict' => 'one'], ['_index' => 5, 'verdict' => 'two']],
         'failed' => [],
     ]);

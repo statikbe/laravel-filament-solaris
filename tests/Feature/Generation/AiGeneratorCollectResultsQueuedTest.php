@@ -16,17 +16,17 @@ use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ListChunkHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ValueRowHandler;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     RecordingHandler::$received = [];
 
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -53,7 +53,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     RecordingHandler::$received = [];
     Schema::dropIfExists('seed_categories');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -76,7 +76,7 @@ function queuedCollectRows(int $count): array
 /** Two batched chunks (2 + 1 rows) creating A, B, C. */
 function fakeThreeCreatedRows(): void
 {
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
         ['records' => [['_index' => 0, 'name' => 'C']], 'failed' => []],
     ]);
@@ -121,7 +121,7 @@ it('stores the updated models on a queued run', function () {
     $one = SeedCategory::create(['name' => 'old-1']);
     $two = SeedCategory::create(['name' => 'old-2']);
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['id' => $two->id, 'name' => 'new-2'], ['id' => $one->id, 'name' => 'new-1']], 'failed' => []],
     ]);
 
@@ -138,7 +138,7 @@ it('stores the updated models on a queued run', function () {
 });
 
 it('collects one result per row on a queued one-call-per-row run', function () {
-    AiGenerateActionFake::fakeEach([['name' => 'A'], ['name' => 'B']]);
+    AiGenerator::fakeEach([['name' => 'A'], ['name' => 'B']]);
 
     $run = AiGenerator::make()
         ->forModel(SeedCategory::class)
@@ -153,7 +153,7 @@ it('collects one result per row on a queued one-call-per-row run', function () {
 });
 
 it('stores a class row handler return as the value on the worker', function () {
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'x'], ['_index' => 1, 'verdict' => 'y']], 'failed' => []],
         ['records' => [['_index' => 0, 'verdict' => 'z']], 'failed' => []],
     ]);
@@ -172,7 +172,7 @@ it('stores a class row handler return as the value on the worker', function () {
 });
 
 it('stores a per-row handler return on a queued one-call-per-row run', function () {
-    AiGenerateActionFake::fakeEach([['verdict' => 'x'], ['verdict' => 'y']]);
+    AiGenerator::fakeEach([['verdict' => 'x'], ['verdict' => 'y']]);
 
     AiGenerator::make()
         ->schema(queuedCollectSchema())
@@ -187,7 +187,7 @@ it('stores a per-row handler return on a queued one-call-per-row run', function 
 });
 
 it('spreads a class chunk handler list over its rows on the worker', function () {
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'x'], ['_index' => 1, 'verdict' => 'y']], 'failed' => []],
         ['records' => [['_index' => 0, 'verdict' => 'z']], 'failed' => []],
     ]);
@@ -300,14 +300,15 @@ it('does not flag the summary truncated when the results exactly fill summary_li
 it('fills a tracked inline summary from the table, capped and ordered, subject eager-loaded', function () {
     config()->set('filament-solaris.batch_tracking.results.summary_limit', 2);
 
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['_index' => $row['_index'], 'name' => strtoupper($row['name'])], $rows),
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(queuedCollectRows(3))->perCall(2))
         ->resultsTo(Create::records()->collectResults())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => strtoupper($batch[$i]['name'])], array_keys($batch)),
-            'failed' => [],
-        ]))
         ->runInline(Inline::make()->track());
 
     expect($summary->results)->toHaveCount(2)
@@ -325,18 +326,19 @@ it('returns CollectedResults on an untracked inline summary, ordered by index an
     $two = SeedCategory::create(['name' => 'old-2']);
     $three = SeedCategory::create(['name' => 'old-3']);
 
+    AiGenerator::fake([
+        'records' => [
+            ['id' => $three->id, 'name' => 'new-3'],
+            ['id' => $two->id, 'name' => 'new-2'],
+            ['id' => $one->id, 'name' => 'new-1'],
+        ],
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(SeedCategory::query()->orderBy('id')->get()))
         ->resultsTo(Update::records()->collectResults())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [
-                ['id' => $three->id, 'name' => 'new-3'],
-                ['id' => $two->id, 'name' => 'new-2'],
-                ['id' => $one->id, 'name' => 'new-1'],
-            ],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($summary->runId)->toBeNull()
@@ -349,14 +351,15 @@ it('returns CollectedResults on an untracked inline summary, ordered by index an
 });
 
 it('leaves the summary results empty when collection is off', function () {
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['_index' => $row['_index'], 'name' => 'X'], $rows),
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(queuedCollectRows(2)))
         ->resultsTo(Create::records())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => 'X'], array_keys($batch)),
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($summary->results)->toBe([])
@@ -402,14 +405,15 @@ it('completes a tracked inline run without the results table when collection is 
     Schema::drop('solaris_batch_results');
     DB::enableQueryLog();
 
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['_index' => $row['_index'], 'verdict' => 'v'], $rows),
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->schema(queuedCollectSchema())
         ->inputRows(Rows::from(queuedCollectRows(2)))
         ->resultsTo(Handle::using(ValueRowHandler::class))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => array_map(fn (int $i): array => ['_index' => $i, 'verdict' => 'v'], array_keys($batch)),
-            'failed' => [],
-        ]))
         ->runInline(Inline::make()->track());
 
     $touched = collect(DB::getQueryLog())->filter(fn (array $q): bool => str_contains($q['query'], 'solaris_batch_results'));
@@ -452,14 +456,15 @@ it('returns a collecting tracked inline summary from memory when the results tab
     Schema::drop('solaris_batch_results');
     config()->set('filament-solaris.batch_tracking.results.summary_limit', 2);
 
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['_index' => $row['_index'], 'name' => strtoupper($row['name'])], $rows),
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(queuedCollectRows(3))->perCall(2))
         ->resultsTo(Create::records()->collectResults())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => strtoupper($batch[$i]['name'])], array_keys($batch)),
-            'failed' => [],
-        ]))
         ->runInline(Inline::make()->track()->onCompletion([RecordingHandler::class]));
 
     expect($summary->succeeded)->toBe(3)

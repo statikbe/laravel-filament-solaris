@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Testing;
 
 use PHPUnit\Framework\Assert;
+use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 
 class DictationFieldActionFake
 {
@@ -33,9 +34,10 @@ class DictationFieldActionFake
         static::$instance->transcript = $transcript;
         static::$instance->aiResponse = $aiResponse;
 
-        // If AI processing is expected, also activate AiFormActionFake
+        // If AI processing is expected, also activate AiFormActionFake, and let
+        // it answer this action's pipeline call too.
         if ($aiResponse !== null) {
-            AiFormActionFake::activate($aiResponse);
+            FakeRouter::register(DictationFieldAction::class, AiFormActionFake::activate($aiResponse));
             static::$instance->activatedAiFormActionFake = true;
         }
 
@@ -48,6 +50,7 @@ class DictationFieldActionFake
     public static function reset(): void
     {
         if (static::$instance?->activatedAiFormActionFake) {
+            FakeRouter::forget(DictationFieldAction::class);
             AiFormActionFake::reset();
         }
 

@@ -41,7 +41,6 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
@@ -702,8 +701,7 @@ class AiGenerateAction extends SolarisAction
     /**
      * Translate this action's resolved from-scratch config into a headless
      * {@see AiGenerator} (forModel, no source): ->count() generated rows into
-     * createRecords or the handler. Under a fake, inject the canned single-call
-     * response generator.
+     * createRecords or the handler.
      *
      * @param  array<string, mixed>  $userInput
      */
@@ -719,12 +717,6 @@ class AiGenerateAction extends SolarisAction
             ->prompt($this->wrapInstruction(withRows: false));
 
         $this->applySanitizersTo($generator);
-
-        if (AiGenerateActionFake::isActive()) {
-            $generator->responseGenerator(
-                $this->makeFromScratchFakeResponseGenerator($userInput, $attachments, $count, $provider, $model),
-            );
-        }
 
         return $generator;
     }
@@ -835,61 +827,6 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Fake single-call response generator injected into the from-scratch
-     * {@see AiGenerator} under a fake: build the seed prompt (so prompt-closure
-     * errors surface under the fake), then answer with the canned response.
-     *
-     * @param  array<string, mixed>  $userInput
-     * @param  array<int, File>  $attachments
-     * @return Closure(array<int, array<string, mixed>|Model>): BatchResponse
-     */
-    protected function makeFromScratchFakeResponseGenerator(array $userInput, array $attachments, int $count, mixed $provider, ?string $model): Closure
-    {
-        return function (array $batch) use ($userInput, $attachments, $count, $provider, $model): BatchResponse {
-            BatchPromptBuilder::fromScratch($this->wrapInstruction(withRows: false), $count, $userInput);
-
-            return BatchResponse::fromArray($this->answerFakeCall($userInput, $attachments, [], $provider, $model));
-        };
-    }
-
-    /**
-     * Fake single structured call (custom ->outputSchema()), injected into the
-     * {@see AiGenerator} single-response seam: answer with the canned response.
-     *
-     * @param  array<string, mixed>  $userInput
-     * @return Closure(string, array<int, File>): array<string, mixed>
-     */
-    protected function makeSingleFakeResponseGenerator(array $userInput, mixed $provider, ?string $model): Closure
-    {
-        return fn (string $prompt, array $files): array => $this->answerFakeCall($userInput, $files, [], $provider, $model);
-    }
-
-    /**
-     * One faked batched or single AI call: consume + record the canned response
-     * and fire the fake event — throwing BatchGenerationException on a simulated error.
-     *
-     * @param  array<string, mixed>  $userInput
-     * @param  array<int, File>  $attachments
-     * @param  array<int, array<string, mixed>|Model>  $batch
-     * @return array<string, mixed>
-     */
-    protected function answerFakeCall(array $userInput, array $attachments, array $batch, mixed $provider, ?string $model): array
-    {
-        $fake = AiGenerateActionFake::getInstance();
-        $rawResponse = $this->nextFakeResponse($userInput, $attachments, $batch, $provider, $model, batched: true);
-
-        if ($fake->shouldSimulateError()) {
-            $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
-
-            throw new BatchGenerationException($fake->getErrorMessage());
-        }
-
-        $this->dispatchFakeResponseReceived($provider, $model);
-
-        return $rawResponse;
-    }
-
-    /**
      * A custom ->outputSchema() single call through the generator's
      * single-response path; the handler receives the raw structured array.
      *
@@ -917,9 +854,7 @@ class AiGenerateAction extends SolarisAction
     /**
      * Resolve the single-call configuration and run it through the headless
      * AiGenerator. Returns null (after sending the error notification) when the
-     * call fails, so the caller can short-circuit. Under a fake, the canned
-     * response answers through the generator's single-response seam; the prompt
-     * is built either way.
+     * call fails, so the caller can short-circuit.
      *
      * @param  array<string, mixed>  $userInput
      */
@@ -931,10 +866,6 @@ class AiGenerateAction extends SolarisAction
         // then guarantees ->outputSchema(). Not sanitized: the handler gets raw output.
         $generator = $this->baseGenerator($provider, $model, $this->resolveAttachments($userInput))
             ->prompt($this->renderSingleCallPrompt($userInput));
-
-        if (AiGenerateActionFake::isActive()) {
-            $generator->singleResponseGenerator($this->makeSingleFakeResponseGenerator($userInput, $provider, $model));
-        }
 
         try {
             $result = $generator->runInline();
@@ -1190,8 +1121,7 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * Translate this action's resolved batch config into a headless
-     * {@see AiGenerator}. Under a fake, inject the canned per-batch response
-     * generator; otherwise the service makes the real agent call itself.
+     * {@see AiGenerator}; the service makes the agent call itself.
      *
      * @param  array<string, mixed>  $userInput
      */
@@ -1206,12 +1136,6 @@ class AiGenerateAction extends SolarisAction
             ->prompt($this->wrapInstruction(withRows: true));
 
         $this->applySanitizersTo($generator);
-
-        if (AiGenerateActionFake::isActive()) {
-            $onePerCall
-                ? $generator->rowResponseGenerator($this->makeFakeRowResponseGenerator($userInput, $provider, $model))
-                : $generator->responseGenerator($this->makeFakeResponseGenerator($userInput, $attachments, $provider, $model));
-        }
 
         return $generator;
     }
@@ -1335,90 +1259,6 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Fake per-batch response generator injected into the {@see AiGenerator} under
-     * a fake: replay the canned response, record the call, and fire the fake
-     * events — throwing BatchGenerationException so the processor marks the batch
-     * failed. The real path lives in AiGenerator. Still builds the instruction so
-     * prompt-closure errors surface under the fake.
-     *
-     * @param  array<string, mixed>  $userInput
-     * @param  array<int, File>  $attachments
-     * @return Closure(array<int, array<string, mixed>|Model>): BatchResponse
-     */
-    protected function makeFakeResponseGenerator(array $userInput, array $attachments, mixed $provider, ?string $model): Closure
-    {
-        return function (array $batch) use ($userInput, $attachments, $provider, $model): BatchResponse {
-            // Resolve the instruction so prompt-closure errors still surface under the fake.
-            $this->buildBatchInstruction($batch, $userInput);
-
-            [, $rows] = $this->enrichBatchWithIdentifier($batch);
-
-            return BatchResponse::fromArray($this->answerFakeCall($userInput, $attachments, $rows, $provider, $model));
-        };
-    }
-
-    /**
-     * Fake one-call-per-row generator injected under a fake: each canned
-     * response is the single object for one row. Records the call with the
-     * call's files (run-level + row) and the row; a simulated error throws so
-     * the row fails with `AI call error:`.
-     *
-     * @param  array<string, mixed>  $userInput
-     * @return Closure(string, array<int, File>, array<string, mixed>|Model): array<string, mixed>
-     */
-    protected function makeFakeRowResponseGenerator(array $userInput, mixed $provider, ?string $model): Closure
-    {
-        return function (string $prompt, array $files, array|Model $row) use ($userInput, $provider, $model): array {
-            $fake = AiGenerateActionFake::getInstance();
-            $rawResponse = $this->nextFakeResponse($userInput, $files, [$row], $provider, $model, batched: false);
-
-            if ($fake->shouldSimulateError()) {
-                $this->dispatchFakeResponseFailed($fake->getErrorMessage(), $provider, $model);
-
-                throw new RuntimeException($fake->getErrorMessage());
-            }
-
-            $this->dispatchFakeResponseReceived($provider, $model);
-
-            return $rawResponse;
-        };
-    }
-
-    /**
-     * Consume and record one faked AI call. A Throwable fakeEach() entry fires
-     * the fake failed event and is thrown for this call — wrapped as a
-     * BatchGenerationException (original as previous) for a batched or
-     * from-scratch call, so the chunk fails and AI-call retries see the cause.
-     *
-     * @param  array<string, mixed>  $userInput
-     * @param  array<int, File>  $attachments
-     * @param  array<int, array<string, mixed>|Model>  $batch
-     * @return array<string, mixed>
-     */
-    protected function nextFakeResponse(array $userInput, array $attachments, array $batch, mixed $provider, ?string $model, bool $batched): array
-    {
-        $fake = AiGenerateActionFake::getInstance();
-        $response = $fake->nextResponse();
-
-        $fake->recordCall($this->getName(), $response instanceof Throwable ? [] : $response, $userInput, $attachments, $batch);
-
-        if (! $response instanceof Throwable) {
-            return $response;
-        }
-
-        $this->dispatchResponseFailed(
-            $response instanceof AiException ? $response : new AiException($response->getMessage(), (int) $response->getCode(), $response),
-            $provider,
-            $model,
-            0,
-        );
-
-        throw $batched
-            ? new BatchGenerationException($response->getMessage(), (int) $response->getCode(), $response)
-            : $response;
-    }
-
-    /**
      * The ->sourceRecords() value, a closure resolved; {@see Rows::from()}
      * materialises a Builder.
      *
@@ -1439,8 +1279,7 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * The records-loop prompt builder the fake uses to render the prompt and
-     * enrich the recorded batch; its identifier key matches AiGenerator's
+     * The records-loop prompt builder; its identifier key matches AiGenerator's
      * (the model's primary key for updateRecords, else `_index`).
      */
     protected function makeBatchPromptBuilder(): BatchPromptBuilder
@@ -1462,8 +1301,7 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * The records-loop prompt for one batch (the fake builds it so prompt-closure
-     * errors still surface).
+     * The records-loop prompt for one batch, as AiGenerator builds it.
      *
      * @param  array<int, array<string, mixed>|Model>  $batch
      * @param  array<string, mixed>  $userInput

@@ -12,8 +12,8 @@ use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterChunkWritten;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterWritten;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -53,17 +53,19 @@ afterEach(function () {
 /** Echo every batch row back, upper-casing its name. */
 function upperCaseEcho(): Closure
 {
-    return fn (array $batch): BatchResponse => BatchResponse::fromArray([
+    return fn (array $rows): array => [
         'records' => array_map(
-            fn (int $i): array => ['_index' => $i, 'name' => strtoupper($batch[$i]['name'])],
-            array_keys($batch),
+            fn (array $row): array => ['_index' => $row['_index'], 'name' => strtoupper($row['name'])],
+            $rows,
         ),
         'failed' => [],
-    ]);
+    ];
 }
 
 it('runs afterWritten per created row with identifier, model and source input', function () {
     $records = [];
+
+    EchoGeneratorFake::using(upperCaseEcho());
 
     AiGenerator::make()
         ->forModel(SeedCategory::class)
@@ -71,7 +73,6 @@ it('runs afterWritten per created row with identifier, model and source input', 
         ->resultsTo(Create::records()->afterWritten(function (WrittenRecord $record) use (&$records): void {
             $records[] = $record;
         }))
-        ->responseGenerator(upperCaseEcho())
         ->runInline();
 
     expect($records)->toHaveCount(2)
@@ -89,16 +90,17 @@ it('runs afterWritten on update with the live model as input', function () {
     $models = SeedCategory::query()->orderBy('id')->get();
     $records = [];
 
+    AiGenerator::fake([
+        'records' => [['id' => $one->id, 'name' => 'new-1'], ['id' => $two->id, 'name' => 'new-2']],
+        'failed' => [],
+    ]);
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from($models))
         ->resultsTo(Update::records()->afterWritten(function (WrittenRecord $record) use (&$records): void {
             $records[] = $record;
         }))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['id' => $one->id, 'name' => 'new-1'], ['id' => $two->id, 'name' => 'new-2']],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($records)->toHaveCount(2)
@@ -112,13 +114,14 @@ it('runs afterWritten on update with the live model as input', function () {
 it('runs afterChunkWritten once per AI call', function () {
     $chunks = [];
 
+    EchoGeneratorFake::using(upperCaseEcho());
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
         ->resultsTo(Create::records()->afterChunkWritten(function (array $records) use (&$chunks): void {
             $chunks[] = $records;
         }))
-        ->responseGenerator(upperCaseEcho())
         ->runInline();
 
     expect($chunks)->toHaveCount(2)
@@ -130,6 +133,8 @@ it('runs afterChunkWritten once per AI call', function () {
 it('runs per-row hooks before the chunk hook', function () {
     $log = [];
 
+    EchoGeneratorFake::using(upperCaseEcho());
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
@@ -140,7 +145,6 @@ it('runs per-row hooks before the chunk hook', function () {
             ->afterChunkWritten(function (array $records) use (&$log): void {
                 $log[] = 'chunk:'.count($records);
             }))
-        ->responseGenerator(upperCaseEcho())
         ->runInline();
 
     expect($log)->toBe(['row:0', 'row:1', 'chunk:2']);
@@ -149,6 +153,11 @@ it('runs per-row hooks before the chunk hook', function () {
 it('runs hooks on a from-scratch create with input null', function () {
     $records = [];
     $chunks = [];
+
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']],
+        'failed' => [],
+    ]);
 
     AiGenerator::make()
         ->forModel(SeedCategory::class)
@@ -161,10 +170,6 @@ it('runs hooks on a from-scratch create with input null', function () {
                 $chunks[] = $written;
             }))
         ->prompt('seed')
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($records)->toHaveCount(2)
@@ -176,13 +181,14 @@ it('runs hooks on a from-scratch create with input null', function () {
 });
 
 it('resolves a class-string hook from the container', function () {
+    EchoGeneratorFake::using(upperCaseEcho());
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
         ->resultsTo(Create::records()
             ->afterWritten(RecordingAfterWritten::class)
             ->afterChunkWritten(RecordingAfterChunkWritten::class))
-        ->responseGenerator(upperCaseEcho())
         ->runInline();
 
     expect(RecordingAfterWritten::$received)->toHaveCount(2)
@@ -194,11 +200,12 @@ it('resolves a class-string hook from the container', function () {
 it('keeps the row succeeded and reports a hook_error when afterWritten throws', function () {
     Exceptions::fake();
 
+    EchoGeneratorFake::using(upperCaseEcho());
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
         ->resultsTo(Create::records()->afterWritten(ThrowingAfterWritten::class))
-        ->responseGenerator(upperCaseEcho())
         ->runInline();
 
     expect($summary->succeeded)->toBe(2)
@@ -212,6 +219,11 @@ it('keeps the row succeeded and reports a hook_error when afterWritten throws', 
 it('hands the sanitized model to afterWritten', function () {
     $records = [];
 
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'name' => 'Clean <b>x</b>']],
+        'failed' => [],
+    ]);
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'x']]))
@@ -219,10 +231,6 @@ it('hands the sanitized model to afterWritten', function () {
             $records[] = $record;
         }))
         ->sanitize(new StripTagsSanitizer)
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'name' => 'Clean <b>x</b>']],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($records[0]->model->name)->toBe('Clean x');
@@ -231,11 +239,12 @@ it('hands the sanitized model to afterWritten', function () {
 it('persists hook errors for a tracked inline run', function () {
     Exceptions::fake();
 
+    EchoGeneratorFake::using(upperCaseEcho());
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
         ->resultsTo(Create::records()->afterWritten(ThrowingAfterWritten::class))
-        ->responseGenerator(upperCaseEcho())
         ->runInline(Inline::make()->track());
 
     $run = SolarisBatchRun::find($summary->runId);
@@ -246,15 +255,16 @@ it('persists hook errors for a tracked inline run', function () {
 });
 
 it('persists counts for a tracked inline from-scratch run', function () {
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => null]],
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::generate(2))
         ->resultsTo(Create::records())
         ->prompt('seed')
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => null]],
-            'failed' => [],
-        ]))
         ->runInline(Inline::make()->track());
 
     $run = SolarisBatchRun::find($summary->runId);

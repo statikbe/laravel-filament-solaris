@@ -11,9 +11,9 @@ use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
@@ -61,7 +61,7 @@ afterEach(function () {
  */
 function runApiResponse(array $records): Closure
 {
-    return fn (array $batch): BatchResponse => BatchResponse::fromArray(['records' => $records, 'failed' => []]);
+    return fn (): array => ['records' => $records, 'failed' => []];
 }
 
 // ── Each object's setters reach the run ──────────────────────────────
@@ -69,15 +69,16 @@ function runApiResponse(array $records): Closure
 it('chunks source rows by perCall()', function () {
     $sizes = [];
 
+    EchoGeneratorFake::using(function (array $rows) use (&$sizes): array {
+        $sizes[] = count($rows);
+
+        return ['records' => [], 'failed' => []];
+    });
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c'], ['name' => 'd'], ['name' => 'e']])->perCall(2))
         ->resultsTo(Create::records())
-        ->responseGenerator(function (array $batch) use (&$sizes): BatchResponse {
-            $sizes[] = count($batch);
-
-            return BatchResponse::fromArray(['records' => [], 'failed' => []]);
-        })
         ->runInline();
 
     expect($sizes)->toBe([2, 2, 1]);
@@ -124,11 +125,12 @@ it('passes generated-row count and userInput() to the from-scratch prompt', func
 });
 
 it('passes Inline completion handlers and failure report to the tracked run', function () {
+    EchoGeneratorFake::using(runApiResponse([['_index' => 0, 'name' => 'A']]));
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a']]))
         ->resultsTo(Create::records())
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'A']]))
         ->runInline(Inline::make()->track()->onCompletion([RecordingHandler::class])->failureReport(false));
 
     $run = SolarisBatchRun::find($summary->runId);
@@ -139,14 +141,15 @@ it('passes Inline completion handlers and failure report to the tracked run', fu
 });
 
 it('accepts every source type Rows::from() supports', function (Closure $source) {
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['_index' => $row['_index'], 'name' => "N{$row['_index']}"], $rows),
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from($source()))
         ->resultsTo(Create::records())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => "N{$i}"], array_keys($batch)),
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($summary->succeeded)->toBe(2);
@@ -175,15 +178,16 @@ it('reads the Rows object at run time, so edits after inputRows() apply', functi
     $sizes = [];
     $rows = Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c'], ['name' => 'd'], ['name' => 'e']]);
 
+    EchoGeneratorFake::using(function (array $rows) use (&$sizes): array {
+        $sizes[] = count($rows);
+
+        return ['records' => [], 'failed' => []];
+    });
+
     $generator = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows($rows)
-        ->resultsTo(Create::records())
-        ->responseGenerator(function (array $batch) use (&$sizes): BatchResponse {
-            $sizes[] = count($batch);
-
-            return BatchResponse::fromArray(['records' => [], 'failed' => []]);
-        });
+        ->resultsTo(Create::records());
 
     $rows->perCall(2)->userInput(['tone' => 'late']);
 
@@ -428,11 +432,12 @@ it('tracks a Builder-sourced run with the right total', function () {
     SeedCategory::create(['name' => 'b']);
     SeedCategory::create(['name' => 'c']);
 
+    EchoGeneratorFake::using(runApiResponse([]));
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(SeedCategory::query()))
         ->resultsTo(Create::records())
-        ->responseGenerator(runApiResponse([]))
         ->runInline(Inline::make()->track());
 
     expect(SolarisBatchRun::find($summary->runId)->total)->toBe(3);
@@ -444,19 +449,20 @@ it('updates an Eloquent collection on the primary key', function () {
 
     $keys = null;
 
+    EchoGeneratorFake::using(function (array $rows) use (&$keys, $one, $two): array {
+        $keys = array_map(fn (array $row) => $row['id'], $rows);
+
+        // Reversed order: reconciliation must match on the key, not the position.
+        return ['records' => [
+            ['id' => $two->id, 'name' => 'new-2'],
+            ['id' => $one->id, 'name' => 'new-1'],
+        ], 'failed' => []];
+    });
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(SeedCategory::query()->whereKey([$one->id, $two->id])->get()))
         ->resultsTo(Update::records())
-        ->responseGenerator(function (array $batch) use (&$keys, $one, $two): BatchResponse {
-            $keys = array_map(fn ($model) => $model->getKey(), $batch);
-
-            // Reversed order: reconciliation must match on the key, not the position.
-            return BatchResponse::fromArray(['records' => [
-                ['id' => $two->id, 'name' => 'new-2'],
-                ['id' => $one->id, 'name' => 'new-1'],
-            ], 'failed' => []]);
-        })
         ->runInline();
 
     expect($summary->succeeded)->toBe(2)
@@ -467,11 +473,12 @@ it('updates an Eloquent collection on the primary key', function () {
 });
 
 it('uses default run options without an Inline', function () {
+    EchoGeneratorFake::using(runApiResponse([['_index' => 0, 'name' => 'A']]));
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a']]))
         ->resultsTo(Create::records())
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'A']]))
         ->runInline();
 
     expect($summary->runId)->toBeNull()
@@ -479,11 +486,12 @@ it('uses default run options without an Inline', function () {
         ->and(RecordingHandler::$received)->toBe([]);
 
     // Tracking only (no other option) keeps the failure report on and no handlers.
+    EchoGeneratorFake::using(runApiResponse([['_index' => 0, 'name' => 'B']]));
+
     $tracked = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'b']]))
         ->resultsTo(Create::records())
-        ->responseGenerator(runApiResponse([['_index' => 0, 'name' => 'B']]))
         ->runInline(Inline::make()->track());
 
     $run = SolarisBatchRun::find($tracked->runId);

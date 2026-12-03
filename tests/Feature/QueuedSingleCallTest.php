@@ -89,7 +89,7 @@ afterEach(function () {
 it('from-scratch: creates every returned record when there are no input rows', function () {
     $run = SolarisBatchRun::create(['action_name' => 'pdfImport', 'status' => BatchRunStatus::Processing]);
 
-    AiGenerateAction::fakeEach([[
+    AiGenerator::fakeEach([[
         'records' => [
             ['_index' => 0, 'name' => 'Widget', 'slug' => 'widget'],
             ['_index' => 1, 'name' => 'Gadget', 'slug' => 'gadget'],

@@ -5,19 +5,18 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
-use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFakeException;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         $migration = include $file;
         $migration->down();
@@ -33,7 +32,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
@@ -101,7 +100,7 @@ it('records the re-run guard failure per row', function () {
     $config = failedConfig($run->id, ['throttlePerMinute' => 10]);
     $job = new ProcessChunkJob($config, 'p', [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]);
     Cache::put('solaris:job:'.$job->markerId().':writing', true, 60);
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
 
     try {
         $job->handle();
@@ -142,7 +141,7 @@ it('does not record rows twice when a listener throws after the outcome was reco
     $run = failedRun(1);
     Event::listen(SolarisBatchProgressed::class, fn () => throw new RuntimeException('listener boom'));
     $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0, 'name' => 'A']]);
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
 
     $job->handle();
     $job->failed(new RuntimeException('late'));
@@ -158,7 +157,7 @@ it('does not record rows again from a fresh instance after the outcome was recor
     $run = failedRun(1);
     $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0, 'name' => 'A']]);
     $copy = unserialize(serialize($job));
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
 
     $job->handle();
     $copy->failed(new RuntimeException('x'));
@@ -180,9 +179,9 @@ it('never throws from failed() when the cache is unreachable', function () {
 it('records the rows of a job that throws inside handle() before rethrowing', function () {
     $run = failedRun(2);
     $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]);
-    AiGenerateAction::fakeEach([]);
+    AiGenerator::fake(['records' => 'malformed']);   // an unparseable response throws inside handle()
 
-    expect(fn () => $job->handle())->toThrow(AiGenerateActionFakeException::class);
+    expect(fn () => $job->handle())->toThrow(TypeError::class);
     expect($run->refresh()->failed)->toBe(2);
 
     // Laravel's failed() afterwards does not count them again.

@@ -25,15 +25,14 @@ use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\JobInterruptedException;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Sleep::fake();
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         $migration = include $file;
@@ -63,7 +62,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
     Schema::dropIfExists('users');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -253,48 +252,38 @@ it('fails the from-scratch call as today once retries are exhausted', function (
     Sleep::assertSleptTimes(1);
 });
 
-// ── Inline, internal seams ──────────────────────────────────────
+// ── Inline, through AiGenerator::fake() ─────────────────────────
 
-it('wraps the batched response seam in the retries', function () {
-    $calls = 0;
+it('retries a batched call through a Throwable fake entry', function () {
+    $fake = AiGenerator::fakeEach([
+        retryRateLimited(),
+        ['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []],
+    ]);
 
-    $summary = retryGenerator()
-        ->responseGenerator(function (array $batch) use (&$calls): BatchResponse {
-            if (++$calls === 1) {
-                throw new BatchGenerationException('limited', 0, retryRateLimited());
-            }
+    $summary = retryGenerator()->runInline(Inline::make()->retries(2));
 
-            return BatchResponse::fromArray(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
-        })
-        ->runInline(Inline::make()->retries(2));
-
-    expect($calls)->toBe(2)->and($summary->succeeded)->toBe(1);
+    $fake->assertCalledTimes(2);
+    expect($summary->succeeded)->toBe(1);
 });
 
-it('wraps the per-row response seam in the retries', function () {
-    $calls = 0;
+it('retries a per-row call through a Throwable fake entry', function () {
+    $fake = AiGenerator::fakeEach([retryRateLimited(), ['name' => 'A']]);
 
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a']])->onePerCall())
         ->resultsTo(Create::records())
-        ->rowResponseGenerator(function () use (&$calls): array {
-            if (++$calls === 1) {
-                throw retryRateLimited();
-            }
-
-            return ['name' => 'A'];
-        })
         ->runInline(Inline::make()->retries(2));
 
-    expect($calls)->toBe(2)->and($summary->succeeded)->toBe(1);
+    $fake->assertCalledTimes(2);
+    expect($summary->succeeded)->toBe(1);
 });
 
 // ── Queued (sync), through the fake ─────────────────────────────
 
 it('retries a batched call on the worker through a Throwable fake entry', function () {
     config()->set('queue.default', 'sync');
-    $fake = AiGenerateActionFake::fakeEach([
+    $fake = AiGenerator::fakeEach([
         retryRateLimited(),
         ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []],
     ]);
@@ -309,7 +298,7 @@ it('retries a batched call on the worker through a Throwable fake entry', functi
 
 it('fails the batched chunk on the worker once retries are exhausted', function () {
     config()->set('queue.default', 'sync');
-    AiGenerateActionFake::fakeEach([retryRateLimited(), retryRateLimited()]);
+    AiGenerator::fakeEach([retryRateLimited(), retryRateLimited()]);
 
     $run = retryGenerator()->runQueued(Queued::make()->retries(1));
 
@@ -319,7 +308,7 @@ it('fails the batched chunk on the worker once retries are exhausted', function 
 
 it('retries a one-call-per-row call on the worker through a Throwable fake entry', function () {
     config()->set('queue.default', 'sync');
-    $fake = AiGenerateActionFake::fakeEach([retryRateLimited(), ['name' => 'A', 'slug' => 'a']]);
+    $fake = AiGenerator::fakeEach([retryRateLimited(), ['name' => 'A', 'slug' => 'a']]);
 
     $run = AiGenerator::make()
         ->forModel(SeedCategory::class)
@@ -333,7 +322,7 @@ it('retries a one-call-per-row call on the worker through a Throwable fake entry
 
 it('fails a one-call-per-row row on the worker with today\'s reason once retries are exhausted', function () {
     config()->set('queue.default', 'sync');
-    AiGenerateActionFake::fakeEach([retryRateLimited(), retryRateLimited()]);
+    AiGenerator::fakeEach([retryRateLimited(), retryRateLimited()]);
 
     $run = AiGenerator::make()
         ->forModel(SeedCategory::class)
@@ -347,7 +336,7 @@ it('fails a one-call-per-row row on the worker with today\'s reason once retries
 
 it('does not retry an InsufficientCreditsException on the worker', function () {
     config()->set('queue.default', 'sync');
-    $fake = AiGenerateActionFake::fakeEach([
+    $fake = AiGenerator::fakeEach([
         InsufficientCreditsException::forProvider('openai'),
         ['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []],
     ]);
@@ -380,7 +369,7 @@ function retryJob(string $runId, array $overrides = []): ProcessChunkJob
 it('sets the writing marker once after a retried throttled job succeeds, counting its rows once', function () {
     $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
     $job = retryJob($run->id, ['throttlePerMinute' => 10]);
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         retryRateLimited(),
         ['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []],
     ]);

@@ -54,7 +54,7 @@ it('throws a Throwable fakeEach() entry for the from-scratch call', function () 
 
     Livewire::test(GenerateFormComponent::class)
         ->callAction('seedCategoriesCreate')
-        ->assertNotified('boom');
+        ->assertNotified(filament_solaris_trans('notifications.error'));
 
     AiGenerateAction::assertCalledTimes(1);
     expect(SeedCategory::count())->toBe(0);

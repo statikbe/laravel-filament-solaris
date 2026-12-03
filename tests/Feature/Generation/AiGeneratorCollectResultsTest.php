@@ -21,6 +21,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\UuidSubject;
 
@@ -69,6 +70,18 @@ function collectVerdictSchema(): Closure
 /** Echo every batch row back, upper-casing its name, as `name` and `verdict`. */
 function collectEcho(): Closure
 {
+    return fn (array $rows): array => [
+        'records' => array_map(
+            fn (array $row): array => ['_index' => $row['_index'], 'name' => strtoupper($row['name']), 'verdict' => 'ok-'.$row['name']],
+            $rows,
+        ),
+        'failed' => [],
+    ];
+}
+
+/** The same echo as a BatchProcessor response step. */
+function collectBatchEcho(): Closure
+{
     return fn (array $batch): BatchResponse => BatchResponse::fromArray([
         'records' => array_map(
             fn (int $i): array => ['_index' => $i, 'name' => strtoupper($batch[$i]['name']), 'verdict' => 'ok-'.$batch[$i]['name']],
@@ -86,11 +99,12 @@ function collectRows(int $count): array
 
 function handlerCollector(Handle $handle, int $rows = 3, int $perCall = 2): AiGenerator
 {
+    EchoGeneratorFake::using(collectEcho());
+
     return AiGenerator::make()
         ->schema(collectVerdictSchema())
         ->inputRows(Rows::from(collectRows($rows))->perCall($perCall))
-        ->resultsTo($handle)
-        ->responseGenerator(collectEcho());
+        ->resultsTo($handle);
 }
 
 /** @return array<int, SolarisBatchResult> */
@@ -102,11 +116,12 @@ function storedResults(): array
 // ── Write destinations ───────────────────────────────────────────
 
 it('stores the created model as the subject of each row, with run-wide indexes in batched mode', function () {
+    EchoGeneratorFake::using(collectEcho());
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(collectRows(3))->perCall(2))
         ->resultsTo(Create::records()->collectResults())
-        ->responseGenerator(collectEcho())
         ->runInline(Inline::make()->track());
 
     $results = storedResults();
@@ -126,14 +141,15 @@ it('stores the updated model as the subject, indexed by input position whatever 
     $one = SeedCategory::create(['name' => 'old-1']);
     $two = SeedCategory::create(['name' => 'old-2']);
 
+    AiGenerator::fake([
+        'records' => [['id' => $two->id, 'name' => 'new-2'], ['id' => $one->id, 'name' => 'new-1']],
+        'failed' => [],
+    ]);
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(SeedCategory::query()->orderBy('id')->get()))
         ->resultsTo(Update::records()->collectResults())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['id' => $two->id, 'name' => 'new-2'], ['id' => $one->id, 'name' => 'new-1']],
-            'failed' => [],
-        ]))
         ->runInline(Inline::make()->track());
 
     $results = storedResults();
@@ -145,15 +161,16 @@ it('stores the updated model as the subject, indexed by input position whatever 
 });
 
 it('indexes a from-scratch create by the record position in the response', function () {
+    AiGenerator::fake([
+        'records' => [['_index' => 7, 'name' => 'A'], ['_index' => 9, 'name' => 'B']],
+        'failed' => [],
+    ]);
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::generate(2))
         ->resultsTo(Create::records()->collectResults())
         ->prompt('seed')
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 7, 'name' => 'A'], ['_index' => 9, 'name' => 'B']],
-            'failed' => [],
-        ]))
         ->runInline(Inline::make()->track());
 
     expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->subject->name], storedResults()))
@@ -161,12 +178,13 @@ it('indexes a from-scratch create by the record position in the response', funct
 });
 
 it('collects one result per row in one-call-per-row mode', function () {
+    EchoGeneratorFake::using(fn (array $rows): array => ['name' => strtoupper($rows[0]['name'])]);
+
     AiGenerator::make()
         ->prompt('Name it.')
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(collectRows(3))->onePerCall())
         ->resultsTo(Create::records()->collectResults())
-        ->rowResponseGenerator(fn (string $prompt, array $files, mixed $row): array => ['name' => strtoupper($row['name'])])
         ->runInline(Inline::make()->track());
 
     expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->subject->name], storedResults()))
@@ -176,16 +194,17 @@ it('collects one result per row in one-call-per-row mode', function () {
 it('stores no result for a row that failed to write, and keeps results when a hook throws', function () {
     Exceptions::fake();
 
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => null], ['_index' => 2, 'name' => 'C']],
+        'failed' => [],
+    ]);
+
     AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(collectRows(3)))
         ->resultsTo(Create::records()->collectResults()->afterWritten(function (WrittenRecord $record): void {
             throw new RuntimeException('hook broke');
         }))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => null], ['_index' => 2, 'name' => 'C']],
-            'failed' => [],
-        ]))
         ->runInline(Inline::make()->track());
 
     expect(array_map(fn (SolarisBatchResult $r) => [$r->index, $r->subject->name], storedResults()))
@@ -374,11 +393,12 @@ it('collects nothing and never touches the results table when collection is off'
     DB::enableQueryLog();
 
     $handled = handlerCollector(Handle::using(fn (RowResult $row): string => 'x'))->runInline(Inline::make()->track());
+    EchoGeneratorFake::using(collectEcho());
+
     $written = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(collectRows(2)))
         ->resultsTo(Create::records())
-        ->responseGenerator(collectEcho())
         ->runInline(Inline::make()->track());
 
     $touched = collect(DB::getQueryLog())->filter(fn (array $q): bool => str_contains($q['query'], 'solaris_batch_results'));
@@ -399,7 +419,7 @@ it('defaults collection to off on every destination', function () {
 it('puts the chunk results on the outcome for an untracked run, keyed on the per-run prefix', function () {
     $sink = new InMemoryBatchSink;
 
-    (new BatchProcessor('_index', collectEcho(), new HandlerTerminal(Handle::using(fn (RowResult $row): string => $row->key)->collectResults(), 'uuid-1', null, []), $sink))
+    (new BatchProcessor('_index', collectBatchEcho(), new HandlerTerminal(Handle::using(fn (RowResult $row): string => $row->key)->collectResults(), 'uuid-1', null, []), $sink))
         ->process(collectRows(3), 2);
 
     expect(array_map(fn (CollectedResult $r) => [$r->index, $r->key, $r->value], $sink->results()))
@@ -409,7 +429,7 @@ it('puts the chunk results on the outcome for an untracked run, keyed on the per
 it('puts no results on the outcome when the write terminal does not collect', function () {
     $sink = new InMemoryBatchSink;
 
-    (new BatchProcessor('_index', collectEcho(), new RecordWriter(SeedCategory::class, RecordWriter::CREATE), $sink))
+    (new BatchProcessor('_index', collectBatchEcho(), new RecordWriter(SeedCategory::class, RecordWriter::CREATE), $sink))
         ->process(collectRows(2), 2);
 
     expect($sink->succeeded())->toBe(2)

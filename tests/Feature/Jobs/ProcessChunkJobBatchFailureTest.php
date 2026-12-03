@@ -2,19 +2,17 @@
 
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
-use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFakeException;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     RecordingHandler::$received = [];
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         $migration = include $file;
@@ -39,7 +37,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
@@ -48,7 +46,7 @@ afterEach(function () {
 
 it('records a failing last job\'s rows before the run is finalised', function () {
     Event::fake([SolarisBatchCompleted::class]);
-    AiGenerateAction::fakeEach([]);   // exhausted: the AI call throws inside handle()
+    AiGenerator::fake(['records' => 'malformed']);   // an unparseable response throws inside handle()
 
     $generator = AiGenerator::make()
         ->eventSource('batch-fail')
@@ -59,7 +57,7 @@ it('records a failing last job\'s rows before the run is finalised', function ()
 
     try {
         $generator->runQueued(Queued::make()->onCompletion([RecordingHandler::class]));
-    } catch (AiGenerateActionFakeException) {
+    } catch (TypeError) {
         // The sync queue rethrows the job's exception after its batch bookkeeping.
     }
 

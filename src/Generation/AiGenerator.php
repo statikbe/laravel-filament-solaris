@@ -14,8 +14,6 @@ use InvalidArgumentException;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
-use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use LogicException;
 use RuntimeException;
@@ -43,6 +41,8 @@ use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -125,15 +125,6 @@ class AiGenerator
     /** The current run's options; filled at {@see runInline()} / {@see runQueued()} start. */
     protected Inline|Queued|null $runOptions = null;
 
-    /** @var ?Closure(array<int, array<string, mixed>|Model>): BatchResponse */
-    protected ?Closure $responseGeneratorOverride = null;
-
-    /** @var (Closure(string, array<int, File>): array<string, mixed>)|null */
-    protected ?Closure $singleResponseGeneratorOverride = null;
-
-    /** @var (Closure(string, array<int, File>, array<string, mixed>|Model): array<string, mixed>)|null */
-    protected ?Closure $rowResponseGeneratorOverride = null;
-
     public function __construct()
     {
         $this->options = new GenerationOptions;
@@ -143,6 +134,39 @@ class AiGenerator
     public static function make(): static
     {
         return new static;
+    }
+
+    // ── Testing ──────────────────────────────────────────────────
+
+    /**
+     * Answer every AI call of a headless run (inline or on the sync queue) with
+     * the response: the `{records, failed}` envelope for a batched or
+     * from-scratch call, the row's object per row, the object for a single call.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    public static function fake(array $response = []): AiGeneratorFake
+    {
+        return AiGeneratorFake::activate($response);
+    }
+
+    /**
+     * One response per AI call, in order (a retried call takes the next one).
+     * A Throwable entry is thrown for its call, so the real retries run.
+     *
+     * @param  array<int, array<string, mixed>|Throwable>  $responses
+     */
+    public static function fakeEach(array $responses): AiGeneratorFake
+    {
+        return AiGeneratorFake::fakeEach($responses);
+    }
+
+    /**
+     * Every AI call of a headless run fails with an AiException carrying the message.
+     */
+    public static function fakeError(string $message = 'AI service error'): AiGeneratorFake
+    {
+        return AiGeneratorFake::activateError($message);
     }
 
     /**
@@ -372,52 +396,6 @@ class AiGenerator
         }
 
         return SanitizerExecutor::make($this->sanitizer, $this->fieldSanitizers);
-    }
-
-    /**
-     * Override the per-batch "AI call → BatchResponse" step. The internal seam the
-     * Filament action's fake plugs into; headless callers leave it unset to use the
-     * real agent call.
-     *
-     * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generator
-     */
-    public function responseGenerator(Closure $generator): static
-    {
-        $this->responseGeneratorOverride = $generator;
-
-        return $this;
-    }
-
-    /**
-     * Override the single structured call: receives the rendered prompt and the
-     * attachments, returns the structured data. The internal seam the Filament
-     * action's fake plugs into; undocumented, headless callers leave it unset.
-     *
-     * @param  Closure(string, array<int, File>): array<string, mixed>  $generator
-     */
-    public function singleResponseGenerator(Closure $generator): static
-    {
-        $this->singleResponseGeneratorOverride = $generator;
-
-        return $this;
-    }
-
-    /**
-     * Override one call of a one-call-per-row run ({@see SourceRows::onePerCall()}):
-     * receives the rendered prompt, the call's files (run-level ->attachments()
-     * first, then the row's own) and the source row; returns the row's single
-     * structured object. Throw to fail the row (`AI call error: …`). The internal
-     * seam the Filament action's fake plugs into; undocumented, headless callers
-     * leave it unset. The batched {@see responseGenerator()} seam does not apply
-     * to a per-row run.
-     *
-     * @param  Closure(string, array<int, File>, array<string, mixed>|Model): array<string, mixed>  $generator
-     */
-    public function rowResponseGenerator(Closure $generator): static
-    {
-        $this->rowResponseGeneratorOverride = $generator;
-
-        return $this;
     }
 
     // ── Run state, read from the run objects at run time ─────────
@@ -807,7 +785,7 @@ class AiGenerator
             rows: $rows,
             batchSize: $this->perCall(),
             identifierKey: $this->resolveIdentifierKey(),
-            generateResponse: $this->withAiRetries($this->responseGeneratorOverride ?? $this->buildBatchResponseGenerator()),
+            generateResponse: $this->withAiRetries($this->buildBatchResponseGenerator()),
             terminal: $this->buildTerminal($run),
             run: $run,
             completionHandlers: $this->completionHandlers(),
@@ -825,10 +803,6 @@ class AiGenerator
      */
     protected function runEach(PerRowSource $source, iterable $rows): BatchSummary
     {
-        if ($this->responseGeneratorOverride !== null && $this->rowResponseGeneratorOverride === null) {
-            throw new LogicException('AiGenerator: ->responseGenerator() overrides a batched call; a one-call-per-row run uses ->rowResponseGenerator().');
-        }
-
         $run = $this->isTracked()
             ? $this->createTrackedRun(is_countable($rows) ? count($rows) : null)
             : null;
@@ -880,9 +854,8 @@ class AiGenerator
     /**
      * The per-row AI call: the row's prompt (rendered beforehand, outside the
      * failure guard — see {@see BatchProcessor::processEach()}), envelope-free
-     * schema, run-level files then the row's own. Goes through the
-     * {@see rowResponseGenerator()} seam when set, else the real agent (an
-     * AiException propagates and fails the row).
+     * schema, run-level files then the row's own (an AiException propagates
+     * and fails the row).
      *
      * @return Closure(array<string, mixed>|Model, array<int, File>, ?string): array<string, mixed>
      */
@@ -893,10 +866,6 @@ class AiGenerator
         return function (array|Model $row, array $rowFiles, ?string $instruction) use ($schemaResolver): array {
             $instruction = (string) $instruction;
             $files = [...array_values($this->attachments), ...$rowFiles];
-
-            if ($this->rowResponseGeneratorOverride !== null) {
-                return ($this->rowResponseGeneratorOverride)($instruction, $files, $row);
-            }
 
             $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
 
@@ -923,7 +892,7 @@ class AiGenerator
         return (new InlineRunner)->runFromScratch(
             actionName: $this->sourceName,
             identifierKey: $this->resolveIdentifierKey(),
-            generateResponse: $this->withAiRetries($this->responseGeneratorOverride ?? $this->buildFromScratchResponseGenerator()),
+            generateResponse: $this->withAiRetries($this->buildFromScratchResponseGenerator()),
             terminal: $this->buildTerminal($run),
             run: $run,
             completionHandlers: $this->completionHandlers(),
@@ -933,7 +902,7 @@ class AiGenerator
     }
 
     /**
-     * Wrap an AI-call step (the real call or a response seam) in the run's AI-call
+     * Wrap an AI-call step in the run's AI-call
      * retries (spec 55): a retryable failure calls the step again with the same
      * arguments after the backoff; the last failure propagates as before.
      */
@@ -1243,26 +1212,6 @@ class AiGenerator
         $schemaResolver = $this->resolveSingleCallSchemaResolver();
 
         SolarisPromptLogger::logPrompt($prompt, $schemaResolver);
-
-        if ($this->singleResponseGeneratorOverride !== null) {
-            $data = ($this->singleResponseGeneratorOverride)($prompt, $this->attachments);
-            $response = new StructuredAgentResponse(
-                'fake-'.Str::uuid(),
-                $data,
-                (string) json_encode($data),
-                new TextUsage,
-                new Meta,
-            );
-
-            SolarisPromptLogger::logResponse($data);
-
-            return new GenerationResult(
-                data: $this->resolveSanitizers()?->execute($data) ?? $data,
-                usage: $response->usage,
-                conversationId: null,
-                response: $response,
-            );
-        }
 
         $agent = $this->conversational ? new ConversationalSolarisAgent : new SolarisAgent;
         $agent->configure($prompt, [], $schemaResolver);

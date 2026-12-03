@@ -223,7 +223,7 @@ it('logs the prompt once, through the generator, on the real path', function () 
     ]);
 });
 
-it('logs the prompt and response under the fake too', function () {
+it('logs the prompt, agent schema and response under the fake too', function () {
     $lines = routingCapturePromptLog();
     AiFormAction::fake(['summary' => 'Fake S']);
 
@@ -233,12 +233,11 @@ it('logs the prompt and response under the fake too', function () {
 
     expect($messages)->toContain('Filament Solaris — Prompt')
         ->and($messages)->toContain('Filament Solaris — Response')
-        ->and($messages)->not->toContain('Filament Solaris — Agent Schema');
+        ->and($messages)->toContain('Filament Solaris — Agent Schema');
 });
 
 it('keeps the fake attached when a subclass overrides buildPipelineGenerator() without parent::', function () {
     CustomGeneratorAiFormAction::$builds = 0;
-    SolarisAgent::fake()->preventStrayPrompts();
     AiFormAction::fake(['summary' => 'Fake S']);
 
     Livewire::test(CustomGeneratorFormComponent::class)
@@ -248,7 +247,6 @@ it('keeps the fake attached when a subclass overrides buildPipelineGenerator() w
 
     expect(CustomGeneratorAiFormAction::$builds)->toBe(1);
     AiFormAction::assertCalledTimes(1);
-    SolarisAgent::assertNeverPrompted();
 });
 
 it('keeps the action tools on a real refinement turn', function () {

@@ -70,8 +70,9 @@ it('is off by default', function () {
 });
 
 it('ignores the agent class when the single-call seam is set', function () {
+    AiGenerator::fake(['t' => 'seam']);
+
     $result = conversationalGenerator()
-        ->singleResponseGenerator(fn () => ['t' => 'seam'])
         ->runInline();
 
     expect($result->data)->toBe(['t' => 'seam']);

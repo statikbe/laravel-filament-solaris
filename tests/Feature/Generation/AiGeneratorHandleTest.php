@@ -13,8 +13,8 @@ use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingChunkHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingRowHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -62,13 +62,13 @@ function verdictSchema(): Closure
 /** Echo every batch row back as a verdict of its name. */
 function verdictEcho(): Closure
 {
-    return fn (array $batch): BatchResponse => BatchResponse::fromArray([
+    return fn (array $rows): array => [
         'records' => array_map(
-            fn (int $i): array => ['_index' => $i, 'verdict' => 'ok-'.$batch[$i]['name']],
-            array_keys($batch),
+            fn (array $row): array => ['_index' => $row['_index'], 'verdict' => 'ok-'.$row['name']],
+            $rows,
         ),
         'failed' => [],
-    ]);
+    ];
 }
 
 /** @return array<int, array{name: string}> */
@@ -107,13 +107,14 @@ it('hands each row to a per-row closure with a custom schema', function () {
 it('hands each chunk to a bulk closure', function () {
     $chunks = [];
 
+    EchoGeneratorFake::using(verdictEcho());
+
     $summary = AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(3))->perCall(2))
         ->resultsTo(Handle::bulk(function (array $rows) use (&$chunks): void {
             $chunks[] = $rows;
         }))
-        ->responseGenerator(verdictEcho())
         ->runInline();
 
     expect($chunks)->toHaveCount(2)
@@ -125,14 +126,15 @@ it('hands each chunk to a bulk closure', function () {
 });
 
 it('works with forModel and writes nothing', function () {
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']],
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
         ->resultsTo(Handle::using(RecordingRowHandler::class))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect(RecordingRowHandler::$received)->toHaveCount(2)
@@ -145,6 +147,8 @@ it('works with forModel and writes nothing', function () {
 it('reports a per-row handler failure with the run-wide index', function () {
     Exceptions::fake();
 
+    EchoGeneratorFake::using(verdictEcho());
+
     $summary = AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(15))->perCall(10))
@@ -153,7 +157,6 @@ it('reports a per-row handler failure with the run-wide index', function () {
                 throw new RuntimeException('bad row');
             }
         }))
-        ->responseGenerator(verdictEcho())
         ->runInline(Inline::make()->track());
 
     $problem = SolarisBatchProblem::query()->where('type', 'failure')->sole();
@@ -167,6 +170,8 @@ it('reports a per-row handler failure with the run-wide index', function () {
 });
 
 it('fails the whole chunk when a bulk handler throws', function () {
+    EchoGeneratorFake::using(verdictEcho());
+
     $summary = AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(3))->perCall(2))
@@ -175,7 +180,6 @@ it('fails the whole chunk when a bulk handler throws', function () {
                 throw new RuntimeException('chunk down');
             }
         }))
-        ->responseGenerator(verdictEcho())
         ->runInline(Inline::make()->track());
 
     $problems = SolarisBatchProblem::query()->where('type', 'failure')->orderBy('identifier')->get();
@@ -189,16 +193,17 @@ it('fails the whole chunk when a bulk handler throws', function () {
 it('never hands AI-failed rows to the handler', function () {
     $received = [];
 
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'verdict' => 'ok']],
+        'failed' => [['identifier' => '1', 'reason' => 'cannot judge']],
+    ]);
+
     $summary = AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(3)))
         ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
             $received[] = $row->index;
         }))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'verdict' => 'ok']],
-            'failed' => [['identifier' => '1', 'reason' => 'cannot judge']],
-        ]))
         ->runInline();
 
     expect($received)->toBe([0])
@@ -207,15 +212,16 @@ it('never hands AI-failed rows to the handler', function () {
 });
 
 it('hands sanitized output to the handler', function () {
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'verdict' => '<script>x</script><b>fine</b>']],
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->schema(verdictSchema())
         ->sanitize(new StripTagsSanitizer)
         ->inputRows(Rows::from([['name' => 'a']]))
         ->resultsTo(Handle::using(RecordingRowHandler::class))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'verdict' => '<script>x</script><b>fine</b>']],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect(RecordingRowHandler::$received[0]->output['verdict'])->not->toContain('<')
@@ -224,15 +230,16 @@ it('hands sanitized output to the handler', function () {
 });
 
 it('runs a handler on generated rows with source null', function () {
+    AiGenerator::fake([
+        'records' => [['verdict' => 'one'], ['verdict' => 'two']],
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->schema(verdictSchema())
         ->prompt('Invent two.')
         ->inputRows(Rows::generate(2))
         ->resultsTo(Handle::using(RecordingRowHandler::class))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['verdict' => 'one'], ['verdict' => 'two']],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect(RecordingRowHandler::$received)->toHaveCount(2)
@@ -264,11 +271,12 @@ it('generates one row when Handle has no inputRows', function () {
 });
 
 it('uses one uuid key prefix and null runId on an untracked run', function () {
+    EchoGeneratorFake::using(verdictEcho());
+
     AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(3))->perCall(2))
         ->resultsTo(Handle::using(RecordingRowHandler::class))
-        ->responseGenerator(verdictEcho())
         ->runInline();
 
     $keys = array_map(fn (RowResult $r) => $r->key, RecordingRowHandler::$received);
@@ -281,11 +289,12 @@ it('uses one uuid key prefix and null runId on an untracked run', function () {
 });
 
 it('uses the run id for key and runId on a tracked run and persists handler failures', function () {
+    EchoGeneratorFake::using(verdictEcho());
+
     $summary = AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(2)))
         ->resultsTo(Handle::using(ThrowingRowHandler::class))
-        ->responseGenerator(verdictEcho())
         ->runInline(Inline::make()->track());
 
     $run = SolarisBatchRun::find($summary->runId);
@@ -299,11 +308,12 @@ it('uses the run id for key and runId on a tracked run and persists handler fail
 
     RecordingRowHandler::reset();
 
+    EchoGeneratorFake::using(verdictEcho());
+
     $tracked = AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(2)))
         ->resultsTo(Handle::using(RecordingRowHandler::class))
-        ->responseGenerator(verdictEcho())
         ->runInline(Inline::make()->track());
 
     expect(array_map(fn (RowResult $r) => $r->key, RecordingRowHandler::$received))
@@ -313,11 +323,12 @@ it('uses the run id for key and runId on a tracked run and persists handler fail
 });
 
 it('passes Rows userInput to RowResult', function () {
+    EchoGeneratorFake::using(verdictEcho());
+
     AiGenerator::make()
         ->schema(verdictSchema())
         ->inputRows(Rows::from(namedRows(1))->userInput(['strict' => true]))
         ->resultsTo(Handle::using(RecordingRowHandler::class))
-        ->responseGenerator(verdictEcho())
         ->runInline();
 
     expect(RecordingRowHandler::$received[0]->userInput)->toBe(['strict' => true]);

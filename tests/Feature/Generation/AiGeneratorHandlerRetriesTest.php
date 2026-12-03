@@ -12,17 +12,17 @@ use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AgainRetryDecider;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\FlakyRowHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\HandlerNotRetryableException;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingRowHandler;
 
 beforeEach(function () {
     Sleep::fake();
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     FlakyRowHandler::reset();
 
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -40,7 +40,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
     }
@@ -57,22 +57,23 @@ function retryVerdictSchema(): Closure
 /** Echo every batch row back as a verdict of its name. */
 function retryVerdictEcho(): Closure
 {
-    return fn (array $batch): BatchResponse => BatchResponse::fromArray([
+    return fn (array $rows): array => [
         'records' => array_map(
-            fn (int $i): array => ['_index' => $i, 'verdict' => 'ok-'.$batch[$i]['name']],
-            array_keys($batch),
+            fn (array $row): array => ['_index' => $row['_index'], 'verdict' => 'ok-'.$row['name']],
+            $rows,
         ),
         'failed' => [],
-    ]);
+    ];
 }
 
 function handlerRetryGenerator(Handle $handle, int $rows = 1, int $perCall = 10): AiGenerator
 {
+    EchoGeneratorFake::using(retryVerdictEcho());
+
     return AiGenerator::make()
         ->schema(retryVerdictSchema())
         ->inputRows(Rows::from(array_map(fn (int $i): array => ['name' => 'r'.$i], range(0, $rows - 1)))->perCall($perCall))
-        ->resultsTo($handle)
-        ->responseGenerator(retryVerdictEcho());
+        ->resultsTo($handle);
 }
 
 // ── Inline ───────────────────────────────────────────────────────
@@ -183,7 +184,7 @@ it('retries a class row handler on the worker', function () {
     config()->set('queue.default', 'sync');
     FlakyRowHandler::reset(failures: 1);
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'fine']], 'failed' => []],
     ]);
 

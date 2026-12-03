@@ -7,18 +7,17 @@ use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
-use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFakeException;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         $migration = include $file;
         $migration->down();
@@ -36,7 +35,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
@@ -83,7 +82,7 @@ it('runs a throttled job on the sync connection even when the limit is used up',
     $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
     RateLimiter::hit('openai');
 
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
     dispatch(throttleJob(throttledConfig($run->id, 1, 'openai'), 'sync'));
 
     expect(SeedCategory::where('name', 'A')->count())->toBe(1);
@@ -94,7 +93,7 @@ it('runs a throttled job on the deferred connection even when the limit is used 
     $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
     RateLimiter::hit('openai');
 
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
     dispatch(throttleJob(throttledConfig($run->id, 1, 'openai'), 'deferred'));
     app(DeferredCallbackCollection::class)->invoke();
 
@@ -152,9 +151,11 @@ it('re-runs a throttled job that crashed before writing', function () {
     $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 1]);
     $job = throttleJob(throttledConfig($run->id));
 
-    // Attempt 1 dies inside the AI call (exhausted fake queue), before the marker.
-    AiGenerateAction::fakeEach([]);
-    expect(fn () => $job->handle())->toThrow(AiGenerateActionFakeException::class);
+    // Attempt 1 dies before the marker: its cache store is unreachable.
+    $store = config('cache.default');
+    config()->set('cache.default', 'unreachable');
+    expect(fn () => $job->handle())->toThrow(InvalidArgumentException::class, 'Cache store [unreachable] is not defined.');
+    config()->set('cache.default', $store);
     expect(Cache::has('solaris:job:'.$job->markerId().':writing'))->toBeFalse();
 
     // A hard crash (OOM / SIGKILL) records nothing; undo what the caught throw recorded.
@@ -163,7 +164,7 @@ it('re-runs a throttled job that crashed before writing', function () {
     $run->refresh()->update(['failed' => 0]);
 
     // Attempt 2 (same job, same marker id) runs normally.
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
     $job->handle();
 
     expect(SeedCategory::where('name', 'A')->count())->toBe(1)
@@ -177,11 +178,11 @@ it('refuses to re-run a throttled job after writing started', function () {
     $job = throttleJob(throttledConfig($run->id));
     Cache::put('solaris:job:'.$job->markerId().':writing', true, 60);
 
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
 
     expect(fn () => $job->handle())->toThrow(RuntimeException::class, 'Solaris job interrupted after writing started; not re-run to avoid duplicate writes.');
     expect(SeedCategory::count())->toBe(0);
-    AiGenerateActionFake::getInstance()->assertNotCalled();
+    AiGeneratorFake::getInstance()->assertNotCalled();
 });
 
 it('sets no marker and no guard for unthrottled jobs', function () {
@@ -189,7 +190,7 @@ it('sets no marker and no guard for unthrottled jobs', function () {
     $job = throttleJob(throttledConfig($run->id, null));
     Cache::put('solaris:job:'.$job->markerId().':writing', true, 60);
 
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
     $job->handle();
 
     expect(SeedCategory::where('name', 'A')->count())->toBe(1);
@@ -200,7 +201,7 @@ it('sets the marker after the AI call on a one-call-per-row job', function () {
     $config = new BatchRunConfig(...[...get_object_vars(throttledConfig($run->id)), 'onePerCall' => true]);
     $job = throttleJob($config);
 
-    AiGenerateAction::fakeEach([['name' => 'A', 'slug' => 'a']]);
+    AiGenerator::fakeEach([['name' => 'A', 'slug' => 'a']]);
     $job->handle();
 
     expect(SeedCategory::where('name', 'A')->count())->toBe(1)
@@ -232,7 +233,7 @@ it('runs a job restored from a serialize round trip', function () {
         ->and($restored->retryUntil())->toBeNull()
         ->and($restored->maxExceptions)->toBeNull();
 
-    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
+    AiGenerator::fakeEach([['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']], 'failed' => []]]);
     $restored->handle();
 
     expect(SeedCategory::where('name', 'A')->count())->toBe(1)

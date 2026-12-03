@@ -45,8 +45,6 @@ use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFakeException;
 use Throwable;
 
 /**
@@ -294,20 +292,6 @@ class ProcessChunkJob implements ShouldQueue
      */
     private function generate(): BatchResponse
     {
-        if (AiGenerateActionFake::isActive()) {
-            try {
-                $raw = $this->aiRetries()->run(fn (): array => $this->fakeResponse([], $this->rowDescriptors));
-            } catch (AiGenerateActionFakeException $e) {
-                throw $e;
-            } catch (Throwable $e) {
-                throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
-            }
-
-            $this->markWritingStarted();
-
-            return BatchResponse::fromArray($raw);
-        }
-
         $agent = $this->makeAgent();
 
         try {
@@ -337,44 +321,11 @@ class ProcessChunkJob implements ShouldQueue
     {
         $files = [...$this->rehydrateAttachments(), ...$rowFiles];
 
-        if (AiGenerateActionFake::isActive()) {
-            $raw = $this->aiRetries()->run(fn (): array => $this->fakeResponse($files, [$row]));
-
-            $this->markWritingStarted();
-
-            return $raw;
-        }
-
         $agent = $this->makeAgent();
 
         $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files))->toArray();
 
         $this->markWritingStarted();
-
-        return $response;
-    }
-
-    /**
-     * One faked AI call: the next canned response, recorded; a Throwable entry or
-     * a simulated error is thrown.
-     *
-     * @param  array<int, File>  $files
-     * @param  array<int, array<string, mixed>>  $batch
-     * @return array<string, mixed>
-     */
-    private function fakeResponse(array $files, array $batch): array
-    {
-        $fake = AiGenerateActionFake::getInstance();
-        $response = $fake->nextResponse();
-        $fake->recordCall($this->config->actionName, $response instanceof Throwable ? [] : $response, [], $files, $batch);
-
-        if ($response instanceof Throwable) {
-            throw $response;
-        }
-
-        if ($fake->shouldSimulateError()) {
-            throw new \RuntimeException($fake->getErrorMessage());
-        }
 
         return $response;
     }

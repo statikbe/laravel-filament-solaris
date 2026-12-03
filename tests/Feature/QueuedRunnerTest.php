@@ -7,6 +7,7 @@ use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
@@ -57,7 +58,7 @@ afterEach(function () {
 it('processes one chunk: writes successes + persists failures to the run', function () {
     $run = SolarisBatchRun::create(['action_name' => 'importCategories', 'status' => BatchRunStatus::Processing, 'total' => 2]);
 
-    AiGenerateAction::fakeEach([[
+    AiGenerator::fakeEach([[
         'records' => [['_index' => 0, 'name' => 'A', 'slug' => 'a']],
         'failed' => [['identifier' => '1', 'reason' => 'bad row']],
     ]]);

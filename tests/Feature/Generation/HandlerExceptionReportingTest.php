@@ -13,9 +13,9 @@ use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingRowHandler;
 
@@ -25,7 +25,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingRowHandler;
 beforeEach(function () {
     Sleep::fake();
     Exceptions::fake();
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     ThrowingRowHandler::reset();
 
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -50,7 +50,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
@@ -59,17 +59,18 @@ afterEach(function () {
 
 function reportingVerdictGenerator(Handle $handle, int $rows = 3, int $perCall = 10): AiGenerator
 {
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(
+            fn (array $row): array => ['_index' => $row['_index'], 'verdict' => 'ok-'.$row['name']],
+            $rows,
+        ),
+        'failed' => [],
+    ]);
+
     return AiGenerator::make()
         ->schema(fn (JsonSchemaTypeFactory $s): array => ['verdict' => $s->string()->required()])
         ->inputRows(Rows::from(array_map(fn (int $i): array => ['name' => 'r'.$i], range(0, $rows - 1)))->perCall($perCall))
-        ->resultsTo($handle)
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => array_map(
-                fn (int $i): array => ['_index' => $i, 'verdict' => 'ok-'.$batch[$i]['name']],
-                array_keys($batch),
-            ),
-            'failed' => [],
-        ]));
+        ->resultsTo($handle);
 }
 
 // ── Inline ───────────────────────────────────────────────────────
@@ -135,7 +136,7 @@ it('reports only the last error once when every try fails', function () {
 it('reports a failing handler once on the queued worker', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'fine']], 'failed' => []],
     ]);
 
@@ -156,15 +157,16 @@ it('reports a failing handler once on the queued worker', function () {
 // ── Write terminals stay unreported ──────────────────────────────
 
 it('does not report a Create write failure', function () {
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => null]],
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::generate(2))
         ->resultsTo(Create::records())
         ->prompt('Generate categories')
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => null]],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($summary->succeeded)->toBe(1)
@@ -175,14 +177,15 @@ it('does not report a Create write failure', function () {
 it('does not report an Update write failure', function () {
     $one = SeedCategory::create(['name' => 'old-1']);
 
+    AiGenerator::fake([
+        'records' => [['id' => $one->id, 'name' => null]],
+        'failed' => [],
+    ]);
+
     $summary = AiGenerator::make()
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from(SeedCategory::query()->get()))
         ->resultsTo(Update::records())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => [['id' => $one->id, 'name' => null]],
-            'failed' => [],
-        ]))
         ->runInline();
 
     expect($summary->succeeded)->toBe(0)

@@ -2,14 +2,28 @@
 
 namespace Statikbe\FilamentSolaris\Testing;
 
+use Illuminate\Support\Collection;
+use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Enums\Lab;
+use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
 use PHPUnit\Framework\Assert;
+use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 
-class AiFormActionFake
+/**
+ * Fake for {@see AiFormAction} (and subclasses). The pipeline call is answered
+ * through laravel/ai's fake, so the real generator, events and sanitizing run.
+ */
+class AiFormActionFake extends SolarisFake
 {
-    protected static ?self $instance = null;
+    /**
+     * The pipeline call about to be made, set by the action; completed with the
+     * call's attachments and recorded when the call reaches {@see reply()}.
+     *
+     * @var array{name: string, sourceData: array<string, mixed>, prompt: string, provider: Lab|array<int|string, string>|string|null, model: ?string, timeout: ?int, options: GenerationOptions}|null
+     */
+    protected ?array $pendingCall = null;
 
     /**
      * @var array<string, mixed>
@@ -20,11 +34,6 @@ class AiFormActionFake
      * @var array<string, array<string, mixed>>
      */
     protected array $actionResponses = [];
-
-    /**
-     * @var array<int, array{name: string, sourceData: array, prompt: string, provider: Lab|array|string|null, model: ?string, timeout: ?int, options: array{temperature: ?float, max_tokens: ?int, max_steps: ?int, top_p: ?float}, attachments: array<File>}>
-     */
-    protected array $calls = [];
 
     protected ?string $errorMessage = null;
 
@@ -51,10 +60,10 @@ class AiFormActionFake
      */
     public static function activate(array $defaultResponse = []): static
     {
-        static::$instance = new static;
-        static::$instance->defaultResponse = $defaultResponse;
+        $fake = parent::activate();
+        $fake->defaultResponse = $defaultResponse;
 
-        return static::$instance;
+        return $fake;
     }
 
     /**
@@ -62,10 +71,10 @@ class AiFormActionFake
      */
     public static function activateError(string $message = 'AI service error'): static
     {
-        static::$instance = new static;
-        static::$instance->errorMessage = $message;
+        $fake = parent::activate();
+        $fake->errorMessage = $message;
 
-        return static::$instance;
+        return $fake;
     }
 
     /**
@@ -73,10 +82,10 @@ class AiFormActionFake
      */
     public static function activateTimeout(): static
     {
-        static::$instance = new static;
-        static::$instance->simulateTimeout = true;
+        $fake = parent::activate();
+        $fake->simulateTimeout = true;
 
-        return static::$instance;
+        return $fake;
     }
 
     /**
@@ -86,39 +95,77 @@ class AiFormActionFake
      */
     public static function activatePartial(array $response): static
     {
-        static::$instance = new static;
-        static::$instance->defaultResponse = $response;
-        static::$instance->partialMode = true;
+        $fake = parent::activate();
+        $fake->defaultResponse = $response;
+        $fake->partialMode = true;
 
-        return static::$instance;
+        return $fake;
+    }
+
+    public static function callerClass(): string
+    {
+        return AiFormAction::class;
     }
 
     /**
-     * Reset the fake state.
+     * Describe the pipeline call the action is about to make; recorded once the
+     * call reaches the fake.
+     *
+     * @param  array<string, mixed>  $sourceData
+     * @param  Lab|array<int|string, string>|string|null  $provider
      */
-    public static function reset(): void
+    public function expectCall(string $actionName, array $sourceData, string $prompt, Lab|array|string|null $provider, ?string $model, ?int $timeout, GenerationOptions $options): void
     {
-        static::$instance = null;
+        $this->pendingCall = [
+            'name' => $actionName,
+            'sourceData' => $sourceData,
+            'prompt' => $prompt,
+            'provider' => $provider,
+            'model' => $model,
+            'timeout' => $timeout,
+            'options' => $options,
+        ];
     }
 
     /**
-     * Check if the fake is active.
+     * Answer the pipeline call: record it, then throw on a simulated error or
+     * timeout, or return the canned response.
      */
-    public static function isActive(): bool
+    public function reply(string $prompt, Collection $attachments, TextProvider $provider, string $model): mixed
     {
-        return static::$instance !== null;
-    }
+        $call = $this->pendingCall ?? [
+            'name' => static::callerLabel(),
+            'sourceData' => [],
+            'prompt' => $prompt,
+            'provider' => null,
+            'model' => null,
+            'timeout' => null,
+            'options' => new GenerationOptions,
+        ];
+        $this->pendingCall = null;
 
-    /**
-     * Get the current instance.
-     */
-    public static function getInstance(): self
-    {
-        if (static::$instance === null) {
-            static::$instance = new self;
+        $this->recordCall(
+            $call['name'],
+            $call['sourceData'],
+            $call['prompt'],
+            $call['provider'],
+            $call['model'],
+            $call['timeout'],
+            $call['options'],
+            $attachments->values()->all(),
+        );
+
+        $failure = match (true) {
+            $this->shouldSimulateError() => $this->getErrorMessage(),
+            $this->shouldSimulateTimeout() => filament_solaris_trans('notifications.timeout'),
+            default => null,
+        };
+
+        if ($failure !== null) {
+            throw new AiException($failure);
         }
 
-        return static::$instance;
+        return $this->resolve($call['name']) ?? [];
     }
 
     /**
@@ -140,7 +187,7 @@ class AiFormActionFake
      */
     public function recordCall(string $actionName, array $sourceData, string $prompt, Lab|array|string|null $provider = null, ?string $model = null, ?int $timeout = null, ?GenerationOptions $options = null, array $attachments = []): void
     {
-        $this->calls[] = [
+        $this->record([
             'name' => $actionName,
             'sourceData' => $sourceData,
             'prompt' => $prompt,
@@ -149,7 +196,7 @@ class AiFormActionFake
             'timeout' => $timeout,
             'options' => $options ?? new GenerationOptions,
             'attachments' => $attachments,
-        ];
+        ]);
     }
 
     /**

@@ -13,8 +13,8 @@ use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
@@ -51,28 +51,30 @@ function perRowVerdictSchema(): Closure
 }
 
 /**
- * A recording row seam: logs each call's prompt, files and row; answers with $answer($row).
+ * A recording per-row reply for {@see EchoGeneratorFake}: logs each call's
+ * prompt, files and row (the prompt's `## Record`); answers with $answer($row).
  *
- * @param  array<int, array{prompt: string, files: array<int, File>, row: mixed}>  $calls
+ * @param  array<int, array{prompt: string, files: array<int, File>, row: array<string, mixed>}>  $calls
  */
 function recordingRowSeam(array &$calls, Closure $answer): Closure
 {
-    return function (string $prompt, array $files, mixed $row) use (&$calls, $answer): array {
-        $calls[] = ['prompt' => $prompt, 'files' => $files, 'row' => $row];
+    return function (array $rows, string $prompt, array $files) use (&$calls, $answer): array {
+        $calls[] = ['prompt' => $prompt, 'files' => $files, 'row' => $rows[0]];
 
-        return $answer($row);
+        return $answer($rows[0]);
     };
 }
 
 it('makes one call per row for Create', function () {
     $calls = [];
 
+    EchoGeneratorFake::using(recordingRowSeam($calls, fn (array $row): array => ['name' => strtoupper($row['name'])]));
+
     $summary = AiGenerator::make()
         ->prompt('Name it.')
         ->forModel(SeedCategory::class)
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->onePerCall())
         ->resultsTo(Create::records())
-        ->rowResponseGenerator(recordingRowSeam($calls, fn (array $row): array => ['name' => strtoupper($row['name'])]))
         ->runInline();
 
     expect($calls)->toHaveCount(3)
@@ -85,13 +87,14 @@ it('makes one call per row for Update', function () {
     $models = collect(['a', 'b'])->map(fn (string $name) => SeedCategory::create(['name' => $name]));
     $calls = [];
 
+    EchoGeneratorFake::using(recordingRowSeam($calls, fn (array $row): array => ['description' => 'about '.$row['name']]));
+
     $summary = AiGenerator::make()
         ->prompt('Describe it.')
         ->forModel(SeedCategory::class)
         ->only(['description'])
         ->inputRows(Rows::from(SeedCategory::query()->orderBy('id'))->onePerCall())
         ->resultsTo(Update::records())
-        ->rowResponseGenerator(recordingRowSeam($calls, fn (SeedCategory $row): array => ['description' => 'about '.$row->name]))
         ->runInline();
 
     expect($calls)->toHaveCount(2)
@@ -104,6 +107,8 @@ it('makes one call per row for Handle::using', function () {
     $calls = [];
     $received = [];
 
+    EchoGeneratorFake::using(recordingRowSeam($calls, fn (array $row): array => ['verdict' => 'ok-'.$row['name']]));
+
     $summary = AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -111,7 +116,6 @@ it('makes one call per row for Handle::using', function () {
         ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
             $received[] = $row;
         }))
-        ->rowResponseGenerator(recordingRowSeam($calls, fn (array $row): array => ['verdict' => 'ok-'.$row['name']]))
         ->runInline();
 
     expect($calls)->toHaveCount(3)
@@ -126,6 +130,8 @@ it('makes one call per row for Handle::bulk', function () {
     $calls = [];
     $chunks = [];
 
+    EchoGeneratorFake::using(recordingRowSeam($calls, fn (array $row): array => ['verdict' => 'ok-'.$row['name']]));
+
     $summary = AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -133,7 +139,6 @@ it('makes one call per row for Handle::bulk', function () {
         ->resultsTo(Handle::bulk(function (array $rows) use (&$chunks): void {
             $chunks[] = $rows;
         }))
-        ->rowResponseGenerator(recordingRowSeam($calls, fn (array $row): array => ['verdict' => 'ok-'.$row['name']]))
         ->runInline();
 
     expect($calls)->toHaveCount(3)
@@ -149,6 +154,8 @@ it('hands the row files to Handle but not the run-level files', function () {
     $calls = [];
     $received = [];
 
+    EchoGeneratorFake::using(recordingRowSeam($calls, fn (): array => ['verdict' => 'ok']));
+
     AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -159,7 +166,6 @@ it('hands the row files to Handle but not the run-level files', function () {
         ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
             $received[] = $row;
         }))
-        ->rowResponseGenerator(recordingRowSeam($calls, fn (): array => ['verdict' => 'ok']))
         ->runInline();
 
     expect($calls[0]['files'])->toBe([$runFile, $docs['a']])
@@ -189,6 +195,8 @@ it('fails only the row whose attachments throw, with no AI call for it', functio
     $calls = [];
     $received = [];
 
+    EchoGeneratorFake::using(recordingRowSeam($calls, fn (array $row): array => ['verdict' => $row['name']]));
+
     $summary = AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -198,7 +206,6 @@ it('fails only the row whose attachments throw, with no AI call for it', functio
         ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
             $received[] = $row;
         }))
-        ->rowResponseGenerator(recordingRowSeam($calls, fn (array $row): array => ['verdict' => $row['name']]))
         ->runInline();
 
     expect(array_map(fn (array $call) => $call['row']['name'], $calls))->toBe(['a', 'c'])
@@ -210,6 +217,8 @@ it('fails only the row whose attachments throw, with no AI call for it', functio
 it('fails the row whose attachments closure returns something other than files', function () {
     $calls = [];
 
+    EchoGeneratorFake::using(recordingRowSeam($calls, fn (): array => ['verdict' => 'x']));
+
     $summary = AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -217,7 +226,6 @@ it('fails the row whose attachments closure returns something other than files',
             ->onePerCall()
             ->attachments(fn (array $row) => $row['name'] === 'a' ? ['not a file'] : 'nope'))
         ->resultsTo(Handle::using(fn () => null))
-        ->rowResponseGenerator(recordingRowSeam($calls, fn (): array => ['verdict' => 'x']))
         ->runInline(Inline::make()->track());
 
     $reasons = SolarisBatchProblem::query()->where('type', 'failure')->orderBy('identifier')->pluck('reason')->all();
@@ -232,6 +240,10 @@ it('fails the row whose attachments closure returns something other than files',
 it('fails only the row whose AI call errors', function () {
     $received = [];
 
+    EchoGeneratorFake::using(fn (array $rows): array => $rows[0]['name'] === 'b'
+        ? throw new RuntimeException('rate limited')
+        : ['verdict' => $rows[0]['name']]);
+
     $summary = AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -239,9 +251,6 @@ it('fails only the row whose AI call errors', function () {
         ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
             $received[] = $row;
         }))
-        ->rowResponseGenerator(fn (string $prompt, array $files, array $row): array => $row['name'] === 'b'
-            ? throw new RuntimeException('rate limited')
-            : ['verdict' => $row['name']])
         ->runInline();
 
     expect(array_map(fn (RowResult $r) => $r->index, $received))->toBe([0, 2])
@@ -252,6 +261,8 @@ it('fails only the row whose AI call errors', function () {
 it('calls afterChunkWritten and Handle::bulk once per row', function () {
     $chunks = [];
 
+    EchoGeneratorFake::using(fn (array $rows): array => ['name' => $rows[0]['name']]);
+
     AiGenerator::make()
         ->prompt('Name it.')
         ->forModel(SeedCategory::class)
@@ -259,7 +270,6 @@ it('calls afterChunkWritten and Handle::bulk once per row', function () {
         ->resultsTo(Create::records()->afterChunkWritten(function (array $records) use (&$chunks): void {
             $chunks[] = $records;
         }))
-        ->rowResponseGenerator(fn (string $prompt, array $files, array $row): array => ['name' => $row['name']])
         ->runInline();
 
     expect($chunks)->toHaveCount(2)
@@ -270,6 +280,8 @@ it('calls afterChunkWritten and Handle::bulk once per row', function () {
 it('succeeds with an empty fake response', function () {
     $received = [];
 
+    AiGenerator::fake([]);
+
     $summary = AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -277,7 +289,6 @@ it('succeeds with an empty fake response', function () {
         ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
             $received[] = $row;
         }))
-        ->rowResponseGenerator(fn (): array => [])
         ->runInline();
 
     expect($summary->succeeded)->toBe(1)
@@ -305,6 +316,10 @@ it('uses the context columns and no batch instructions in the prompt', function 
 });
 
 it('persists attachments and AI call failures on a tracked run', function () {
+    EchoGeneratorFake::using(fn (array $rows): array => $rows[0]['name'] === 'b'
+        ? throw new RuntimeException('boom')
+        : ['verdict' => 'ok']);
+
     $summary = AiGenerator::make()
         ->prompt('Check.')
         ->schema(perRowVerdictSchema())
@@ -312,9 +327,6 @@ it('persists attachments and AI call failures on a tracked run', function () {
             ->onePerCall()
             ->attachments(fn (array $row) => $row['name'] === 'a' ? throw new RuntimeException('no pdf') : []))
         ->resultsTo(Handle::using(fn () => null))
-        ->rowResponseGenerator(fn (string $prompt, array $files, array $row): array => $row['name'] === 'b'
-            ? throw new RuntimeException('boom')
-            : ['verdict' => 'ok'])
         ->runInline(Inline::make()->track());
 
     $problems = SolarisBatchProblem::query()->where('type', 'failure')->orderBy('identifier')->get();
@@ -325,26 +337,17 @@ it('persists attachments and AI call failures on a tracked run', function () {
         ->and($problems->pluck('reason')->all())->toBe(['attachments error: no pdf', 'AI call error: boom']);
 });
 
-it('rejects the batched response seam on a per-row run', function () {
-    AiGenerator::make()
-        ->prompt('Check.')
-        ->schema(perRowVerdictSchema())
-        ->inputRows(Rows::from([['name' => 'a']])->onePerCall())
-        ->resultsTo(Handle::using(fn () => null))
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray(['records' => [], 'failed' => []]))
-        ->runInline();
-})->throws(LogicException::class, 'rowResponseGenerator');
-
 it('propagates a prompt that throws instead of failing the row', function () {
     $calls = [];
 
     expect(function () use (&$calls): void {
+        EchoGeneratorFake::using(recordingRowSeam($calls, fn (): array => ['verdict' => 'ok']));
+
         AiGenerator::make()
             ->prompt(fn (array $rows): string => $rows[0]['name'] === 'b' ? throw new RuntimeException('bad prompt') : 'Check.')
             ->schema(perRowVerdictSchema())
             ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->onePerCall())
             ->resultsTo(Handle::using(fn () => null))
-            ->rowResponseGenerator(recordingRowSeam($calls, fn (): array => ['verdict' => 'ok']))
             ->runInline(Inline::make()->track());
     })->toThrow(RuntimeException::class, 'bad prompt');
 

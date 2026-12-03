@@ -3,25 +3,25 @@
 namespace Statikbe\FilamentSolaris\Testing;
 
 use Closure;
+use Illuminate\Support\Collection;
+use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Files\File;
 use PHPUnit\Framework\Assert;
+use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
-use Throwable;
+use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithCannedResponses;
 
-class AiGenerateActionFake
+/**
+ * Fake for {@see AiGenerateAction} (and subclasses), inline and on the sync
+ * queue. Answers the action's AI calls through laravel/ai's fake, so the real
+ * prompt building, retries, events and write-back run.
+ *
+ * Each call is recorded with the user input and rows read back from the prompt
+ * (`## User context`, `## Records` / `## Record`) and the call's attachments.
+ */
+class AiGenerateActionFake extends SolarisFake
 {
-    protected static ?self $instance = null;
-
-    /** @var array<string, mixed> */
-    protected array $response = [];
-
-    /** @var array<int, array<string, mixed>|Throwable>|null */
-    protected ?array $responseQueue = null;
-
-    protected ?string $errorMessage = null;
-
-    /** @var array<int, array{name: string, data: array<string, mixed>, userInput: array<string, mixed>, attachments: array<int, File>, batch: array<int, array<string, mixed>>}> */
-    protected array $calls = [];
+    use RepliesWithCannedResponses;
 
     protected bool $handlerCalled = false;
 
@@ -30,77 +30,24 @@ class AiGenerateActionFake
     /** @var array<int, RowResult> */
     protected array $handledRows = [];
 
-    /**
-     * @param  array<string, mixed>  $response
-     */
-    public static function activate(array $response = []): static
+    public static function callerClass(): string
     {
-        static::$instance = new static;
-        static::$instance->response = $response;
-
-        return static::$instance;
+        return AiGenerateAction::class;
     }
 
-    /**
-     * Activate the fake with a queue of responses, one consumed per call.
-     * Throws when exhausted (catches a test bug — too few canned responses).
-     * A Throwable entry is thrown for its call instead of answering — e.g. a
-     * RateLimitedException to exercise AI-call retries.
-     *
-     * @param  array<int, array<string, mixed>|Throwable>  $responses
-     */
-    public static function fakeEach(array $responses): static
+    public function reply(string $prompt, Collection $attachments, TextProvider $provider, string $model): mixed
     {
-        static::$instance = new static;
-        static::$instance->responseQueue = $responses;
+        $response = $this->nextResponseOrFailure();
 
-        return static::$instance;
-    }
+        $this->recordCall(
+            static::callerLabel(),
+            is_array($response) ? $response : [],
+            self::jsonBlock($prompt, 'User context') ?? [],
+            $attachments->values()->all(),
+            self::promptRows($prompt),
+        );
 
-    public static function activateError(string $message = 'AI service error'): static
-    {
-        static::$instance = new static;
-        static::$instance->errorMessage = $message;
-
-        return static::$instance;
-    }
-
-    public static function reset(): void
-    {
-        static::$instance = null;
-    }
-
-    public static function isActive(): bool
-    {
-        return static::$instance !== null;
-    }
-
-    public static function getInstance(): self
-    {
-        if (static::$instance === null) {
-            static::$instance = new self;
-        }
-
-        return static::$instance;
-    }
-
-    /**
-     * The next canned response, or the Throwable fakeEach() entry for this call
-     * (returned, not thrown, so the caller can record the call first).
-     *
-     * @return array<string, mixed>|Throwable
-     */
-    public function nextResponse(): array|Throwable
-    {
-        if ($this->responseQueue === null) {
-            return $this->response;
-        }
-
-        if ($this->responseQueue === []) {
-            throw new AiGenerateActionFakeException('AiGenerateAction fakeEach queue exhausted — provide one canned response per AI call (one per batch in the records loop).');
-        }
-
-        return array_shift($this->responseQueue);
+        return $this->answer($response);
     }
 
     /**
@@ -111,23 +58,48 @@ class AiGenerateActionFake
      */
     public function recordCall(string $actionName, array $data, array $userInput = [], array $attachments = [], array $batch = []): void
     {
-        $this->calls[] = [
+        $this->record([
             'name' => $actionName,
             'data' => $data,
             'userInput' => $userInput,
             'attachments' => $attachments,
             'batch' => $batch,
-        ];
+        ]);
     }
 
-    public function shouldSimulateError(): bool
+    /**
+     * The rows the prompt sends: the `## Records` list of a batched call (with
+     * their identifier), the one `## Record` of a one-call-per-row call, else none.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected static function promptRows(string $prompt): array
     {
-        return $this->errorMessage !== null;
+        $records = self::jsonBlock($prompt, 'Records');
+
+        if ($records !== null) {
+            return array_values($records);
+        }
+
+        $record = self::jsonBlock($prompt, 'Record');
+
+        return $record === null ? [] : [$record];
     }
 
-    public function getErrorMessage(): string
+    /**
+     * The decoded JSON of the prompt's `## {$heading}` block, if any.
+     *
+     * @return array<int|string, mixed>|null
+     */
+    protected static function jsonBlock(string $prompt, string $heading): ?array
     {
-        return $this->errorMessage ?? 'AI service error';
+        if (preg_match('/^## '.preg_quote($heading, '/')."\n```json\n(.*?)\n```/ms", $prompt, $match) !== 1) {
+            return null;
+        }
+
+        $decoded = json_decode($match[1], true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     public function assertCalled(): void

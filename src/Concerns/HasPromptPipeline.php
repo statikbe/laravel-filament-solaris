@@ -10,7 +10,6 @@ use Illuminate\Database\Eloquent\Model;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
-use Laravel\Ai\Files\File;
 use Laravel\Ai\Providers\Tools\ProviderTool;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use LogicException;
@@ -415,24 +414,26 @@ trait HasPromptPipeline
 
         $generator = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput);
 
-        // Attached here, not inside buildPipelineGenerator(), so an override
-        // of that method can never drop the fake.
+        // The call itself reaches the fake through laravel/ai; it records what
+        // the action resolved (the fake only sees the prompt and attachments).
         if ($fakeActive) {
             ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
 
-            $generator->singleResponseGenerator($this->makeFakeSingleResponseGenerator(
+            AiFormActionFake::getInstance()->expectCall(
+                $this->getName(),
                 $sourceData,
+                $prompt,
                 $provider,
                 $model,
                 $this->resolveTimeout(),
                 $this->resolveGenerationOptions(),
-            ));
+            );
         }
 
         try {
             $result = $generator->runInline();
         } catch (AiException $e) {
-            // The generator (or the fake closure) already fired SolarisResponseFailed.
+            // The generator already fired SolarisResponseFailed.
             if ($fakeActive) {
                 Notification::make()
                     ->title($e->getMessage())
@@ -452,7 +453,7 @@ trait HasPromptPipeline
         $this->applyResults($result->data, $factories, [
             'sourceData' => $sourceData,
             'userInput' => $userInput,
-            // The fake seam yields no conversation id; keep the fake's stable one.
+            // A faked call yields no conversation id; keep the fake's stable one.
             'conversationId' => $result->conversationId
                 ?? ($fakeActive && $this->isConversational() ? 'fake-conversation-id' : null),
         ]);
@@ -461,8 +462,8 @@ trait HasPromptPipeline
     /**
      * Build the single-call generator for this pipeline run, configured with
      * the action's own resolved provider, model, timeout and options. Override
-     * to customise the generator; under {@see AiFormActionFake} the fake is
-     * attached by runPipeline() afterwards, so an override needn't handle it.
+     * to customise the generator; under {@see AiFormActionFake} the call is
+     * answered through laravel/ai, so an override needn't handle it.
      *
      * @param  array<string, ComponentFactory>  $factories
      * @param  array<string, mixed>  $sourceData
@@ -495,43 +496,6 @@ trait HasPromptPipeline
         }
 
         return $generator;
-    }
-
-    /**
-     * The fake's single-call closure: record the call, fire the fake event,
-     * then throw on a simulated error/timeout or return the canned response.
-     *
-     * @param  array<string, mixed>  $sourceData
-     * @param  Lab|array<int|string, string>|string|null  $provider
-     * @return Closure(string, array<int, File>): array<string, mixed>
-     */
-    protected function makeFakeSingleResponseGenerator(
-        array $sourceData,
-        Lab|array|string|null $provider,
-        ?string $model,
-        ?int $timeout,
-        GenerationOptions $options,
-    ): Closure {
-        return function (string $prompt, array $attachments) use ($sourceData, $provider, $model, $timeout, $options): array {
-            $fake = AiFormActionFake::getInstance();
-            $fake->recordCall($this->getName(), $sourceData, $prompt, $provider, $model, $timeout, $options, $attachments);
-
-            $failure = match (true) {
-                $fake->shouldSimulateError() => $fake->getErrorMessage(),
-                $fake->shouldSimulateTimeout() => filament_solaris_trans('notifications.timeout'),
-                default => null,
-            };
-
-            if ($failure !== null) {
-                $this->dispatchFakeResponseFailed($failure, $provider, $model);
-
-                throw new AiException($failure);
-            }
-
-            $this->dispatchFakeResponseReceived($provider, $model);
-
-            return $fake->resolve($this->getName()) ?? [];
-        };
     }
 
     /**

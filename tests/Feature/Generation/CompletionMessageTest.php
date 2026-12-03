@@ -12,12 +12,12 @@ use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
-use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
 use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnBatchCompletion;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingRowHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ResultCountCompletionMessage;
@@ -25,7 +25,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingCompletionMessage;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ValueRowHandler;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     RecordingHandler::$received = [];
 
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -45,7 +45,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     RecordingHandler::$received = [];
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
@@ -61,20 +61,21 @@ function messageVerdictSchema(): Closure
 /** An inline run of three rows through a collecting value handler. */
 function messageGenerator(): AiGenerator
 {
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['_index' => $row['_index'], 'verdict' => 'ok-'.$row['name']], $rows),
+        'failed' => [],
+    ]);
+
     return AiGenerator::make()
         ->eventSource('completion-message')
         ->schema(messageVerdictSchema())
         ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']]))
-        ->resultsTo(Handle::using(fn (RowResult $row): array => ['verdict' => $row->output['verdict']])->collectResults())
-        ->responseGenerator(fn (array $batch): BatchResponse => BatchResponse::fromArray([
-            'records' => array_map(fn (int $i): array => ['_index' => $i, 'verdict' => 'ok-'.$batch[$i]['name']], array_keys($batch)),
-            'failed' => [],
-        ]));
+        ->resultsTo(Handle::using(fn (RowResult $row): array => ['verdict' => $row->output['verdict']])->collectResults());
 }
 
 function messageQueuedRun(Queued $options): SolarisBatchRun
 {
-    AiGenerateActionFake::fakeEach([
+    AiGenerator::fakeEach([
         ['records' => [['_index' => 0, 'verdict' => 'x'], ['_index' => 1, 'verdict' => 'y']], 'failed' => []],
     ]);
 

@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Files\File;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
@@ -19,13 +20,13 @@ use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
-use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingRowHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     RecordingRowHandler::reset();
     RecordingHandler::$received = [];
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
@@ -50,7 +51,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    AiGenerateActionFake::reset();
+    AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
         (include $file)->down();
@@ -102,7 +103,7 @@ it('dispatches one job per row', function () {
 it('runs one call per row end-to-end and completes the run', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([['name' => 'A'], ['name' => 'B']]);
+    AiGenerator::fakeEach([['name' => 'A'], ['name' => 'B']]);
 
     $run = AiGenerator::make()
         ->eventSource('q-each-e2e')
@@ -115,8 +116,8 @@ it('runs one call per row end-to-end and completes the run', function () {
         ->and($run->refresh()->status)->toBe(BatchRunStatus::Completed)
         ->and($run->succeeded)->toBe(2);
 
-    AiGenerateActionFake::getInstance()->assertCalledTimes(2);
-    AiGenerateActionFake::getInstance()->assertCalledWithBatch(fn (array $batch) => $batch === [['name' => 'b']]);
+    AiGeneratorFake::getInstance()->assertCalledTimes(2);
+    AiGeneratorFake::getInstance()->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, "## Record\n```json\n{\n    \"name\": \"b\"\n}"));
 });
 
 it('rehydrates the row files on the worker', function () {
@@ -125,7 +126,7 @@ it('rehydrates the row files on the worker', function () {
     $runFile = Document::fromString('rules', 'text/plain');
     $docs = ['a' => Document::fromString('pdf-a', 'application/pdf'), 'b' => Document::fromString('pdf-b', 'application/pdf')];
 
-    AiGenerateActionFake::fakeEach([['verdict' => 'x'], ['verdict' => 'y']]);
+    AiGenerator::fakeEach([['verdict' => 'x'], ['verdict' => 'y']]);
 
     AiGenerator::make()
         ->eventSource('q-each-files')
@@ -146,9 +147,7 @@ it('rehydrates the row files on the worker', function () {
         ->and($toArrays($received[0]->attachments))->toBe($toArrays([$docs['a']]))
         ->and($toArrays($received[1]->attachments))->toBe($toArrays([$docs['b']]));
 
-    AiGenerateActionFake::getInstance()->assertCalledWithAttachments(
-        fn (array $files): bool => $toArrays($files) === $toArrays([$runFile, $docs['b']]),
-    );
+    expect($toArrays(AiGeneratorFake::getInstance()->calls()[1]['attachments']))->toBe($toArrays([$runFile, $docs['b']]));
 });
 
 it('updates each model on the worker without an identifier echo', function () {
@@ -170,7 +169,7 @@ it('updates each model on the worker without an identifier echo', function () {
     expect(array_map(fn (ProcessChunkJob $job) => $job->rowDescriptors, $jobs))
         ->toBe([[['id' => $first->id]], [['id' => $second->id]]]);
 
-    AiGenerateActionFake::fakeEach([['slug' => 'first'], ['slug' => 'second']]);
+    AiGenerator::fakeEach([['slug' => 'first'], ['slug' => 'second']]);
 
     foreach ($jobs as $job) {
         $job->handle();
@@ -333,7 +332,7 @@ it('sends the forModel property map without an envelope to the worker', function
 it('treats an empty response as a valid result on the worker', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([[]]);
+    AiGenerator::fakeEach([[]]);
 
     $run = AiGenerator::make()
         ->eventSource('q-each-empty')
@@ -350,7 +349,7 @@ it('treats an empty response as a valid result on the worker', function () {
 it('fails only the row whose AI call errors on the worker', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::activateError('provider down');
+    AiGenerator::fakeError('provider down');
 
     $run = AiGenerator::make()
         ->eventSource('q-each-error')
@@ -400,7 +399,7 @@ it('aborts before creating a run when a row prompt throws', function () {
 it('counts dispatch-time failures with the worker results on a sync run', function () {
     config()->set('queue.default', 'sync');
 
-    AiGenerateActionFake::fakeEach([['verdict' => 'x'], ['verdict' => 'y']]);
+    AiGenerator::fakeEach([['verdict' => 'x'], ['verdict' => 'y']]);
 
     $run = AiGenerator::make()
         ->eventSource('q-each-mixed')

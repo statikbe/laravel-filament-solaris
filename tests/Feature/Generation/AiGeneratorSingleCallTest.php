@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\Document;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
@@ -19,42 +20,37 @@ function singleCallGenerator(): AiGenerator
     return AiGenerator::make()->prompt('P')->schema(fn ($s) => ['t' => $s->string()]);
 }
 
-it('uses the single-call seam instead of the agent', function () {
-    SolarisAgent::fake()->preventStrayPrompts();
-    $seen = null;
+it('answers a single call through AiGenerator::fake()', function () {
+    $fake = AiGenerator::fake(['t' => 'fake']);
     $file = Document::fromString('x', 'text/plain');
 
     $result = singleCallGenerator()
         ->attachments([$file])
-        ->singleResponseGenerator(function (string $prompt, array $attachments) use (&$seen) {
-            $seen = [$prompt, $attachments];
-
-            return ['t' => 'fake'];
-        })
         ->runInline();
 
     expect($result->data)->toBe(['t' => 'fake'])
-        ->and($seen[0])->toBe('P')
-        ->and($seen[1])->toBe([$file])
         ->and($result->response)->toBeInstanceOf(StructuredAgentResponse::class)
         ->and($result->conversationId)->toBeNull()
         ->and($result->usage->inputTokens ?? 0)->toBe(0);
 
-    SolarisAgent::assertNeverPrompted();
+    $fake->assertCalledTimes(1);
+    $fake->assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->prompt === 'P'
+        && $prompt->attachments->all() === [$file]);
 });
 
-it('propagates an exception thrown by the seam unchanged', function () {
-    singleCallGenerator()
-        ->singleResponseGenerator(fn () => throw new AiException('boom'))
-        ->runInline();
+it('propagates an AiException thrown by the fake unchanged', function () {
+    AiGenerator::fakeEach([new AiException('boom')]);
+
+    singleCallGenerator()->runInline();
 })->throws(AiException::class, 'boom');
 
-it('fires no Solaris response event itself on the seam path', function () {
+it('fires the Solaris response event under the fake, like a real call', function () {
     Event::fake([SolarisResponseReceived::class, SolarisResponseFailed::class]);
+    AiGenerator::fake(['t' => 'x']);
 
-    singleCallGenerator()->singleResponseGenerator(fn () => ['t' => 'x'])->runInline();
+    singleCallGenerator()->runInline();
 
-    Event::assertNotDispatched(SolarisResponseReceived::class);
+    Event::assertDispatchedTimes(SolarisResponseReceived::class, 1);
     Event::assertNotDispatched(SolarisResponseFailed::class);
 });
 
@@ -83,7 +79,7 @@ it('logs prompt, agent schema and response on a real single call', function () {
         ->and($messages['Filament Solaris — Response']['response'])->toBe(['t' => 'hi']);
 });
 
-it('logs prompt and response on the seam path', function () {
+it('logs prompt, agent schema and response under the fake', function () {
     config()->set('filament-solaris.prompt_logging.enabled', true);
     config()->set('filament-solaris.prompt_logging.channel', null);
 
@@ -95,9 +91,11 @@ it('logs prompt and response on the seam path', function () {
         return true;
     });
 
-    singleCallGenerator()->singleResponseGenerator(fn () => ['t' => 'x'])->runInline();
+    AiGenerator::fake(['t' => 'x']);
 
-    expect(array_keys($messages))->toBe(['Filament Solaris — Prompt', 'Filament Solaris — Response'])
+    singleCallGenerator()->runInline();
+
+    expect(array_keys($messages))->toBe(['Filament Solaris — Prompt', 'Filament Solaris — Agent Schema', 'Filament Solaris — Usage', 'Filament Solaris — Response'])
         ->and($messages['Filament Solaris — Response']['response'])->toBe(['t' => 'x']);
 });
 
