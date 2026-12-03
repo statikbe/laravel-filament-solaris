@@ -47,7 +47,7 @@ function captureInvocationIds(): ArrayObject
     return $ids;
 }
 
-// ── AgentCaller (AiGenerator inline + queued worker) ──────────────
+// ── AiCaller (AiGenerator inline + queued worker) ────────────────
 
 it('reports the provider and model actually used after a failover', function () {
     $received = [];
@@ -151,7 +151,7 @@ it('reports the provider, model and invocation id actually used on a refinement 
         ->callAction('generateWithTools')
         ->call('solarisRefinePreview', 'Make it shorter');
 
-    // [0] = initial generation (AgentCaller), [1] = refinement turn (executeAiCall).
+    // [0] = initial generation (AiGenerator), [1] = refinement turn (executeAiCall); both go through AiCaller.
     expect($received)->toHaveCount(2)
         ->and($received[1]->provider)->toBe('anthropic')
         ->and($received[1]->model)->toBe('claude-b')

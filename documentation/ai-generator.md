@@ -595,3 +595,11 @@ Reusing an instance you do not change between runs is fine.
 either one therefore cannot be overridden by the caller: a second `->inputRows()` or
 `->resultsTo()` at the call site throws. Leave per-run rows to the call site and keep only
 the shared parts (prompt, model, sanitizers, and a destination that never varies) in `setUp()`.
+
+## Testing
+
+Fake a headless run with `AiGenerator::fake()`, `fakeEach()` or `fakeError()`. They answer inline runs and runs on
+the `sync` queue, and the real prompt building, retries, sanitizing, writes and events still run. An action's fake
+(`AiGenerateAction::fake()`) does not answer a headless run. A generator given `->eventSource($name, $class)` with a
+Solaris action class counts as that action, so that action's fake answers it. See
+[Testing › AiGenerator](testing.md#aigenerator-headless-runs).

@@ -464,7 +464,7 @@ Read the full threat model and field-by-field guidance in [Security Consideratio
 | [Security Considerations](documentation/security.md) | Threat model, render-layer guidance, sanitization hook |
 | [Configuration](documentation/configuration.md) | All config keys + per-panel plugin |
 | [Architecture](documentation/architecture.md) | Execution pipeline & class-hierarchy diagrams |
-| [Testing](documentation/testing.md) | Fakes & assertions for all three actions |
+| [Testing](documentation/testing.md) | Per-action fakes, `AiGenerator::fake()` and assertions |
 
 ## Versioning
 

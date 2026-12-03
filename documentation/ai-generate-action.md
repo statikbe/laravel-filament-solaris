@@ -443,7 +443,7 @@ The number of rows is unknown until the model answers, so the run's `total` stay
 
 ### Testing
 
-Use `AiGenerateAction::fakeEach([...])` to queue a separate canned response per batch call. In `forModel` mode each entry must be an array with `records` and `failed` keys. The fake throws a `RuntimeException` if the action tries to make more calls than responses were provided.
+Use `AiGenerateAction::fakeEach([...])` to queue a separate canned response per batch call. In `forModel` mode each entry must be an array with `records` and `failed` keys. If the action makes more calls than responses were provided, the extra call fails like a provider error (its rows fail), and the test fails when the fake is reset (use `WithAiGenerateActionFake`).
 
 ```php
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
@@ -792,9 +792,11 @@ AiGenerateAction::assertHandledWith(function (array $rows) {   // forModel mode:
 // AiGenerateAction::assertHandledWith(fn (array $data) => expect($data['taxonomy'])->toHaveCount(2));
 ```
 
-Simulate a provider failure with `AiGenerateAction::fakeError('...')` — the handler does not run and an error notification is shown.
+The handler assertions also work under `Event::fake()`.
 
-The fake dispatches the same `SolarisResponseReceived` event the real action does, so usage-tracking listeners can be exercised in tests without a live provider.
+Simulate a provider failure with `AiGenerateAction::fakeError('...')`: the handler does not run and the generic error notification (`notifications.error`) is shown. The message reaches `SolarisResponseFailed` and the failure reasons, not the notification.
+
+The fake only replaces the provider call, so the real `SolarisResponseReceived` / `SolarisResponseFailed` events fire and usage-tracking listeners can be exercised in tests without a live provider. The fake answers this action's calls only, inline and on the `sync` queue; a headless `AiGenerator` run needs `AiGenerator::fake()`.
 
 See [Testing](testing.md) for the full testing guide.
 
@@ -851,14 +853,15 @@ $polished = AiGenerator::make()
 
 ### Testing
 
-Fake the underlying call with laravel/ai's agent fake:
+Fake the call with `AiGenerator::fake()` (or `fakeEach()` / `fakeError()`):
 
 ```php
-use Statikbe\FilamentSolaris\Agents\SolarisAgent;
+use Laravel\Ai\Prompts\AgentPrompt;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 
-SolarisAgent::fake([
-    ['summary' => 'All good', 'sentiment' => 'positive'],
-]);
+$fake = AiGenerator::fake(['summary' => 'All good', 'sentiment' => 'positive']);
 // ... run code that calls AiGenerator ...
-SolarisAgent::assertPrompted(fn ($prompt) => $prompt->contains('support thread'));
+$fake->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'support thread'));
 ```
+
+See [Testing › AiGenerator](testing.md#aigenerator-headless-runs).

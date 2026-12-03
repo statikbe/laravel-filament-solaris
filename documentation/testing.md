@@ -1,8 +1,51 @@
 # Testing
 
-The package provides a fake system that intercepts AI calls and returns predetermined responses. No API calls are made during tests.
+Every Solaris action has a fake that answers its AI calls with a canned response, and `AiGenerator` has one for headless runs. No API call is made while a fake is active.
 
-## Basic Usage
+The fakes sit on laravel/ai's own fakes (`Agent::fake()`, `Image::fake()`, `Transcription::fake()`). Only the provider call is replaced: prompt building, sanitizing, retries, storage, notifications and the `SolarisResponseReceived` / `SolarisResponseFailed` events all run as in production. A faked test sees what a user sees.
+
+| Fake | Answers | Reset trait |
+|---|---|---|
+| `AiFormAction::fake()` | `AiFormAction` (and subclasses) | `WithAiFormActionFake` |
+| `AiGenerateAction::fake()` | `AiGenerateAction` (and subclasses) | `WithAiGenerateActionFake` |
+| `ImageGenerationAction::fake()` | `ImageGenerationAction` (and subclasses) | `WithImageGenerationActionFake` |
+| `DictationFieldAction::fake()` | `DictationFieldAction` (and subclasses) | `WithDictationFieldActionFake` |
+| `DictationToolbarAction::fake()` | `DictationToolbarAction` (and subclasses) | `WithDictationToolbarActionFake` |
+| `AiGenerator::fake()` | headless `AiGenerator` runs (jobs, commands, listeners) | `WithAiGeneratorFake` |
+
+## How the fakes route calls
+
+**Each fake answers only its own action.** Every AI call knows which class started it: the action, or `AiGenerator` for a headless run. A fake answers the calls of its class and of its subclasses, so `AiFormAction::fake()` also answers your own `class SummarizeAction extends AiFormAction`. Two faked actions in one test each get their own response, and each fake's assertions see only its own calls.
+
+**Stray-call protection.** While any Solaris fake is active, a call from a class that has no fake fails with `No Solaris fake for <class>`. It never reaches a real provider. The failure goes through the real error handling: an action shows its error notification and dispatches `SolarisResponseFailed` (with that message), a headless `runInline()` throws an `AiException`, and a batch run fails the rows. With no Solaris fake active at all there is no protection, so fake every action a test triggers.
+
+A headless `AiGenerator` call (no action) is answered by `AiGenerator::fake()`, not by `AiGenerateAction::fake()`. A generator given an `->eventSource($name, $class)` whose class is a Solaris action counts as that action: its calls go to that action's fake. Any other `eventSource()` class is only an event label, and the calls stay with `AiGenerator::fake()`.
+
+**Don't mix with laravel/ai's fakes.** Don't call `SolarisAgent::fake()`, `ConversationalSolarisAgent::fake()`, `Image::fake()` or `Transcription::fake()` in a test that also uses a Solaris fake:
+
+- Faked *before* a Solaris fake, activating the Solaris fake throws a `LogicException` (`SolarisAgent is already faked directly (SolarisAgent::fake()); don't mix that with Solaris fakes. …`).
+- Faked *after* a Solaris fake, those calls bypass the Solaris fake. Its failing assertions then say which fake was replaced.
+
+Use the action's `fake()` and `assertPrompted()` instead. laravel/ai's fakes on their own (no Solaris fake in the test) still work.
+
+**Queues.** The fakes live in the test process. They answer inline runs and runs on the `sync` queue. Under `Queue::fake()` the jobs don't run, so assert the dispatch instead. A separately running queue worker is a different process and is never faked (the same as laravel/ai's fakes).
+
+## Resetting fakes
+
+Add the reset trait of each fake a test uses. Each trait resets only its own fake after the test:
+
+```php
+use Statikbe\FilamentSolaris\Testing\WithAiFormActionFake;
+use Statikbe\FilamentSolaris\Testing\WithImageGenerationActionFake;
+
+uses(WithAiFormActionFake::class, WithImageGenerationActionFake::class);
+```
+
+The traits are `WithAiFormActionFake`, `WithAiGenerateActionFake`, `WithImageGenerationActionFake`, `WithDictationFieldActionFake`, `WithDictationToolbarActionFake` and `WithAiGeneratorFake`.
+
+The reset also reports a test-setup mistake a fake noticed during the test, by failing the test: a `fakeEach()` queue that ran out, or a prompt-based dictation faked without an AI response. Without the trait such a mistake only shows as a failed call.
+
+## AiFormAction
 
 ```php
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
@@ -10,17 +53,20 @@ use Statikbe\FilamentSolaris\Actions\AiFormAction;
 it('fills the summary field', function () {
     AiFormAction::fake(['summary' => 'A concise summary of the article.']);
 
-    // ... trigger the action via Livewire testing ...
+    Livewire::test(EditArticle::class, ['record' => $article->getKey()])
+        ->fillForm(['title' => 'My Article', 'body' => 'Some text'])
+        ->callAction('generateSummary')
+        ->assertFormSet(['summary' => 'A concise summary of the article.']);
 
     AiFormAction::assertCalled();
 });
 ```
 
+The empty-source check runs under the fake too: when every source field is empty the user gets the "Please fill in …" warning and no call is made. Fill a source field in tests that expect a call.
+
 ### Per-field metadata
 
-When an action uses `->fieldMetadata()`, the model answers every target field with an
-envelope, so the fake response must have the same shape. A plain value counts as a failed
-field.
+When an action uses `->fieldMetadata()`, the model answers every target field with an envelope, so the fake response must have the same shape. A plain value counts as a failed field.
 
 ```php
 AiFormAction::fake([
@@ -29,9 +75,7 @@ AiFormAction::fake([
 ]);
 ```
 
-The presets use the same envelope: `EvidenceMetadata` expects an `evidence` key (a case value
-such as `verbatim`), and `ConfidenceMetadata` a numeric `confidence` between 0 and 1 (plus
-`reasoning` when enabled):
+The presets use the same envelope: `EvidenceMetadata` expects an `evidence` key (a case value such as `verbatim`), and `ConfidenceMetadata` a numeric `confidence` between 0 and 1 (plus `reasoning` when enabled):
 
 ```php
 AiFormAction::fake([
@@ -39,25 +83,100 @@ AiFormAction::fake([
 ]);
 ```
 
-## Simulating Errors
+### Simulating errors
 
 ```php
-// API error
+// The call fails with an AiException carrying the message.
 AiFormAction::fakeError('Service unavailable');
 
-// Timeout
+// The call fails with the timeout text.
 AiFormAction::fakeTimeout();
 
-// Partial failure (null values are treated as failed fields)
+// Partial failure: null values are treated as failed fields.
 AiFormAction::fakePartial([
     'summary' => 'This worked',
-    'category_id' => null,  // this field will fail
+    'category_id' => null,
 ]);
 ```
 
-## Simulating retries
+`fakeError()` and `fakeTimeout()` run the real error path: the user sees the generic error notification (`notifications.error`, "Something went wrong with the AI request. Please try again."), not the message. The message reaches `SolarisResponseFailed` (`$event->exception->getMessage()`) and the logs.
 
-`AiGenerateActionFake::fakeEach()` accepts a `Throwable` as an entry: it is thrown for that call instead of returning a response. Entries are consumed in order and a retry consumes the next one, so you can test a retry setup without a provider:
+### Assertions
+
+```php
+AiFormAction::assertCalled();
+AiFormAction::assertCalledTimes(2);
+AiFormAction::assertNotCalled();
+
+// The last call: source data, prompt, provider, model, timeout, options, attachments.
+AiFormAction::assertCalledWith(function (array $sourceData, string $prompt, $provider, $model, $timeout) {
+    expect($sourceData['title'])->toBe('My Article')
+        ->and($prompt)->toContain('summary')
+        ->and($provider)->toBe('openai')
+        ->and($model)->toBe('gpt-4o')
+        ->and($timeout)->toBe(120);
+});
+```
+
+`fake()` returns the fake. Its `assertPrompted()` checks laravel/ai's `AgentPrompt` for each of this action's calls (and only this action's calls):
+
+```php
+use Laravel\Ai\Prompts\AgentPrompt;
+
+$fake = AiFormAction::fake(['summary' => 'A summary.']);
+
+// ... call the action ...
+
+$fake->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'My Article'));
+```
+
+The same `assertPrompted()` is on every text fake (`AiGenerateAction`, `AiGenerator`, `DictationFieldAction`). `$fake->prompts()` returns all recorded prompts.
+
+### Preview and conversational refinement
+
+Queue the replies to refinement turns with `fakeRefinement()`. Once the queue is empty, further turns get the action's response.
+
+```php
+$fake = AiFormAction::fake(['summary' => 'Initial.'])
+    ->fakeRefinement(['_message' => 'Shortened it.', 'summary' => 'Refined.']);
+
+Livewire::test(EditArticle::class, ['record' => $article->getKey()])
+    ->fillForm(['title' => 'Test', 'body' => 'Content'])
+    ->callAction('generateSummary')
+    ->call('solarisRefinePreview', 'Make it shorter');
+
+$fake->assertCalledTimes(1);   // the first call
+$fake->assertRefined();
+$fake->assertRefinedTimes(1);
+$fake->assertRefinedWith(function (string $message, array $attachments) {
+    expect($message)->toBe('Make it shorter');
+});
+```
+
+Refinement turns run the real conversational agent call: they dispatch the usage events, and `assertPrompted()` sees their prompts. `fakeError()` / `fakeTimeout()` fail them too.
+
+Conversations are stored like in production. Without a signed-in user the preview's `conversationId` is `null`. With a signed-in user, laravel/ai stores the conversation, so the test database needs laravel/ai's `agent_conversations` tables (run its migration).
+
+## AiGenerateAction
+
+```php
+use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+
+AiGenerateAction::fake([
+    'records' => [
+        ['name' => 'Technology', 'slug' => 'technology'],
+        ['name' => 'Science', 'slug' => 'science'],
+    ],
+]);
+```
+
+The response is what the model returns for that call: the `{records, failed}` envelope for a batched or from-scratch call, the row's own object for a one-call-per-row call, and your schema's object for a single call. `AiGenerateAction::fakeEach([...])` gives one response per AI call, in order. `AiGenerateAction::fakeError('...')` fails every call: the handler doesn't run and the user sees the generic error notification. Queued runs of the action on the `sync` queue are answered by the same fake.
+
+The assertions (`assertCalled()`, `assertCalledTimes()`, `assertNotCalled()`, `assertCalledWithBatch()`, `assertCalledWithUserInput()`, `assertCalledWithAttachments()`, `assertHandledWith()`, `assertRowsHandled()`) are described in [AiGenerateAction › Testing](ai-generate-action.md#testing).
+
+### Simulating retries
+
+`fakeEach()` accepts a `Throwable` as an entry: it is thrown for that call instead of returning a response. Entries are consumed in order and a retry consumes the next one, so the real retry code runs without a provider:
 
 ```php
 use Illuminate\Support\Sleep;
@@ -75,98 +194,139 @@ AiGenerateAction::fakeEach([
 Sleep::assertSleptTimes(1);
 ```
 
-Waits use Laravel's `Sleep`, so call `Sleep::fake()` and assert the seconds waited. Retries wrap the fake too, and a non-retryable `Throwable` (such as `InvalidApiKeyException`) fails at once.
+Waits use Laravel's `Sleep`, so call `Sleep::fake()` and assert the seconds waited. A non-retryable `Throwable` (such as `InvalidApiKeyException`) fails at once. Every failed attempt dispatches `SolarisResponseFailed` and the successful one `SolarisResponseReceived`, inline and on the `sync` queue alike. `AiGenerator::fakeEach()` works the same way.
 
-Two behaviours differ between the inline path and the queue worker. The inline fake dispatches `SolarisResponseFailed` for a `Throwable` entry, like a real failed call. The worker's fake branch (a queued run in a test) dispatches no usage events at all.
+When a `fakeEach()` queue runs out, the call fails like a provider error (the row fails, or the error notification is shown), and the test fails when the fake is reset. Use the reset trait.
 
 On a real (non-fake) queued run, the worker looks up the run's user only when a listener for `SolarisResponseReceived` or `SolarisResponseFailed` is registered, to save two queries per job. `Event::fake()` hides listeners, so under `Event::fake()` with no listener registered a worker-dispatched event carries `$event->user === null`. Register a listener before faking (for example `Event::listen(SolarisResponseReceived::class, fn () => null);`), or don't assert on the user.
 
-If you fake laravel/ai's own agent (`Agent::fake()`) instead, note that it does not advance past an entry closure that throws: it repeats that entry forever. Use a sequence closure that counts calls and throws only on the ones you want.
+## AiGenerator (headless runs)
 
-## Assertions
+Fake a generator that runs outside a Filament action with `AiGenerator::fake()`, `fakeEach()` or `fakeError()`. They take the same responses as the `AiGenerateAction` fakes and answer inline runs and runs on the `sync` queue:
 
 ```php
-// Assert the action was called
-AiFormAction::assertCalled();
+use Laravel\Ai\Prompts\AgentPrompt;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Testing\WithAiGeneratorFake;
 
-// Assert it was called N times
-AiFormAction::assertCalledTimes(2);
+uses(WithAiGeneratorFake::class);
 
-// Assert it was never called
-AiFormAction::assertNotCalled();
+it('summarises a support thread', function () {
+    $fake = AiGenerator::fake(['summary' => 'All good', 'sentiment' => 'positive']);
 
-// Inspect source data and prompt
-AiFormAction::assertCalledWith(function (array $sourceData, string $prompt) {
-    expect($sourceData['title'])->toBe('My Article');
-    expect($prompt)->toContain('summary');
-});
+    $result = app(SummariseThread::class)->handle($thread);
 
-// Inspect provider, model, and timeout
-AiFormAction::assertCalledWith(function (array $sourceData, string $prompt, $provider, $model, $timeout) {
-    expect($provider)->toBe('openai');
-    expect($model)->toBe('gpt-4o');
-    expect($timeout)->toBe(120);
+    expect($result->data['sentiment'])->toBe('positive');
+    $fake->assertCalledTimes(1);
+    $fake->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'support thread'));
 });
 ```
 
-## Testing DictationFieldAction
+`AiGenerator::fakeError('...')` makes `runInline()` throw an `AiException` with the message (and fails the rows of a batch run). `$fake->calls()` lists each call's name, user input, rows, prompt, attachments, provider and model.
+
+## ImageGenerationAction
+
+```php
+use Illuminate\Support\Facades\Storage;
+use Laravel\Ai\Prompts\ImagePrompt;
+use Statikbe\FilamentSolaris\Actions\ImageGenerationAction;
+
+it('generates a featured image', function () {
+    Storage::fake('public');
+    ImageGenerationAction::fake();
+
+    $path = Livewire::test(EditArticle::class, ['record' => $article->getKey()])
+        ->callAction('generateImage')
+        ->get('data.featured_image');
+
+    Storage::disk('public')->assertExists($path);
+
+    ImageGenerationAction::assertGenerated(fn (ImagePrompt $prompt): bool => str_contains($prompt->prompt, 'product photo')
+        && $prompt->size === '3:2');
+});
+```
+
+The fake answers with a small PNG, and the real code stores it like a generated image: in the action's `->directory()` on its `->disk()`, with a random filename. Read the path from the field rather than expecting a fixed one. A `FileUpload` target gets the PNG as a Livewire temporary upload, and a preview holds the PNG until Accept stores it.
+
+Fake the disk with `Storage::fake()`. If the test didn't, the fake fakes the action's disk itself before the image is stored, so a faked image never reaches a real disk. A disk the test already faked is left as it is, with its files.
+
+```php
+ImageGenerationAction::assertCalled();
+ImageGenerationAction::assertCalledTimes(1);
+ImageGenerationAction::assertNotCalled();
+
+// The last call: prompt, size, quality, provider, model, timeout, disk, directory, attachments.
+ImageGenerationAction::assertCalledWith(function (string $prompt, ?string $size, ?string $quality, $provider, ?string $model) {
+    expect($prompt)->toContain('product photo')
+        ->and($size)->toBe('3:2')
+        ->and($quality)->toBe('high')
+        ->and($provider)->toBe('openai');
+});
+```
+
+`assertGenerated()` checks laravel/ai's `ImagePrompt` of every generation the action made, refinement turns included. Refinement turns of the preview are recorded as refinements, not calls: use `assertRefined()`, `assertRefinedTimes()` and `assertRefinedWith(fn (string $message, array $attachments) => ...)` on the fake that `fake()` returns.
+
+## DictationFieldAction
 
 ```php
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 
-// Fake pure transcription
+// Transcription only
 DictationFieldAction::fake('This is the transcribed text.');
 
-// Fake transcription + AI processing
+// Transcription, then the action's prompt on the transcript
 DictationFieldAction::fake('Meeting notes about deadlines.', aiResponse: [
     'summary' => 'Discussion about project deadlines.',
     'category_id' => 'meetings',
 ]);
 
-// Assertions
+Livewire::test(EditMeeting::class)
+    ->callFormComponentAction('body', 'dictateBody')
+    ->assertFormSet(['body' => 'This is the transcribed text.']);
+
 DictationFieldAction::assertCalled();
 DictationFieldAction::assertTranscribed();
 DictationFieldAction::assertTranscribedWith(function (string $transcript) {
-    expect($transcript)->toContain('meeting');
+    expect($transcript)->toContain('transcribed');
+});
+
+// The AI call on the transcript: the same arguments as AiFormAction::assertCalledWith().
+DictationFieldAction::assertProcessedWith(function (array $sourceData, string $prompt) {
+    expect($sourceData)->toBe(['transcription' => 'Meeting notes about deadlines.']);
 });
 ```
 
-## Testing ImageGenerationAction
+The real dictation path runs: the action reads the recording, sends it to laravel/ai's transcription fake and writes the canned transcript.
+
+- **Recording.** A test has no browser recorder, so while a dictation fake is active the dictation modal starts with a small fake recording. To use your own, mount the action and set the upload field before calling it:
+
+  ```php
+  Livewire::test(EditMeeting::class)
+      ->mountFormComponentAction('body', 'dictateBody')
+      ->set('mountedActions.0.data.'.DictationFieldAction::AUDIO_FIELD, [(string) Str::uuid() => $uploadedFile])
+      ->callMountedAction();
+  ```
+
+- **Empty transcript.** `fake()` without a transcript (or `fake('')`) gets the real "No speech detected in the recording." warning, and nothing is written.
+- **Prompt on the transcript.** When the action sends the transcript through a prompt (`->prompt()` or a preset), pass `$aiResponse`. Without it the call fails, and `WithDictationFieldActionFake` fails the test with a hint to pass one.
+- **Own fake.** The AI call on the transcript is answered by the dictation fake itself, never by `AiFormAction::fake()`. Assert it with `assertProcessedWith()`; `AiFormAction`'s assertions don't see it.
+
+## DictationToolbarAction
+
+The RichEditor toolbar's dictation button has its own fake. It works like `DictationFieldAction::fake()` without the AI response: the fake recording, the real transcription path and the empty-transcript warning apply.
 
 ```php
-use Statikbe\FilamentSolaris\Actions\ImageGenerationAction;
+use Statikbe\FilamentSolaris\Actions\DictationToolbarAction;
 
-// Fake image generation with a predetermined stored path
-ImageGenerationAction::fake('ai-images/fake-image.png');
+DictationToolbarAction::fake('Dictated text.');
 
-// ... trigger the action via Livewire testing ...
+// … trigger the Livewire action …
 
-// Assertions
-ImageGenerationAction::assertCalled();
-ImageGenerationAction::assertCalledTimes(1);
-ImageGenerationAction::assertNotCalled();
-
-// Inspect prompt, size, quality, provider, model
-ImageGenerationAction::assertCalledWith(function (string $prompt, ?string $size, ?string $quality, $provider, ?string $model) {
-    expect($prompt)->toContain('product photo');
-    expect($size)->toBe('3:2');
-    expect($quality)->toBe('high');
-    expect($provider)->toBe('openai');
-});
+DictationToolbarAction::assertTranscribed();
+DictationToolbarAction::assertTranscribedWith(fn (string $t) => expect($t)->toContain('Dictated'));
+DictationToolbarAction::assertCalledTimes(1);
 ```
 
-## Auto-Reset Trait
+## Usage events under the fakes
 
-Use `WithAiFormActionFake` to automatically reset all fakes after each test:
-
-```php
-use Statikbe\FilamentSolaris\Testing\WithAiFormActionFake;
-
-class MyTest extends TestCase
-{
-    use WithAiFormActionFake;
-
-    // AiFormActionFake, DictationFieldActionFake, and ImageGenerationActionFake
-    // are all reset automatically after each test
-}
-```
+All fakes dispatch the real `SolarisResponseReceived` / `SolarisResponseFailed` events, so you can test your usage listeners without a provider. The usage comes from laravel/ai's fakes (zero tokens). See [Usage tracking](usage-tracking.md).

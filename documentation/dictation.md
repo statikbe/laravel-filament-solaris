@@ -87,7 +87,7 @@ Package-wide defaults can be set in the config (`default_transcription_provider`
 
 ### Testing
 
-See [Testing documentation](testing.md#testing-dictationfieldaction).
+See [Testing documentation](testing.md#dictationfieldaction).
 
 ## Toolbar button (`DictationRichEditorPlugin`)
 
@@ -168,7 +168,7 @@ RichEditor::make('slug')
 
 ### Testing
 
-Use `DictationToolbarAction::fake()` to stub the toolbar action in tests:
+Use `DictationToolbarAction::fake()` to answer the toolbar action's transcription in tests. The real dictation path runs: while the fake is active the modal starts with a fake recording, and an empty transcript shows the real "No speech detected" warning. See [Testing](testing.md#dictationtoolbaraction).
 
 ```php
 use Statikbe\FilamentSolaris\Actions\DictationToolbarAction;

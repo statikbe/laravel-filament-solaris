@@ -7,9 +7,9 @@ Every Solaris AI call dispatches one of two events you can listen to for meterin
 - **`Statikbe\FilamentSolaris\Events\SolarisResponseReceived`** — fired after each successful call (text, image, or transcription). Carries the laravel/ai `Usage` object (prompt/completion/cache/reasoning token counts) plus Solaris-specific context: action name, action class, provider/model, call duration, the authenticated user (if any), the Livewire component that owns the form, and laravel/ai's `invocationId`.
 - **`Statikbe\FilamentSolaris\Events\SolarisResponseFailed`** — fired when an `AiException` is caught (rate limit, provider outage, configuration error). Same shape, but carries the exception instead of usage, and no `invocationId`.
 
-**Provider and model.** On `SolarisResponseReceived`, `provider` and `model` are the ones the response says were used (laravel/ai's `$response->meta`), so after a failover they name the fallback provider that answered, as a string. They fall back to the requested values (which may be a provider list, a `Lab` enum or `null`) only when the response does not name them, as with the Solaris fakes. `SolarisResponseFailed` has no response, so it always carries the requested values.
+**Provider and model.** On `SolarisResponseReceived`, `provider` and `model` are the ones the response says were used (laravel/ai's `$response->meta`), so after a failover they name the fallback provider that answered, as a string. They fall back to the requested values (which may be a provider list, a `Lab` enum or `null`) only when the response does not name them. `SolarisResponseFailed` has no response, so it always carries the requested values.
 
-**`invocationId`.** `SolarisResponseReceived::$invocationId` is laravel/ai's id for the agent call (the same id as on laravel/ai's own `AgentPrompted` event), so you can join the two. It is `null` for image and transcription calls and under the Solaris fakes.
+**`invocationId`.** `SolarisResponseReceived::$invocationId` is laravel/ai's id for the agent call (the same id as on laravel/ai's own `AgentPrompted` event), so you can join the two. It is `null` for image and transcription calls.
 
 Solaris does **not** persist anything — apps decide what to do with the data. A typical listener:
 
@@ -46,9 +46,11 @@ class TrackAiUsage
 }
 ```
 
-Register it in `EventServiceProvider` the usual Laravel way. The event also fires from the Solaris fakes (`AiFormAction::fake()`, `ImageGenerationAction::fake()`, `DictationFieldAction::fake()`) so you can test your listener without hitting a real provider — the fake dispatches with a zero-token `Usage`.
+Register it in `EventServiceProvider` the usual Laravel way. The events also fire under every Solaris fake (`AiFormAction::fake()`, `AiGenerateAction::fake()`, `AiGenerator::fake()`, `ImageGenerationAction::fake()`, the dictation fakes), so you can test your listener without hitting a real provider. The fakes only replace the provider call, so the events come from the real path, with laravel/ai's zero-token usage (`TextUsage`, `ImageUsage` or `TranscriptionUsage`). See [Testing](testing.md).
 
-**Queued runs and retries.** Queued batch runs dispatch both events from the worker too (`SolarisResponseReceived` per successful call, `SolarisResponseFailed` per failed one). There the action name and class come from the run's config, the user is the one stored on the run row (`null` when there is none), and `livewireComponent` is `null`. With [retries](ai-generator.md#retries) enabled, every failed attempt dispatches `SolarisResponseFailed` and the successful one `SolarisResponseReceived`, so a listener sees each attempt. The worker's action fake dispatches no events; the inline fake dispatches `SolarisResponseFailed` for `Throwable` entries ([Testing](testing.md#simulating-retries)).
+To act on every AI call, listen to these events. (The protected `SolarisAction::dispatchResponseReceived()` / `dispatchResponseFailed()` hooks are gone.)
+
+**Queued runs and retries.** Queued batch runs dispatch both events from the worker too (`SolarisResponseReceived` per successful call, `SolarisResponseFailed` per failed one). There the action name and class come from the run's config, the user is the one stored on the run row (`null` when there is none), and `livewireComponent` is `null`. With [retries](ai-generator.md#retries) enabled, every failed attempt dispatches `SolarisResponseFailed` and the successful one `SolarisResponseReceived`, so a listener sees each attempt. Under the fakes the worker dispatches them too, so a `Throwable` entry in `fakeEach()` dispatches `SolarisResponseFailed`, inline and on the `sync` queue ([Testing](testing.md#simulating-retries)).
 
 **What the event deliberately does NOT carry:** the prompt text, the source field values, or the AI response. These can be large, may contain PII, and would bloat any listener's storage. Use `SolarisPromptLogger` (gate it on `prompt_logging_enabled`) if you need that level of detail for development.
 

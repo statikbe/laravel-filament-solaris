@@ -1,6 +1,6 @@
 # 58 — Fakes on laravel/ai's fakes
 
-> **Status:** Design approved (2026-12-03), not implemented.
+> **Status:** Implemented (2026-12-03), branch `feature/fakes`. See *Deviations / implementation notes* at the end.
 >
 > **Date:** 2026-12-03.
 > **Context:** After [57](57-cleanup.md). From the laravel/ai reuse audit (installed v1.4.2). Next:
@@ -84,3 +84,62 @@ queue and `Queue::fake()`, not a separately running worker (same as laravel/ai).
 
 - Spec 39 (conversational / preview).
 - Rewriting app tests beyond the removed seams.
+
+## Deviations / implementation notes
+
+- **Call context instead of an agent property.** laravel/ai's fake reply closure gets the prompt, attachments,
+  provider and model, not the agent, so "each agent carries the class that started the call" (Under the hood 1)
+  became a call context: `Support\AiCallContext` holds the calling class and an `AiCallDescriptor` (name, user
+  input, rows, source data, prompt, provider, model, timeout, options, refinement flag, image disk/directory)
+  around the provider call only. Production sets it on every call, faked or not; the fakes read it. The worker
+  sets it from `BatchRunConfig::actionClass`. `AiCaller::callerFor()` maps an event-source class that is a
+  `SolarisAction` to that action, anything else to `AiGenerator`.
+- **Shared helper.** `Support\Batch\AgentCaller` became `Support\AiCaller`, used by `SolarisAction::executeAiCall()`
+  (new optional `$descriptor`), `AiGenerator` and `ProcessChunkJob`. `SolarisAction::dispatchResponseReceived()` /
+  `dispatchResponseFailed()` and the `dispatchFake*` helpers were removed (one event path). A throwing usage
+  listener on the action path is now reported and swallowed.
+- **One registration per caller.** `FakeRouter::register()` routes a caller's text, image and transcription calls
+  to the same `SolarisFake` (`reply()` / `replyToImage()` / `replyToTranscription()`), instead of separate
+  registrations per kind.
+- **laravel/ai internals.** The router reads the last recorded `AgentPrompt` (for a caller-scoped
+  `assertPrompted()`) and un-installs its gateways through `Closure::bind` into `AiManager`'s protected state;
+  laravel/ai has no getter or un-fake API. Every access is guarded with `property_exists` and throws a
+  `LogicException` when laravel/ai renames them.
+- **Mixing refused.** Activating a Solaris fake on top of an app's `SolarisAgent::fake()` /
+  `ConversationalSolarisAgent::fake()` / `Image::fake()` / `Transcription::fake()` throws a `LogicException`;
+  replacing one after activation adds a hint to the Solaris assertions' failure messages.
+- **Router state** lives in the application container, like laravel/ai's fakes; `tests/TestCase.php` resets it in
+  `tearDown()`. A test-setup mistake a fake noticed (an exhausted `fakeEach()` queue, a prompt-based dictation
+  without `$aiResponse`) fails the test on reset (`SolarisFake::misuse()`), since the call itself fails through
+  the real error path.
+- **Handler assertions.** `assertHandledWith()` / `assertRowsHandled()` read handler calls through
+  `Support\HandlerInvocations`, an unconditional no-op hook the router observes while a fake is active (a Laravel
+  event would be swallowed by `Event::fake()`).
+- **Dictation.** `Testing\FakeRecording` gives the dictation modal's upload a fake recording while a dictation fake
+  is active (test-side `FileUpload::configureUsing()`), so the real transcription path runs. The AI call on the
+  transcript is answered by `DictationFieldActionFake` itself (new `assertProcessedWith()`), not by an
+  `AiFormAction` fake.
+- **Image storage.** The image fake returns a 1×1 PNG that the real code stores (random filename), so
+  `fake($storedPath)` lost its path and `getStoredPath()` was removed (Under the hood 3 kept the path). The fake
+  fakes the action's disk when the test didn't (`Storage::fake()`), leaving a disk the test faked alone.
+  `FileUploadFactory` now uses Livewire's `FileUploadConfiguration::storage()`.
+
+Rulings during implementation (ledger):
+
+- Keep the `Closure::bind` access to `AiManager`, guarded.
+- Drop `dispatchResponseReceived()` / `dispatchResponseFailed()` rather than routing `AiCaller` through them.
+- Fakes read a generic call descriptor set by production, instead of parsing the prompt text or production
+  announcing calls to the fake.
+- Fake errors (`fakeError()`, `fakeTimeout()`, `Throwable` entries) show the real generic error notification
+  (provisional, for Sten to confirm).
+- The public static test API (`Action::fake()` / `assert*()`) stays on the action classes; "no fake references in
+  `src/`" applies to production paths.
+- The empty-source-field check on `AiFormAction` runs under the fake (Sten may override).
+- The image fake stores through the real storage path; `$storedPath` dropped (provisional, for Sten to confirm);
+  the fake auto-fakes the action's disk.
+- `DictationFieldAction`'s AI cleanup stays on its own fake (`assertProcessedWith()`); `fake()` keeps `''` as the
+  default transcript (shows the real empty warning).
+
+Deferred minors: `SolarisFake::failureMessage()` computes the hint eagerly; a non-array `records` entry makes
+`BatchResponse::fromArray` crash the job instead of failing the chunk (pre-existing); `HandlerInvocations` could be
+marked `@internal`; class-string row/chunk handlers run in-process are not recorded by `assertHandledWith()`.

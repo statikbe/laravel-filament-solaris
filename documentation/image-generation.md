@@ -128,4 +128,4 @@ Multiple references work too — bind a `->multiple()` FileUpload, or supply an 
 
 ## Testing
 
-See [Testing documentation](testing.md#testing-imagegenerationaction).
+See [Testing documentation](testing.md#imagegenerationaction).
