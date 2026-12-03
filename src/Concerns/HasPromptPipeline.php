@@ -3,7 +3,6 @@
 namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
-use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
@@ -26,6 +25,7 @@ use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Prompts\ViewPromptBuilder;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\FactorySchema;
 use Statikbe\FilamentSolaris\Support\FilamentCompat;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
@@ -33,7 +33,6 @@ use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\PreviewSelection;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
-use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 
 /**
  * Text-generation pipeline plumbing for Solaris actions.
@@ -410,8 +409,6 @@ trait HasPromptPipeline
     {
         [$prompt, $factories] = $this->buildPrompt($sourceData, $userInput);
 
-        $fakeActive = AiFormActionFake::isActive();
-
         // Set here, not inside buildPipelineGenerator(), so an override of that
         // method still carries the source data with the call.
         $generator = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput)
@@ -421,14 +418,7 @@ trait HasPromptPipeline
             $result = $generator->runInline();
         } catch (AiException $e) {
             // The generator already fired SolarisResponseFailed.
-            if ($fakeActive) {
-                Notification::make()
-                    ->title($e->getMessage())
-                    ->danger()
-                    ->send();
-            } else {
-                SolarisNotification::sendAiErrorNotification($e);
-            }
+            SolarisNotification::sendAiErrorNotification($e);
 
             return;
         }
@@ -440,17 +430,15 @@ trait HasPromptPipeline
         $this->applyResults($result->data, $factories, [
             'sourceData' => $sourceData,
             'userInput' => $userInput,
-            // A faked call yields no conversation id; keep the fake's stable one.
-            'conversationId' => $result->conversationId
-                ?? ($fakeActive && $this->isConversational() ? 'fake-conversation-id' : null),
+            'conversationId' => $result->conversationId,
         ]);
     }
 
     /**
      * Build the single-call generator for this pipeline run, configured with
      * the action's own resolved provider, model, timeout and options. Override
-     * to customise the generator; under {@see AiFormActionFake} the call is
-     * answered through laravel/ai, so an override needn't handle it.
+     * to customise the generator; the test fakes answer the call through
+     * laravel/ai, so an override needn't handle them.
      *
      * @param  array<string, ComponentFactory>  $factories
      * @param  array<string, mixed>  $sourceData
@@ -847,17 +835,12 @@ trait HasPromptPipeline
         ];
         $livewire->solarisPreviewData = $previewData;
 
-        if (AiFormActionFake::isActive()) {
-            $this->runFakeRefinement($message, $previewData, $turnAttachments);
-
-            return;
-        }
-
         $this->runRefinement($message, $previewData, $turnAttachments);
     }
 
     /**
-     * Run a real refinement call against the AI.
+     * Run a refinement turn: one conversational call continuing the preview's
+     * conversation (the test fakes answer it through laravel/ai).
      *
      * @param  array<string, mixed>  $previewData
      * @param  array<string, mixed>  $turnAttachments
@@ -877,7 +860,8 @@ trait HasPromptPipeline
         $user = auth()->user();
 
         if ($user !== null) {
-            $agent->continue($previewData['conversationId'], $user);
+            // No id when the first call ran without a user: start one instead.
+            $agent->continueOrStart($previewData['conversationId'] ?? null, $user);
         }
 
         SolarisPromptLogger::logAgentSchema($agent);
@@ -891,6 +875,17 @@ trait HasPromptPipeline
             fn () => $agent->prompt($message, $attachments, ...array_values($callParams)),
             $callParams['provider'],
             $callParams['model'],
+            descriptor: new AiCallDescriptor(
+                name: $this->getName(),
+                userInput: $userInput,
+                sourceData: $sourceData,
+                prompt: $message,
+                provider: $callParams['provider'],
+                model: $callParams['model'],
+                timeout: $callParams['timeout'],
+                options: $this->resolveGenerationOptions(),
+                refinement: true,
+            ),
         );
 
         if ($response === null) {
@@ -901,25 +896,6 @@ trait HasPromptPipeline
 
         SolarisPromptLogger::logResponse($aiResponse, $previewData['conversationId']);
 
-        $result = $this->transformResponse($aiResponse, $factories);
-        $this->updatePreviewData($result, $factories, $aiResponse);
-    }
-
-    /**
-     * Run a fake refinement call for testing.
-     *
-     * @param  array<string, mixed>  $previewData
-     * @param  array<string, mixed>  $turnAttachments
-     */
-    protected function runFakeRefinement(string $message, array $previewData, array $turnAttachments = []): void
-    {
-        $fake = AiFormActionFake::getInstance();
-        $attachments = $this->resolveAttachmentsForTurn($previewData['userInput'] ?? [], $turnAttachments);
-        $fake->recordRefinementCall($this->getName(), $message, $attachments);
-
-        $aiResponse = $fake->resolveRefinement($this->getName()) ?? [];
-
-        $factories = $this->resolveTargetFactories();
         $result = $this->transformResponse($aiResponse, $factories);
         $this->updatePreviewData($result, $factories, $aiResponse);
     }

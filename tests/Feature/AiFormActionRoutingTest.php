@@ -92,30 +92,32 @@ it('fires SolarisResponseReceived exactly once under the fake', function () {
     Event::assertNotDispatched(SolarisResponseFailed::class);
 });
 
-it('fires SolarisResponseFailed exactly once under fakeError and shows the fake message', function () {
+it('fires SolarisResponseFailed exactly once under fakeError and shows the real error notification', function () {
     Event::fake([SolarisResponseReceived::class, SolarisResponseFailed::class]);
     AiFormAction::fakeError('Nope');
 
     Livewire::test(PreviewFormComponent::class)
         ->fillForm(['title' => 'T', 'body' => 'B'])
         ->callAction('generateDirect')
-        ->assertNotified('Nope')
+        ->assertNotified(filament_solaris_trans('notifications.error'))
         ->assertFormSet(['summary' => '']);
 
     Event::assertDispatchedTimes(SolarisResponseFailed::class, 1);
+    Event::assertDispatched(SolarisResponseFailed::class, fn (SolarisResponseFailed $e): bool => $e->exception->getMessage() === 'Nope');
     Event::assertNotDispatched(SolarisResponseReceived::class);
 });
 
-it('shows the timeout text under fakeTimeout', function () {
+it('fails the call with the timeout text under fakeTimeout, through the real error notification', function () {
     Event::fake([SolarisResponseFailed::class]);
     AiFormAction::fakeTimeout();
 
     Livewire::test(PreviewFormComponent::class)
         ->fillForm(['title' => 'T', 'body' => 'B'])
         ->callAction('generateDirect')
-        ->assertNotified(filament_solaris_trans('notifications.timeout'));
+        ->assertNotified(filament_solaris_trans('notifications.error'));
 
     Event::assertDispatchedTimes(SolarisResponseFailed::class, 1);
+    Event::assertDispatched(SolarisResponseFailed::class, fn (SolarisResponseFailed $e): bool => $e->exception->getMessage() === filament_solaris_trans('notifications.timeout'));
 });
 
 it('notifies once and fires one failure event when the real provider throws', function () {

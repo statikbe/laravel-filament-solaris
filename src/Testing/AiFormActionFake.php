@@ -14,8 +14,9 @@ use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 
 /**
- * Fake for {@see AiFormAction} (and subclasses). The pipeline call is answered
- * through laravel/ai's fake, so the real generator, events and sanitizing run.
+ * Fake for {@see AiFormAction} (and subclasses). The pipeline call and the
+ * preview's refinement turns are answered through laravel/ai's fake, so the
+ * real generator, agent, events, sanitizing and error notifications run.
  */
 class AiFormActionFake extends SolarisFake
 {
@@ -43,7 +44,7 @@ class AiFormActionFake extends SolarisFake
     protected array $refinementResponses = [];
 
     /**
-     * @var array<int, array{name: string, message: string}>
+     * @var array<int, array{name: string, message: string, attachments: array<int, mixed>}>
      */
     protected array $refinementCalls = [];
 
@@ -102,25 +103,32 @@ class AiFormActionFake extends SolarisFake
     }
 
     /**
-     * Answer the pipeline call: record it (with what the action resolved, from
-     * the call's {@see AiCallDescriptor}), then throw on a simulated error or
-     * timeout, or return the canned response.
+     * Answer the action's call, as described by the call's {@see AiCallDescriptor}:
+     * a refinement turn is recorded as a refinement and answered from the
+     * fakeRefinement() queue (else the action's response); the pipeline call is
+     * recorded as a call and answered with the action's response. A simulated
+     * error or timeout throws, so the real error path runs.
      */
     public function reply(string $prompt, Collection $attachments, TextProvider $provider, string $model): mixed
     {
         $call = AiCallContext::descriptor();
         $name = $call->name ?? static::callerLabel();
+        $files = $attachments->values()->all();
 
-        $this->recordCall(
-            $name,
-            $call->sourceData ?? [],
-            $call->prompt ?? $prompt,
-            $call?->provider,
-            $call?->model,
-            $call?->timeout,
-            $call->options ?? new GenerationOptions,
-            $attachments->values()->all(),
-        );
+        if ($call?->refinement) {
+            $this->recordRefinementCall($name, $call->prompt ?? $prompt, $files);
+        } else {
+            $this->recordCall(
+                $name,
+                $call->sourceData ?? [],
+                $call->prompt ?? $prompt,
+                $call?->provider,
+                $call?->model,
+                $call?->timeout,
+                $call->options ?? new GenerationOptions,
+                $files,
+            );
+        }
 
         $failure = match (true) {
             $this->shouldSimulateError() => $this->getErrorMessage(),
@@ -132,7 +140,7 @@ class AiFormActionFake extends SolarisFake
             throw new AiException($failure);
         }
 
-        return $this->resolve($name) ?? [];
+        return ($call?->refinement ? $this->resolveRefinement($name) : $this->resolve($name)) ?? [];
     }
 
     /**

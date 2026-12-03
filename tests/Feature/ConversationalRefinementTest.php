@@ -38,7 +38,8 @@ it('stores preview data with conversation context', function () {
 
     expect($previewData)->not->toBeNull()
         ->and($previewData['isConversational'])->toBeTrue()
-        ->and($previewData['conversationId'])->toBe('fake-conversation-id')
+        // No signed-in user, so no stored conversation (as on the real path).
+        ->and($previewData['conversationId'])->toBeNull()
         ->and($previewData['messages'])->toBeArray()
         ->and($previewData['messages'])->toHaveCount(1)
         ->and($previewData['messages'][0]['role'])->toBe('assistant')

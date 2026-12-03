@@ -141,6 +141,7 @@ it('keeps an Htmlable consumer hint raw and escapes the appended text', function
     AiFormAction::fake(['headline' => ['value' => 'H', 'evidence' => 'verbatim']]);
 
     Livewire::test(AnnotationFormComponent::class)
+        ->fillForm(['title' => 'T'])
         ->callAction('annotateHtmlable')
         ->assertSee('<b>x</b> · &lt;i&gt;ours&lt;/i&gt;', escape: false)
         ->assertDontSee('<i>ours</i>', escape: false);
@@ -200,7 +201,9 @@ it('renders the annotation icon when the consumer set none', function () {
         'category' => ['value' => 'tech', 'evidence' => 'derived'],
     ]);
 
-    $lw = Livewire::test(AnnotationFormComponent::class)->callAction('annotateOverride');
+    $lw = Livewire::test(AnnotationFormComponent::class)
+        ->fillForm(['title' => 'T'])
+        ->callAction('annotateOverride');
 
     $field = renderedField($lw, 'category');
 
@@ -219,6 +222,7 @@ it('keeps the annotation of a field that is hidden and shown again', function ()
     AiFormAction::fake(['note' => ['value' => 'N', 'evidence' => 'verbatim']]);
 
     $lw = Livewire::test(AnnotationFormComponent::class)
+        ->fillForm(['title' => 'T'])
         ->callAction('annotateNote')
         ->assertSee(Evidence::Verbatim->getLabel())
         ->set('data.show_note', false)

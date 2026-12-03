@@ -7,8 +7,8 @@ use Laravel\Ai\Enums\Lab;
 
 /**
  * What one AI call is about, as its caller resolved it: built for every
- * generator and worker call and carried by {@see AiCallContext} next to the
- * calling class. laravel/ai hands a fake only the prompt and the files, so the
+ * generator and worker call and every AiFormAction refinement turn, and
+ * carried by {@see AiCallContext} next to the calling class. laravel/ai hands a fake only the prompt and the files, so the
  * test fakes read the rest from here.
  */
 final readonly class AiCallDescriptor
@@ -19,6 +19,7 @@ final readonly class AiCallDescriptor
      * @param  array<int, array<string, mixed>|Model>  $rows  the rows the call is about: the batch with its identifiers, the one source row of a per-row call, none for a single call
      * @param  array<string, mixed>  $sourceData  the form's source data (AiFormAction)
      * @param  Lab|array<int|string, string>|string|null  $provider  the requested provider
+     * @param  bool  $refinement  a conversational follow-up turn on a preview (the prompt is the user's message)
      */
     public function __construct(
         public string $name,
@@ -30,5 +31,6 @@ final readonly class AiCallDescriptor
         public ?string $model = null,
         public ?int $timeout = null,
         public ?GenerationOptions $options = null,
+        public bool $refinement = false,
     ) {}
 }

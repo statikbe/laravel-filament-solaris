@@ -15,6 +15,7 @@ use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
@@ -261,6 +262,7 @@ abstract class SolarisAction extends Action
      * @param  Closure(): TResponse  $callback  the provider call itself
      * @param  Lab|array<string, string>|array<int, string>|string|null  $provider  resolved provider for context (event + log)
      * @param  ?Closure(AiException): void  $onError  custom error-notification handler; falls back to the generic Solaris error notification
+     * @param  ?AiCallDescriptor  $descriptor  what the call is about, for the test fakes
      * @return TResponse|null
      */
     protected function executeAiCall(
@@ -268,6 +270,7 @@ abstract class SolarisAction extends Action
         Lab|array|string|null $provider = null,
         ?string $model = null,
         ?Closure $onError = null,
+        ?AiCallDescriptor $descriptor = null,
     ): mixed {
         try {
             return AiCaller::call(
@@ -278,6 +281,7 @@ abstract class SolarisAction extends Action
                 $model,
                 auth()->user(),
                 $this->getLivewire(),
+                $descriptor,
             );
         } catch (AiException $e) {
             if ($onError !== null) {
