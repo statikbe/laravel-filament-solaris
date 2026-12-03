@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\Prompts\AgentPrompt;
@@ -60,14 +61,28 @@ it('answers further refinement turns with the action response once the queue is 
     $fake->assertRefinedTimes(2);
 });
 
-it('continues the stored conversation when a user is signed in', function () {
+function ensureConversationTables(): void
+{
     if (! Schema::hasTable('agent_conversations')) {
         (require __DIR__.'/../../vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
     }
+}
 
+function signInConversationUser(): void
+{
     $user = new User;
     $user->id = 1;
-    $this->actingAs($user);
+    test()->actingAs($user);
+}
+
+function conversationMessageCount(string $conversationId): int
+{
+    return DB::table('agent_conversation_messages')->where('conversation_id', $conversationId)->count();
+}
+
+it('continues the stored conversation when a user is signed in', function () {
+    ensureConversationTables();
+    signInConversationUser();
 
     AiFormAction::fake(['summary' => 'Initial.'])
         ->fakeRefinement(['summary' => 'Refined.']);
@@ -78,12 +93,46 @@ it('continues the stored conversation when a user is signed in', function () {
 
     $conversationId = $component->get('solarisPreviewData.conversationId');
 
-    expect($conversationId)->toBeString();
+    expect($conversationId)->toBeString()
+        ->and(conversationMessageCount($conversationId))->toBe(2);
 
     $component->call('solarisRefinePreview', 'Make it shorter');
 
+    // The refinement turn (user + assistant) is stored in the same conversation.
     expect($component->get('solarisPreviewData.values.summary'))->toBe('Refined.')
-        ->and($component->get('solarisPreviewData.conversationId'))->toBe($conversationId);
+        ->and($component->get('solarisPreviewData.conversationId'))->toBe($conversationId)
+        ->and(conversationMessageCount($conversationId))->toBe(4)
+        ->and(DB::table('agent_conversations')->count())->toBe(1);
+});
+
+it('keeps the conversation a refinement started when the first call had no user', function () {
+    ensureConversationTables();
+
+    AiFormAction::fake(['summary' => 'Initial.'])
+        ->fakeRefinement(['summary' => 'First.'])
+        ->fakeRefinement(['summary' => 'Second.']);
+
+    $component = Livewire::test(ConversationalFormComponent::class)
+        ->fillForm(['title' => 'Test', 'body' => 'Content'])
+        ->callAction('generateSummary');
+
+    expect($component->get('solarisPreviewData.conversationId'))->toBeNull();
+
+    signInConversationUser();
+
+    $component->call('solarisRefinePreview', 'One');
+
+    $conversationId = $component->get('solarisPreviewData.conversationId');
+
+    expect($conversationId)->toBeString()
+        ->and(conversationMessageCount($conversationId))->toBe(2);
+
+    $component->call('solarisRefinePreview', 'Two');
+
+    expect($component->get('solarisPreviewData.values.summary'))->toBe('Second.')
+        ->and($component->get('solarisPreviewData.conversationId'))->toBe($conversationId)
+        ->and(conversationMessageCount($conversationId))->toBe(4)
+        ->and(DB::table('agent_conversations')->count())->toBe(1);
 });
 
 it('shows the real error notification under fakeError', function () {

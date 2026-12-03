@@ -34,10 +34,6 @@ class AiFormActionFake extends SolarisFake
 
     protected bool $simulateTimeout = false;
 
-    protected bool $partialMode = false;
-
-    protected ?string $currentActionName = null;
-
     /**
      * @var array<int, array<string, mixed>>
      */
@@ -92,7 +88,6 @@ class AiFormActionFake extends SolarisFake
     {
         $fake = parent::activate();
         $fake->defaultResponse = $response;
-        $fake->partialMode = true;
 
         return $fake;
     }

@@ -894,7 +894,12 @@ trait HasPromptPipeline
 
         $aiResponse = $response->toArray();
 
-        SolarisPromptLogger::logResponse($aiResponse, $previewData['conversationId']);
+        // Keep the conversation this turn ran in (a new one when the preview
+        // had none), so the next turn continues it.
+        $conversationId = $response->conversationId ?? $previewData['conversationId'] ?? null;
+        $this->getLivewire()->solarisPreviewData = [...$this->getLivewire()->solarisPreviewData, 'conversationId' => $conversationId];
+
+        SolarisPromptLogger::logResponse($aiResponse, $conversationId);
 
         $result = $this->transformResponse($aiResponse, $factories);
         $this->updatePreviewData($result, $factories, $aiResponse);

@@ -8,8 +8,9 @@ use Laravel\Ai\Enums\Lab;
 /**
  * What one AI call is about, as its caller resolved it: built for every
  * generator and worker call and every AiFormAction refinement turn, and
- * carried by {@see AiCallContext} next to the calling class. laravel/ai hands a fake only the prompt and the files, so the
- * test fakes read the rest from here.
+ * carried by {@see AiCallContext} next to the calling class. laravel/ai
+ * hands a fake only the prompt and the files, so the test fakes read the
+ * rest from here.
  */
 final readonly class AiCallDescriptor
 {
