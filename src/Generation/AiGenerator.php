@@ -14,6 +14,7 @@ use InvalidArgumentException;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use LogicException;
 use RuntimeException;
@@ -174,6 +175,55 @@ class AiGenerator
     public static function fakeError(string $message = 'AI service error'): AiGeneratorFake
     {
         return AiGeneratorFake::activateError($message);
+    }
+
+    public static function assertCalled(): void
+    {
+        AiGeneratorFake::getInstance()->assertCalled();
+    }
+
+    public static function assertNotCalled(): void
+    {
+        AiGeneratorFake::getInstance()->assertNotCalled();
+    }
+
+    public static function assertCalledTimes(int $count): void
+    {
+        AiGeneratorFake::getInstance()->assertCalledTimes($count);
+    }
+
+    /**
+     * @param  Closure(array<string, mixed>): bool  $callback
+     */
+    public static function assertCalledWithUserInput(Closure $callback): void
+    {
+        AiGeneratorFake::getInstance()->assertCalledWithUserInput($callback);
+    }
+
+    /**
+     * @param  Closure(array<int, File>): bool  $callback
+     */
+    public static function assertCalledWithAttachments(Closure $callback): void
+    {
+        AiGeneratorFake::getInstance()->assertCalledWithAttachments($callback);
+    }
+
+    /**
+     * @param  Closure(array<int, array<string, mixed>>): bool  $callback
+     */
+    public static function assertCalledWithRows(Closure $callback): void
+    {
+        AiGeneratorFake::getInstance()->assertCalledWithRows($callback);
+    }
+
+    /**
+     * Assert that one of the AiGenerator fake's laravel/ai prompts matches the callback.
+     *
+     * @param  Closure(AgentPrompt): bool  $callback
+     */
+    public static function assertPrompted(Closure $callback): void
+    {
+        AiGeneratorFake::getInstance()->assertPrompted($callback);
     }
 
     /**

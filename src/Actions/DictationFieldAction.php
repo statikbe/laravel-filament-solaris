@@ -6,6 +6,7 @@ use Closure;
 use Filament\Forms\Components\Field;
 use Filament\Notifications\Notification;
 use Illuminate\Http\UploadedFile;
+use Laravel\Ai\Prompts\AgentPrompt;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Concerns\HandlesDictation;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
@@ -277,5 +278,17 @@ class DictationFieldAction extends SolarisAction
     public static function assertCalledTimes(int $count): void
     {
         DictationFieldActionFake::getInstance()->assertCalledTimes($count);
+    }
+
+    /**
+     * Assert that one of the dictation fake's laravel/ai prompts matches the callback.
+     * Only the AI call on the transcript (prompt/preset configured) is a
+     * text prompt; the transcription is asserted with assertTranscribedWith().
+     *
+     * @param  Closure(AgentPrompt): bool  $callback
+     */
+    public static function assertPrompted(Closure $callback): void
+    {
+        DictationFieldActionFake::getInstance()->assertPrompted($callback);
     }
 }

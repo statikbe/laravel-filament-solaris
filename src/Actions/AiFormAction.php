@@ -6,6 +6,7 @@ use Closure;
 use Filament\Schemas\Components\Component;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use InvalidArgumentException;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
@@ -488,5 +489,15 @@ class AiFormAction extends SolarisAction
     public static function assertCalledTimes(int $count): void
     {
         AiFormActionFake::getInstance()->assertCalledTimes($count);
+    }
+
+    /**
+     * Assert that one of the AiFormAction fake's laravel/ai prompts matches the callback.
+     *
+     * @param  Closure(AgentPrompt): bool  $callback
+     */
+    public static function assertPrompted(Closure $callback): void
+    {
+        AiFormActionFake::getInstance()->assertPrompted($callback);
     }
 }

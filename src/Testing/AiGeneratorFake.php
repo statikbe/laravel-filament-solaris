@@ -2,8 +2,11 @@
 
 namespace Statikbe\FilamentSolaris\Testing;
 
+use Closure;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Contracts\Providers\TextProvider;
+use Laravel\Ai\Files\File;
+use PHPUnit\Framework\Assert;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Support\AiCallContext;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
@@ -45,5 +48,49 @@ class AiGeneratorFake extends SolarisFake
         ]);
 
         return $this->answer($response);
+    }
+
+    /**
+     * Assert that at least one call's user input satisfies the callback.
+     *
+     * @param  Closure(array<string, mixed>): bool  $callback
+     */
+    public function assertCalledWithUserInput(Closure $callback): void
+    {
+        $this->assertACallMatches('userInput', $callback);
+    }
+
+    /**
+     * Assert that at least one call's attachments satisfy the callback.
+     *
+     * @param  Closure(array<int, File>): bool  $callback
+     */
+    public function assertCalledWithAttachments(Closure $callback): void
+    {
+        $this->assertACallMatches('attachments', $callback);
+    }
+
+    /**
+     * Assert that at least one call's rows (as sent to the AI, with `_index`)
+     * satisfy the callback.
+     *
+     * @param  Closure(array<int, array<string, mixed>>): bool  $callback
+     */
+    public function assertCalledWithRows(Closure $callback): void
+    {
+        $this->assertACallMatches('rows', $callback);
+    }
+
+    private function assertACallMatches(string $key, Closure $callback): void
+    {
+        $this->assertCalled();
+
+        foreach ($this->calls as $call) {
+            if ($callback($call[$key]) === true) {
+                return;
+            }
+        }
+
+        Assert::fail(static::failureMessage('No '.static::callerLabel()." call matched the {$key} callback."));
     }
 }

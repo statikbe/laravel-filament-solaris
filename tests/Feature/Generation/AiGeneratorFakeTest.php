@@ -265,3 +265,45 @@ it('does not answer a headless queued run with the action fake', function () {
     expect($run)->toBeInstanceOf(SolarisBatchRun::class);
     expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.AiGenerator::class);
 });
+
+// ── Static assertions on AiGenerator ────────────────────────────
+
+it('asserts headless calls statically on AiGenerator', function () {
+    AiGenerator::assertNotCalled();
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+    $file = Document::fromString('x', 'text/plain');
+
+    AiGenerator::make()
+        ->prompt('Upper-case them.')
+        ->forModel(SeedCategory::class)
+        ->attachments([$file])
+        ->inputRows(fakeTestRows()->userInput(['tone' => 'dry']))
+        ->resultsTo(Create::records())
+        ->runInline();
+
+    AiGenerator::assertCalled();
+    AiGenerator::assertCalledTimes(1);
+    AiGenerator::assertCalledWithUserInput(fn (array $input): bool => $input === ['tone' => 'dry']);
+    AiGenerator::assertCalledWithAttachments(fn (array $attachments): bool => $attachments === [$file]);
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => array_column($rows, 'name') === ['a', 'b']);
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('Upper-case them.'));
+
+    expect(fn () => AiGenerator::assertNotCalled())->toThrow(AssertionFailedError::class)
+        ->and(fn () => AiGenerator::assertCalledTimes(2))->toThrow(AssertionFailedError::class)
+        ->and(fn () => AiGenerator::assertCalledWithUserInput(fn (array $input): bool => false))
+        ->toThrow(AssertionFailedError::class, 'No AiGenerator call matched the userInput callback.')
+        ->and(fn () => AiGenerator::assertCalledWithAttachments(fn (array $attachments): bool => false))
+        ->toThrow(AssertionFailedError::class, 'No AiGenerator call matched the attachments callback.')
+        ->and(fn () => AiGenerator::assertCalledWithRows(fn (array $rows): bool => false))
+        ->toThrow(AssertionFailedError::class, 'No AiGenerator call matched the rows callback.')
+        ->and(fn () => AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('Not in the prompt.')))
+        ->toThrow(AssertionFailedError::class, 'An expected AiGenerator prompt was not received.');
+});
+
+it('fails the static AiGenerator assertions without a call', function () {
+    AiGenerator::fake(['t' => 'x']);
+
+    expect(fn () => AiGenerator::assertCalled())->toThrow(AssertionFailedError::class, 'Expected AiGenerator to be called')
+        ->and(fn () => AiGenerator::assertCalledWithRows(fn (array $rows): bool => true))
+        ->toThrow(AssertionFailedError::class, 'Expected AiGenerator to be called');
+});

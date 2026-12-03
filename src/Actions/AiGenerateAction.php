@@ -14,6 +14,7 @@ use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
+use Laravel\Ai\Prompts\AgentPrompt;
 use LogicException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Concerns\HasGenerationOptions;
@@ -1360,5 +1361,15 @@ class AiGenerateAction extends SolarisAction
     public static function assertCalledWithBatch(Closure $callback): void
     {
         AiGenerateActionFake::getInstance()->assertCalledWithBatch($callback);
+    }
+
+    /**
+     * Assert that one of the AiGenerateAction fake's laravel/ai prompts matches the callback.
+     *
+     * @param  Closure(AgentPrompt): bool  $callback
+     */
+    public static function assertPrompted(Closure $callback): void
+    {
+        AiGenerateActionFake::getInstance()->assertPrompted($callback);
     }
 }
