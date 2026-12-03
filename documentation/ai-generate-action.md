@@ -441,7 +441,7 @@ The number of rows is unknown until the model answers, so the run's `total` stay
 
 > **Headless `execute()`:** an action with **no attachment channel** (no `->attachmentField()` / `->attachmentFromUserInput()` / `->attachments()`) can be `->execute()`'d outside a Livewire request — e.g. from a queued job or console command. If you do configure attachments, `execute()` still needs a mounted Livewire host to read the form fields.
 
-### Testing
+### Testing batched runs
 
 Use `AiGenerateAction::fakeEach([...])` to queue a separate canned response per batch call. In `forModel` mode each entry must be an array with `records` and `failed` keys. If the action makes more calls than responses were provided, the extra call fails like a provider error (its rows fail), and the test fails when the fake is reset (use `WithAiGenerateActionFake`).
 
@@ -775,6 +775,9 @@ AiGenerateAction::assertCalledTimes(1);
 // Was it never called?
 AiGenerateAction::assertNotCalled();
 
+// Its laravel/ai prompt (use Laravel\Ai\Prompts\AgentPrompt):
+AiGenerateAction::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('Summarise'));
+
 // Per-row / per-chunk handler Closures (class handlers are not recorded, so they stay queueable):
 AiGenerateAction::assertRowsHandled(function (array $rows) {   // array<int, RowResult>
     expect($rows)->toHaveCount(2)->and($rows[0]->output['name'])->toBe('Technology');
@@ -851,7 +854,7 @@ $polished = AiGenerator::make()
     ->runInline();
 ```
 
-### Testing
+### Testing headless runs
 
 Fake the call with `AiGenerator::fake()` (or `fakeEach()` / `fakeError()`):
 
@@ -859,9 +862,9 @@ Fake the call with `AiGenerator::fake()` (or `fakeEach()` / `fakeError()`):
 use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 
-$fake = AiGenerator::fake(['summary' => 'All good', 'sentiment' => 'positive']);
+AiGenerator::fake(['summary' => 'All good', 'sentiment' => 'positive']);
 // ... run code that calls AiGenerator ...
-$fake->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'support thread'));
+AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('support thread'));
 ```
 
 See [Testing › AiGenerator](testing.md#aigenerator-headless-runs).

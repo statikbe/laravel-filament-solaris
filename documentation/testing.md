@@ -17,7 +17,7 @@ The fakes sit on laravel/ai's own fakes (`Agent::fake()`, `Image::fake()`, `Tran
 
 **Each fake answers only its own action.** Every AI call knows which class started it: the action, or `AiGenerator` for a headless run. A fake answers the calls of its class and of its subclasses, so `AiFormAction::fake()` also answers your own `class SummarizeAction extends AiFormAction`. Two faked actions in one test each get their own response, and each fake's assertions see only its own calls.
 
-**Stray-call protection.** While any Solaris fake is active, a call from a class that has no fake fails with `No Solaris fake for <class>`. It never reaches a real provider. The failure goes through the real error handling: an action shows its error notification and dispatches `SolarisResponseFailed` (with that message), a headless `runInline()` throws an `AiException`, and a batch run fails the rows. With no Solaris fake active at all there is no protection, so fake every action a test triggers.
+**Stray-call protection.** While any Solaris fake is active, a call from a class that has no fake fails with `No Solaris fake for <class>`. It never reaches a real provider. The failure goes through the real error handling: an action shows its error notification and dispatches `SolarisResponseFailed` (with that message), a headless `runInline()` throws an `AiException`, and a batch run fails the rows. Because that failure can be swallowed (a notification, a failed row), the test also fails with the same message when the fakes are reset (see [Resetting fakes](#resetting-fakes)). With no Solaris fake active at all there is no protection, so fake every action a test triggers.
 
 A headless `AiGenerator` call (no action) is answered by `AiGenerator::fake()`, not by `AiGenerateAction::fake()`. A generator given an `->eventSource($name, $class)` whose class is a Solaris action counts as that action: its calls go to that action's fake. Any other `eventSource()` class is only an event label, and the calls stay with `AiGenerator::fake()`.
 
@@ -43,7 +43,9 @@ uses(WithAiFormActionFake::class, WithImageGenerationActionFake::class);
 
 The traits are `WithAiFormActionFake`, `WithAiGenerateActionFake`, `WithImageGenerationActionFake`, `WithDictationFieldActionFake`, `WithDictationToolbarActionFake` and `WithAiGeneratorFake`.
 
-The reset also reports a test-setup mistake a fake noticed during the test, by failing the test: a `fakeEach()` queue that ran out, or a prompt-based dictation faked without an AI response. Without the trait such a mistake only shows as a failed call.
+The reset also reports a test-setup mistake noticed during the test, by failing the test: a `fakeEach()` queue that ran out, a prompt-based dictation faked without an AI response, or an AI call from a class without a fake (`No Solaris fake for <class>`). Without the trait such a mistake only shows as a failed call.
+
+The traits use Laravel's `tearDown<TraitName>()` convention, so they run in a test case that extends Laravel's `Illuminate\Foundation\Testing\TestCase` or Testbench's `Orchestra\Testbench\TestCase` (the usual `tests/TestCase.php`, also for Pest tests that `uses()` it), under PHPUnit 11 and 12. They run before the application is torn down.
 
 ## AiFormAction
 
@@ -118,19 +120,19 @@ AiFormAction::assertCalledWith(function (array $sourceData, string $prompt, $pro
 });
 ```
 
-`fake()` returns the fake. Its `assertPrompted()` checks laravel/ai's `AgentPrompt` for each of this action's calls (and only this action's calls):
+`assertPrompted()` checks laravel/ai's `AgentPrompt` for each of this action's calls (and only this action's calls):
 
 ```php
 use Laravel\Ai\Prompts\AgentPrompt;
 
-$fake = AiFormAction::fake(['summary' => 'A summary.']);
+AiFormAction::fake(['summary' => 'A summary.']);
 
 // ... call the action ...
 
-$fake->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'My Article'));
+AiFormAction::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('My Article'));
 ```
 
-The same `assertPrompted()` is on every text fake (`AiGenerateAction`, `AiGenerator`, `DictationFieldAction`). `$fake->prompts()` returns all recorded prompts.
+The same static `assertPrompted()` is on every class with a text fake (`AiGenerateAction`, `AiGenerator`, `DictationFieldAction`), and on the fake `fake()` returns. `$fake->prompts()` returns all recorded prompts.
 
 ### Preview and conversational refinement
 
@@ -172,7 +174,7 @@ AiGenerateAction::fake([
 
 The response is what the model returns for that call: the `{records, failed}` envelope for a batched or from-scratch call, the row's own object for a one-call-per-row call, and your schema's object for a single call. `AiGenerateAction::fakeEach([...])` gives one response per AI call, in order. `AiGenerateAction::fakeError('...')` fails every call: the handler doesn't run and the user sees the generic error notification. Queued runs of the action on the `sync` queue are answered by the same fake.
 
-The assertions (`assertCalled()`, `assertCalledTimes()`, `assertNotCalled()`, `assertCalledWithBatch()`, `assertCalledWithUserInput()`, `assertCalledWithAttachments()`, `assertHandledWith()`, `assertRowsHandled()`) are described in [AiGenerateAction › Testing](ai-generate-action.md#testing).
+The assertions (`assertCalled()`, `assertCalledTimes()`, `assertNotCalled()`, `assertCalledWithBatch()`, `assertCalledWithUserInput()`, `assertCalledWithAttachments()`, `assertHandledWith()`, `assertRowsHandled()`, `assertPrompted()`) are described in [AiGenerateAction › Testing](ai-generate-action.md#testing).
 
 ### Simulating retries
 
@@ -212,17 +214,32 @@ use Statikbe\FilamentSolaris\Testing\WithAiGeneratorFake;
 uses(WithAiGeneratorFake::class);
 
 it('summarises a support thread', function () {
-    $fake = AiGenerator::fake(['summary' => 'All good', 'sentiment' => 'positive']);
+    AiGenerator::fake(['summary' => 'All good', 'sentiment' => 'positive']);
 
     $result = app(SummariseThread::class)->handle($thread);
 
     expect($result->data['sentiment'])->toBe('positive');
-    $fake->assertCalledTimes(1);
-    $fake->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'support thread'));
+    AiGenerator::assertCalledTimes(1);
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('support thread'));
 });
 ```
 
-`AiGenerator::fakeError('...')` makes `runInline()` throw an `AiException` with the message (and fails the rows of a batch run). `$fake->calls()` lists each call's name, user input, rows, prompt, attachments, provider and model.
+`AiGenerator::fakeError('...')` makes `runInline()` throw an `AiException` with the message (and fails the rows of a batch run).
+
+The static assertions on `AiGenerator` (also on the fake `fake()` returns):
+
+```php
+AiGenerator::assertCalled();
+AiGenerator::assertNotCalled();
+AiGenerator::assertCalledTimes(2);
+AiGenerator::assertCalledWithUserInput(fn (array $input): bool => $input['tone'] === 'dry');
+AiGenerator::assertCalledWithAttachments(fn (array $files): bool => count($files) === 1);
+// The rows as sent to the AI, each with its identifier (`_index`, or the key for updates).
+AiGenerator::assertCalledWithRows(fn (array $rows): bool => count($rows) === 2);
+AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('support thread'));
+```
+
+`$fake->calls()` lists each call's name, user input, rows, prompt, attachments, provider and model.
 
 ## ImageGenerationAction
 
@@ -269,6 +286,7 @@ ImageGenerationAction::assertCalledWith(function (string $prompt, ?string $size,
 ## DictationFieldAction
 
 ```php
+use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 
 // Transcription only
@@ -294,6 +312,9 @@ DictationFieldAction::assertTranscribedWith(function (string $transcript) {
 DictationFieldAction::assertProcessedWith(function (array $sourceData, string $prompt) {
     expect($sourceData)->toBe(['transcription' => 'Meeting notes about deadlines.']);
 });
+
+// Its laravel/ai prompt.
+DictationFieldAction::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->contains('deadlines'));
 ```
 
 The real dictation path runs: the action reads the recording, sends it to laravel/ai's transcription fake and writes the canned transcript.
