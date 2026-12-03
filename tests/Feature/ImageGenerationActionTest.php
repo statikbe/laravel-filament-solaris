@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\ImageGenerationAction;
 use Statikbe\FilamentSolaris\Testing\ImageGenerationActionFake;
@@ -7,6 +8,9 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\ImageGenerationFormComponent;
 
 beforeEach(function () {
     ImageGenerationActionFake::reset();
+    // The faked image is stored by the real storage code.
+    Storage::fake();
+    Storage::fake('public');
 });
 
 afterEach(function () {
@@ -17,15 +21,16 @@ afterEach(function () {
 //  Basic image generation
 // ──────────────────────────────────────────────────────────────
 
-it('generates image and sets path on target field', function () {
-    ImageGenerationAction::fake('ai-images/generated.png');
+it('generates image and sets the stored path on target field', function () {
+    ImageGenerationAction::fake();
 
-    Livewire::test(ImageGenerationFormComponent::class)
+    $path = Livewire::test(ImageGenerationFormComponent::class)
         ->callAction('generateImage')
         ->assertHasNoActionErrors()
-        ->assertFormSet([
-            'featured_image' => 'ai-images/generated.png',
-        ]);
+        ->get('data.featured_image');
+
+    expect($path)->toStartWith('ai-images/')->toEndWith('.png');
+    Storage::disk()->assertExists($path);
 
     ImageGenerationAction::assertCalled();
 });
@@ -81,9 +86,9 @@ it('sends success notification after generation', function () {
 });
 
 it('preserves existing form data for non-target fields', function () {
-    ImageGenerationAction::fake('ai-images/new.png');
+    ImageGenerationAction::fake();
 
-    Livewire::test(ImageGenerationFormComponent::class)
+    $component = Livewire::test(ImageGenerationFormComponent::class)
         ->fillForm([
             'title' => 'My Title',
             'description' => 'My Description',
@@ -93,8 +98,9 @@ it('preserves existing form data for non-target fields', function () {
         ->assertFormSet([
             'title' => 'My Title',
             'description' => 'My Description',
-            'featured_image' => 'ai-images/new.png',
         ]);
+
+    expect($component->get('data.featured_image'))->not->toBe('old-image.png')->toStartWith('ai-images/');
 });
 
 // ──────────────────────────────────────────────────────────────

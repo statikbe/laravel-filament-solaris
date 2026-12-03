@@ -15,17 +15,10 @@ it('is inactive by default', function () {
     expect(ImageGenerationActionFake::isActive())->toBeFalse();
 });
 
-it('activates with default stored path', function () {
+it('activates', function () {
     ImageGenerationActionFake::activate();
 
-    expect(ImageGenerationActionFake::isActive())->toBeTrue()
-        ->and(ImageGenerationActionFake::getInstance()->getStoredPath())->toBe('ai-images/fake-image.png');
-});
-
-it('activates with custom stored path', function () {
-    ImageGenerationActionFake::activate('custom/path/image.jpg');
-
-    expect(ImageGenerationActionFake::getInstance()->getStoredPath())->toBe('custom/path/image.jpg');
+    expect(ImageGenerationActionFake::isActive())->toBeTrue();
 });
 
 it('resets properly', function () {

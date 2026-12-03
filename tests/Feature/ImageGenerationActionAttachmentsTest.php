@@ -12,6 +12,8 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\ImageGenerationFormComponent;
 beforeEach(function () {
     ImageGenerationActionFake::reset();
     Storage::persistentFake(FileUploadConfiguration::disk());
+    // The faked image is stored by the real storage code.
+    Storage::fake();
 });
 
 afterEach(function () {

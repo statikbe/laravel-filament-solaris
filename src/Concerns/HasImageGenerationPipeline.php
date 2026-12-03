@@ -15,11 +15,10 @@ use Statikbe\FilamentSolaris\Enums\ImageQuality;
 use Statikbe\FilamentSolaris\Enums\ImageSize;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
-use Statikbe\FilamentSolaris\Support\FilamentCompat;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
-use Statikbe\FilamentSolaris\Testing\ImageGenerationActionFake;
 
 /**
  * Image-generation pipeline plumbing for Solaris actions.
@@ -283,8 +282,9 @@ trait HasImageGenerationPipeline
      * Generate an image via the laravel/ai Image API.
      *
      * @param  array<File>  $attachments
+     * @param  ?string  $refinementMessage  the user's message when this is a conversational refinement turn
      */
-    protected function generateImage(string $prompt, array $attachments = []): ?ImageResponse
+    protected function generateImage(string $prompt, array $attachments = [], ?string $refinementMessage = null): ?ImageResponse
     {
         $pending = Image::of($prompt);
 
@@ -326,6 +326,16 @@ trait HasImageGenerationPipeline
             $provider,
             $model,
             fn (AiException $e) => SolarisNotification::sendImageGenerationErrorNotification($e),
+            new AiCallDescriptor(
+                name: $this->getName(),
+                prompt: $refinementMessage ?? $prompt,
+                provider: $provider,
+                model: $model,
+                timeout: $timeout,
+                refinement: $refinementMessage !== null,
+                disk: $this->resolveStorageDisk(),
+                directory: $this->resolveStorageDirectory(),
+            ),
         );
 
         if ($response === null) {
@@ -413,48 +423,7 @@ trait HasImageGenerationPipeline
     }
 
     /**
-     * Run the fake pipeline for testing.
-     *
-     * @param  array<string, mixed>  $sourceData
-     * @param  array<string, mixed>  $userInput
-     */
-    protected function runFakeImagePipeline(array $sourceData, array $userInput): void
-    {
-        $prompt = $this->composePrompt($sourceData, $userInput);
-        $attachments = $this->resolveAttachments($userInput);
-
-        $fake = ImageGenerationActionFake::getInstance();
-
-        ['provider' => $provider, 'model' => $model] = $this->resolveImageProviderAndModel();
-
-        $fake->recordCall(
-            $this->getName(),
-            $prompt,
-            $this->resolveImageSize(),
-            $this->resolveImageQuality(),
-            $provider,
-            $model,
-            $this->resolveImageTimeout(),
-            $this->resolveStorageDisk(),
-            $this->resolveStorageDirectory(),
-            $attachments,
-        );
-
-        $this->dispatchFakeResponseReceived($provider, $model);
-
-        if ($this->shouldPreview()) {
-            $this->storeFakeImagePreviewData($prompt, $sourceData, $userInput);
-            $this->halt();
-
-            return;
-        }
-
-        $this->writeFakeImageToField($fake->getStoredPath());
-        $this->sendImageSuccessNotification();
-    }
-
-    /**
-     * Run the real image generation pipeline.
+     * Run the image generation pipeline.
      *
      * @param  array<string, mixed>  $sourceData
      * @param  array<string, mixed>  $userInput
@@ -482,22 +451,6 @@ trait HasImageGenerationPipeline
     }
 
     /**
-     * Write a fake image path to the target field (for testing).
-     */
-    protected function writeFakeImageToField(string $storedPath): void
-    {
-        $schemaComponent = $this->resolveFormSchemaComponent();
-
-        if ($schemaComponent === null) {
-            throw new \RuntimeException('ImageGenerationAction could not resolve a form schema component.');
-        }
-
-        $set = FilamentCompat::setUtilitySearchingChildSchemas($schemaComponent);
-
-        $set($this->getTargetField(), $storedPath);
-    }
-
-    /**
      * Store image preview data on the Livewire component for display in the preview modal.
      *
      * The image is held as base64 — not stored to disk — until the user accepts.
@@ -512,47 +465,9 @@ trait HasImageGenerationPipeline
         array $userInput,
     ): void {
         $image = $response->firstImage();
+        $base64 = $image->image;
+        $mime = $image->mime ?? 'image/png';
 
-        $this->putImagePreviewData(
-            base64: $image->image,
-            mime: $image->mime ?? 'image/png',
-            prompt: $prompt,
-            sourceData: $sourceData,
-            userInput: $userInput,
-        );
-    }
-
-    /**
-     * Store fake image preview data for testing.
-     *
-     * @param  array<string, mixed>  $sourceData
-     * @param  array<string, mixed>  $userInput
-     */
-    protected function storeFakeImagePreviewData(string $prompt, array $sourceData, array $userInput): void
-    {
-        $this->putImagePreviewData(
-            base64: 'fake',
-            mime: 'image/png',
-            prompt: $prompt,
-            sourceData: $sourceData,
-            userInput: $userInput,
-        );
-    }
-
-    /**
-     * Build the preview-modal payload for a generated image (real or fake) and
-     * write it onto the Livewire component.
-     *
-     * @param  array<string, mixed>  $sourceData
-     * @param  array<string, mixed>  $userInput
-     */
-    private function putImagePreviewData(
-        string $base64,
-        string $mime,
-        string $prompt,
-        array $sourceData,
-        array $userInput,
-    ): void {
         $targetField = $this->getTargetField();
         $label = $this->resolveFieldLabel($targetField);
 
@@ -629,17 +544,11 @@ trait HasImageGenerationPipeline
         ];
         $livewire->solarisPreviewData = $previewData;
 
-        if (ImageGenerationActionFake::isActive()) {
-            $this->runFakeImageRefinement($message, $previewData, $turnAttachments);
-
-            return;
-        }
-
         $this->runImageRefinement($message, $previewData, $turnAttachments);
     }
 
     /**
-     * Run a real image refinement — re-generate with feedback.
+     * Run an image refinement — re-generate with feedback.
      *
      * @param  array<string, mixed>  $previewData
      * @param  array<string, mixed>  $turnAttachments
@@ -652,38 +561,13 @@ trait HasImageGenerationPipeline
         // expected behaviour for "now make it warmer" style follow-ups.
         $attachments = $this->resolveAttachmentsForTurn($previewData['userInput'] ?? [], $turnAttachments);
 
-        $response = $this->generateImage($refinedPrompt, $attachments);
+        $response = $this->generateImage($refinedPrompt, $attachments, $message);
 
         if ($response === null) {
             return;
         }
 
         $this->updateImagePreviewData($response, $refinedPrompt);
-    }
-
-    /**
-     * Run a fake image refinement for testing.
-     *
-     * @param  array<string, mixed>  $previewData
-     * @param  array<string, mixed>  $turnAttachments
-     */
-    protected function runFakeImageRefinement(string $message, array $previewData, array $turnAttachments = []): void
-    {
-        $fake = ImageGenerationActionFake::getInstance();
-        $attachments = $this->resolveAttachmentsForTurn($previewData['userInput'] ?? [], $turnAttachments);
-        $fake->recordRefinementCall($this->getName(), $message, $attachments);
-
-        $livewire = $this->getLivewire();
-        $previewData = $livewire->solarisPreviewData;
-
-        $previewData['originalPrompt'] = $previewData['originalPrompt']."\n\nFeedback: ".$message;
-
-        $previewData['messages'][] = [
-            'role' => 'assistant',
-            'content' => filament_solaris_trans('conversation.refined_message'),
-        ];
-
-        $livewire->solarisPreviewData = $previewData;
     }
 
     /**

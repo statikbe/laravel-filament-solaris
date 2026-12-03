@@ -2,6 +2,8 @@
 
 namespace Statikbe\FilamentSolaris\Actions;
 
+use Closure;
+use Laravel\Ai\Prompts\ImagePrompt;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasImageGenerationPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
@@ -86,12 +88,6 @@ class ImageGenerationAction extends SolarisAction
             return;
         }
 
-        if (ImageGenerationActionFake::isActive()) {
-            $this->runFakeImagePipeline($sourceData, $data);
-
-            return;
-        }
-
         $this->runImagePipeline($sourceData, $data);
     }
 
@@ -138,11 +134,22 @@ class ImageGenerationAction extends SolarisAction
     // ──────────────────────────────────────────────────────────────
 
     /**
-     * Activate the fake for testing.
+     * Activate the fake for testing: the action's image generations are
+     * answered with a small PNG, which the real code stores like a generated one.
      */
-    public static function fake(string $storedPath = 'ai-images/fake-image.png'): ImageGenerationActionFake
+    public static function fake(): ImageGenerationActionFake
     {
-        return ImageGenerationActionFake::activate($storedPath);
+        return ImageGenerationActionFake::activate();
+    }
+
+    /**
+     * Assert that one of the action's image generations matches the callback.
+     *
+     * @param  Closure(ImagePrompt): bool  $callback
+     */
+    public static function assertGenerated(Closure $callback): void
+    {
+        ImageGenerationActionFake::getInstance()->assertGenerated($callback);
     }
 
     /**
@@ -156,7 +163,7 @@ class ImageGenerationAction extends SolarisAction
     /**
      * Assert with a callback on the call data.
      */
-    public static function assertCalledWith(\Closure $callback): void
+    public static function assertCalledWith(Closure $callback): void
     {
         ImageGenerationActionFake::getInstance()->assertCalledWith($callback);
     }

@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Responses\Data\Usage;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
@@ -51,7 +52,8 @@ it('dispatches SolarisResponseReceived after a successful AiFormAction call', fu
 
 it('dispatches SolarisResponseReceived after a successful ImageGenerationAction call', function () {
     Event::fake([SolarisResponseReceived::class]);
-    ImageGenerationAction::fake('ai-images/generated.png');
+    Storage::fake();
+    ImageGenerationAction::fake();
 
     Livewire::test(ImageGenerationFormComponent::class)
         ->callAction('generateImage');
