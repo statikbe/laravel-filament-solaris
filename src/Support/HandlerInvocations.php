@@ -16,6 +16,8 @@ use Illuminate\Container\Container;
  *
  * The observer lives in the application container, so it starts empty with
  * every application.
+ *
+ * @internal Plumbing between the actions and the Solaris test fakes; not part of the public API.
  */
 final class HandlerInvocations
 {

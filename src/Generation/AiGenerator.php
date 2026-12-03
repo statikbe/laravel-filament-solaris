@@ -1090,8 +1090,7 @@ class AiGenerator
         $userInput = $this->resolveUserInput();
 
         return function (array $batch) use ($promptBuilder, $schemaResolver, $userInput): BatchResponse {
-            $instruction = $promptBuilder->build($this->prompt, $batch, $userInput);
-            [, $rows] = $promptBuilder->enrich($batch);
+            [$instruction, $rows] = $promptBuilder->buildWithRows($this->prompt, $batch, $userInput);
 
             $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
 

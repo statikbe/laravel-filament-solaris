@@ -855,7 +855,8 @@ trait HasPromptPipeline
         $agent = new ConversationalSolarisAgent;
         $this->configureAgent($agent, $prompt, $factories);
 
-        $this->applyGenerationOptions($agent);
+        $options = $this->resolveGenerationOptions();
+        $options->applyTo($agent);
 
         $user = auth()->user();
 
@@ -883,7 +884,7 @@ trait HasPromptPipeline
                 provider: $callParams['provider'],
                 model: $callParams['model'],
                 timeout: $callParams['timeout'],
-                options: $this->resolveGenerationOptions(),
+                options: $options,
                 refinement: true,
             ),
         );

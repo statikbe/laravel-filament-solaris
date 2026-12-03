@@ -35,6 +35,19 @@ class BatchPromptBuilder
      */
     public function build(string|View|Closure $instruction, array $batch, array $userInput): string
     {
+        return $this->buildWithRows($instruction, $batch, $userInput)[0];
+    }
+
+    /**
+     * {@see build()}, plus the enriched rows of its `## Records` block (see {@see enrich()}).
+     *
+     * @param  string|View|Closure(array<int, array<string, mixed>>, array<string, mixed>): (string|View)  $instruction
+     * @param  array<int, array<string, mixed>|Model>  $batch
+     * @param  array<string, mixed>  $userInput
+     * @return array{0: string, 1: array<int, array<string, mixed>>}
+     */
+    public function buildWithRows(string|View|Closure $instruction, array $batch, array $userInput): array
+    {
         if ($instruction instanceof Closure) {
             // Same filtered view the AI gets in the ## Records block
             // (promptContextColumns + auto-exclusions), without the synthetic
@@ -48,11 +61,13 @@ class BatchPromptBuilder
             $instruction = $instruction->render();
         }
 
+        [, $rows] = $this->enrich($batch);
+
         $instruction = (string) $instruction;
         $instruction = self::appendUserContext($instruction, $userInput);
-        $instruction = $this->appendRecordsBlock($instruction, $batch);
+        $instruction = $this->appendRecordsBlock($instruction, $rows);
 
-        return $this->appendBatchInstructions($instruction);
+        return [$this->appendBatchInstructions($instruction), $rows];
     }
 
     /**
@@ -185,12 +200,10 @@ TXT;
     }
 
     /**
-     * @param  array<int, array<string, mixed>|Model>  $batch
+     * @param  array<int, array<string, mixed>>  $rows  the enriched rows
      */
-    private function appendRecordsBlock(string $instruction, array $batch): string
+    private function appendRecordsBlock(string $instruction, array $rows): string
     {
-        [, $rows] = $this->enrich($batch);
-
         $json = json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 
         return trim($instruction)."\n\n## Records\n```json\n{$json}\n```";
