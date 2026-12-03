@@ -38,11 +38,14 @@ class TestCase extends Orchestra
     {
         // Forget every Solaris fake while the app is still there; fails the
         // test when a fake noticed a setup mistake (e.g. an exhausted fakeEach()).
-        if (isset($this->app)) {
-            FakeRouter::reset();
+        // parent::tearDown() runs in finally, so a failing reset never skips Testbench's teardown.
+        try {
+            if (isset($this->app)) {
+                FakeRouter::reset();
+            }
+        } finally {
+            parent::tearDown();
         }
-
-        parent::tearDown();
     }
 
     protected function getPackageProviders($app)

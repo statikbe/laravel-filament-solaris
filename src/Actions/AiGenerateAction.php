@@ -45,6 +45,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Statikbe\FilamentSolaris\Support\HandlerInvocations;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Throwable;
@@ -685,17 +686,16 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * The user-facing notification for a failed AI call: translated for a real
-     * AiException (also as a BatchGenerationException's cause), the raw message
-     * for a fake-simulated error.
+     * The user-facing notification for a failed AI call, translated from the
+     * AiException (a BatchGenerationException carries it as its cause).
      */
     protected function notifyCallFailure(AiException|BatchGenerationException $e): void
     {
         $cause = $e instanceof BatchGenerationException ? $e->getPrevious() : $e;
 
-        $cause instanceof AiException
-            ? SolarisNotification::sendAiErrorNotification($cause)
-            : Notification::make()->title($e->getMessage())->danger()->send();
+        SolarisNotification::sendAiErrorNotification(
+            $cause instanceof AiException ? $cause : new AiException($e->getMessage(), (int) $e->getCode(), $e),
+        );
     }
 
     /**
@@ -901,17 +901,15 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Invoke the single-call handler with the raw structured array, recording
-     * the exact value it received on the fake (so assertHandledWith reflects reality).
+     * Invoke the single-call handler with the raw structured array, telling
+     * {@see HandlerInvocations} the exact value it received.
      *
      * @param  array<string, mixed>  $payload
      * @param  array<string, mixed>  $userInput
      */
     protected function runHandler(array $payload, array $userInput): void
     {
-        if (AiGenerateActionFake::isActive()) {
-            AiGenerateActionFake::getInstance()->recordHandlerCall($payload);
-        }
+        HandlerInvocations::notify(static::class, $payload);
 
         // validateConfiguration() rejects a class-string handler on a custom-schema single call.
         assert($this->handler instanceof Closure);
@@ -1193,7 +1191,7 @@ class AiGenerateAction extends SolarisAction
     /**
      * Wrap a per-row handler Closure so it is evaluated with Filament DI (named
      * `$result`, `$output`, `$source`, `$attachments`, `$userInput`; typed
-     * RowResult) and recorded on the fake. A class-string passes through so it
+     * RowResult) and reported to {@see HandlerInvocations}. A class-string passes through so it
      * can travel to the queue worker.
      *
      * @param  class-string<RowHandler>|Closure  $handler
@@ -1206,9 +1204,7 @@ class AiGenerateAction extends SolarisAction
         }
 
         return function (RowResult $result) use ($handler): mixed {
-            if (AiGenerateActionFake::isActive()) {
-                AiGenerateActionFake::getInstance()->recordHandlerCall($result);
-            }
+            HandlerInvocations::notify(static::class, $result);
 
             return $this->evaluate($handler, [
                 'result' => $result,
@@ -1225,7 +1221,7 @@ class AiGenerateAction extends SolarisAction
     /**
      * Wrap a per-chunk handler Closure so it is evaluated with Filament DI
      * (`$rows` — also as `$data`, the forModel() single call's name — and
-     * `$userInput`) and recorded on the fake. A class-string passes through so it
+     * `$userInput`) and reported to {@see HandlerInvocations}. A class-string passes through so it
      * can travel to the queue worker.
      *
      * @param  class-string<ChunkHandler>|Closure  $handler
@@ -1239,9 +1235,7 @@ class AiGenerateAction extends SolarisAction
         }
 
         return function (array $rows) use ($handler, $userInput): mixed {
-            if (AiGenerateActionFake::isActive()) {
-                AiGenerateActionFake::getInstance()->recordHandlerCall($rows);
-            }
+            HandlerInvocations::notify(static::class, $rows);
 
             return $this->evaluate($handler, [
                 'rows' => $rows,
@@ -1290,15 +1284,6 @@ class AiGenerateAction extends SolarisAction
             : '_index';
 
         return new BatchPromptBuilder($identifierKey, $this->promptContextColumns);
-    }
-
-    /**
-     * @param  array<int, array<string, mixed>|Model>  $batch
-     * @return array{0: string, 1: array<int, array<string, mixed>>}
-     */
-    protected function enrichBatchWithIdentifier(array $batch): array
-    {
-        return $this->makeBatchPromptBuilder()->enrich($batch);
     }
 
     /**

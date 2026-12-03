@@ -10,6 +10,7 @@ use Laravel\Ai\Prompts\ImagePrompt;
 use Laravel\Ai\Prompts\TranscriptionPrompt;
 use LogicException;
 use PHPUnit\Framework\Assert;
+use Statikbe\FilamentSolaris\Support\HandlerInvocations;
 
 /**
  * Shared base of the Solaris fakes: activation, reset, call recording and the
@@ -109,6 +110,13 @@ abstract class SolarisFake
     {
         return null;
     }
+
+    /**
+     * @internal Called by {@see FakeRouter} when an action this fake answers
+     * hands a payload to the app's handler (see {@see HandlerInvocations}).
+     * Ignored unless the fake records handler calls.
+     */
+    public function recordHandlerCall(mixed $payload): void {}
 
     /**
      * @internal Called by {@see FakeRouter} for each text prompt this fake answers.

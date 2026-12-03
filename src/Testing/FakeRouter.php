@@ -22,9 +22,12 @@ use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Support\AiCallContext;
+use Statikbe\FilamentSolaris\Support\HandlerInvocations;
 
 /**
- * Sends each faked AI call to the Solaris fake of the class that started it.
+ * Sends each faked AI call to the Solaris fake of the class that started it,
+ * and each handler invocation an action reports ({@see HandlerInvocations}) to
+ * that action's fake.
  *
  * While any Solaris fake is registered, the router keeps one laravel/ai fake
  * installed for each Solaris agent class, for images and for transcriptions,
@@ -268,6 +271,10 @@ final class FakeRouter
         $this->transcriptionGateway ??= $manager
             ->fakeTranscriptions(fn (TranscriptionPrompt $prompt): mixed => self::fakeForCurrentCaller()->replyToTranscription($prompt))
             ->preventStrayTranscriptions();
+
+        HandlerInvocations::observe(static function (string $callerClass, mixed $payload): void {
+            self::fakeFor($callerClass)?->recordHandlerCall($payload);
+        });
     }
 
     private function alreadyFaked(string $what, string $call, string $callerLabel): LogicException
@@ -357,6 +364,8 @@ final class FakeRouter
         $this->textGateways = [];
         $this->imageGateway = null;
         $this->transcriptionGateway = null;
+
+        HandlerInvocations::observe(null);
     }
 
     /**

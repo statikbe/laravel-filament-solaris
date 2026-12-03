@@ -12,6 +12,7 @@ use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Support\AiCallContext;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Statikbe\FilamentSolaris\Support\HandlerInvocations;
 use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithCannedResponses;
 
 /**
@@ -142,11 +143,12 @@ class AiGenerateActionFake extends SolarisFake
     }
 
     /**
-     * Record the exact value handed to the handler closure — a raw array on a
+     * @internal Record the exact value handed to the handler closure — a raw array on a
      * custom-schema single call, a RowResult per row, or an array of RowResults per
      * chunk or forModel() single call — so assertHandledWith reflects what the
      * handler actually received. Per-row / per-chunk rows are also collected for
-     * assertRowsHandled.
+     * assertRowsHandled. The action reports each invocation through
+     * {@see HandlerInvocations}; {@see FakeRouter} passes it on here.
      */
     public function recordHandlerCall(mixed $payload): void
     {
