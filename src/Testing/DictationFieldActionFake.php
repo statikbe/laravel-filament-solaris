@@ -2,26 +2,29 @@
 
 namespace Statikbe\FilamentSolaris\Testing;
 
-use PHPUnit\Framework\Assert;
+use Illuminate\Support\Collection;
+use Laravel\Ai\Contracts\Providers\TextProvider;
+use Laravel\Ai\Prompts\AgentPrompt;
+use LogicException;
+use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
+use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithTranscript;
 
-class DictationFieldActionFake
+/**
+ * Fake for {@see DictationFieldAction} (and subclasses). The transcription is
+ * answered through laravel/ai's transcription fake with the canned transcript.
+ * When the action feeds the transcript through a prompt, that AI call is
+ * answered with the canned AI response by an {@see AiFormActionFake}, which is
+ * also the active AiFormAction fake (so `AiFormAction::assertCalledWith()` sees
+ * the call, as before).
+ */
+class DictationFieldActionFake extends SolarisFake
 {
-    protected static ?self $instance = null;
+    use RepliesWithTranscript;
 
-    protected string $transcript = '';
+    protected ?AiFormActionFake $aiFake = null;
 
-    /**
-     * @var array<string, mixed>|null
-     */
-    protected ?array $aiResponse = null;
-
-    protected bool $activatedAiFormActionFake = false;
-
-    /**
-     * @var array<int, array{name: string, transcript: string}>
-     */
-    protected array $calls = [];
+    protected ?string $misuse = null;
 
     /**
      * Activate the fake with a predetermined transcript and optional AI response.
@@ -30,128 +33,60 @@ class DictationFieldActionFake
      */
     public static function activate(string $transcript = '', ?array $aiResponse = null): static
     {
-        static::$instance = new static;
-        static::$instance->transcript = $transcript;
-        static::$instance->aiResponse = $aiResponse;
+        $fake = parent::activate();
+        $fake->useTranscript($transcript);
 
-        // If AI processing is expected, also activate AiFormActionFake, and let
-        // it answer this action's pipeline call too.
         if ($aiResponse !== null) {
-            FakeRouter::register(DictationFieldAction::class, AiFormActionFake::activate($aiResponse));
-            static::$instance->activatedAiFormActionFake = true;
+            $fake->aiFake = AiFormActionFake::activate($aiResponse);
         }
 
-        return static::$instance;
+        return $fake;
     }
 
     /**
-     * Reset the fake state, including AiFormActionFake if it was activated by this fake.
+     * Reset the fake, including the AiFormActionFake it activated (when that is
+     * still the active one).
      */
     public static function reset(): void
     {
-        if (static::$instance?->activatedAiFormActionFake) {
-            FakeRouter::forget(DictationFieldAction::class);
+        $aiFake = static::isActive() ? static::getInstance()->aiFake : null;
+
+        parent::reset();
+
+        if ($aiFake !== null && FakeRouter::registered(AiFormAction::class) === $aiFake) {
             AiFormActionFake::reset();
         }
+    }
 
-        static::$instance = null;
+    public static function callerClass(): string
+    {
+        return DictationFieldAction::class;
     }
 
     /**
-     * Check if the fake is active.
+     * Answer the action's AI call on the transcript with the canned AI response.
      */
-    public static function isActive(): bool
+    public function reply(string $prompt, Collection $attachments, TextProvider $provider, string $model): mixed
     {
-        return static::$instance !== null;
-    }
+        if ($this->aiFake === null) {
+            $this->misuse = 'DictationFieldAction::fake() got no AI response, but the action sent the transcript through '
+                .'a prompt. Pass one: DictationFieldAction::fake($transcript, $aiResponse).';
 
-    /**
-     * Get the current instance.
-     */
-    public static function getInstance(): self
-    {
-        if (static::$instance === null) {
-            static::$instance = new self;
+            throw new LogicException($this->misuse);
         }
 
-        return static::$instance;
+        return $this->aiFake->reply($prompt, $attachments, $provider, $model);
     }
 
-    /**
-     * Get the predetermined transcript.
-     */
-    public function getTranscript(): string
+    public function recordPrompt(AgentPrompt $prompt): void
     {
-        return $this->transcript;
+        parent::recordPrompt($prompt);
+
+        $this->aiFake?->recordPrompt($prompt);
     }
 
-    /**
-     * Record a call to the dictation action.
-     */
-    public function recordCall(string $actionName, string $transcript): void
+    public function misuse(): ?string
     {
-        $this->calls[] = [
-            'name' => $actionName,
-            'transcript' => $transcript,
-        ];
-    }
-
-    /**
-     * Assert that at least one dictation action was called.
-     */
-    public function assertCalled(): void
-    {
-        Assert::assertNotEmpty(
-            $this->calls,
-            'Expected a dictation action to be called, but none was.'
-        );
-    }
-
-    /**
-     * Assert that no dictation action was called.
-     */
-    public function assertNotCalled(): void
-    {
-        Assert::assertEmpty(
-            $this->calls,
-            'Expected no dictation action to be called, but '.count($this->calls).' were.'
-        );
-    }
-
-    /**
-     * Assert that a transcription was processed.
-     */
-    public function assertTranscribed(): void
-    {
-        $this->assertCalled();
-
-        $lastCall = end($this->calls);
-        Assert::assertNotEmpty(
-            $lastCall['transcript'],
-            'Expected a transcription to be processed, but the transcript was empty.'
-        );
-    }
-
-    /**
-     * Assert the transcript with a callback.
-     */
-    public function assertTranscribedWith(\Closure $callback): void
-    {
-        $this->assertCalled();
-
-        $lastCall = end($this->calls);
-        $callback($lastCall['transcript']);
-    }
-
-    /**
-     * Assert the number of calls.
-     */
-    public function assertCalledTimes(int $count): void
-    {
-        Assert::assertCount(
-            $count,
-            $this->calls,
-            "Expected dictation action to be called {$count} times, but was called ".count($this->calls).' times.'
-        );
+        return $this->misuse;
     }
 }

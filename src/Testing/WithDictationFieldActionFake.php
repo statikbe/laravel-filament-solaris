@@ -10,6 +10,5 @@ trait WithDictationFieldActionFake
     protected function resetDictationFieldActionFake(): void
     {
         DictationFieldActionFake::reset();
-        AiFormActionFake::reset();
     }
 }

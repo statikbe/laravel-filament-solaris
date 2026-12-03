@@ -15,6 +15,7 @@ use Laravel\Ai\Files\Base64Audio;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 
 /**
  * Shared dictation plumbing for any Solaris action that records audio,
@@ -317,6 +318,7 @@ trait HandlesDictation
                     ->danger()
                     ->send();
             },
+            new AiCallDescriptor(name: $this->getName(), provider: $provider, model: $model, timeout: $timeout),
         );
 
         if ($response === null) {

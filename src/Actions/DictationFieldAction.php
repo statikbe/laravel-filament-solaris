@@ -155,12 +155,6 @@ class DictationFieldAction extends SolarisAction
     {
         $this->validatePreviewConfiguration();
 
-        if (DictationFieldActionFake::isActive()) {
-            $this->processFakeDictation($data);
-
-            return;
-        }
-
         $audioFile = $this->extractAudioFile($data[self::AUDIO_FIELD] ?? null);
 
         if (! $audioFile instanceof UploadedFile) {
@@ -235,24 +229,6 @@ class DictationFieldAction extends SolarisAction
             ]))
             ->success()
             ->send();
-    }
-
-    /**
-     * Process with a faked transcript (and optionally a faked AI response).
-     *
-     * @param  array<string, mixed>  $data
-     */
-    protected function processFakeDictation(array $data = []): void
-    {
-        $fake = DictationFieldActionFake::getInstance();
-        $transcript = $fake->getTranscript();
-
-        $fake->recordCall($this->getName(), $transcript);
-
-        ['provider' => $provider, 'model' => $model] = $this->resolveTranscriptionProviderAndModel();
-        $this->dispatchFakeResponseReceived($provider, $model);
-
-        $this->processTranscript($transcript, $data);
     }
 
     // ──────────────────────────────────────────────────────────────

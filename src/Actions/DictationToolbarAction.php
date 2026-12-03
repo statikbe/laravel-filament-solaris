@@ -93,12 +93,6 @@ class DictationToolbarAction extends SolarisAction
      */
     public function processDictation(array $data = [], array $arguments = []): void
     {
-        if (DictationToolbarActionFake::isActive()) {
-            $this->processFakeDictation($data, $arguments);
-
-            return;
-        }
-
         $audioFile = $this->extractAudioFile($data[self::AUDIO_FIELD] ?? null);
 
         if (! $audioFile instanceof UploadedFile) {
@@ -144,23 +138,6 @@ class DictationToolbarAction extends SolarisAction
             ->title(filament_solaris_trans('notifications.transcription_inserted'))
             ->success()
             ->send();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     * @param  array<string, mixed>  $arguments
-     */
-    protected function processFakeDictation(array $data, array $arguments): void
-    {
-        $fake = DictationToolbarActionFake::getInstance();
-        $transcript = $fake->getTranscript();
-
-        $fake->recordCall($this->getName(), $transcript);
-
-        ['provider' => $provider, 'model' => $model] = $this->resolveTranscriptionProviderAndModel();
-        $this->dispatchFakeResponseReceived($provider, $model);
-
-        $this->insertTranscript($transcript, $arguments['editorSelection'] ?? null);
     }
 
     /**
