@@ -8,15 +8,18 @@ use Laravel\Ai\Prompts\TranscriptionPrompt;
 use Laravel\Ai\Responses\Data\TranscriptionUsage;
 use Livewire\Livewire;
 use PHPUnit\Framework\AssertionFailedError;
+use PHPUnit\Framework\ExpectationFailedException;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Actions\DictationToolbarAction;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
+use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\DictationFieldActionFake;
 use Statikbe\FilamentSolaris\Testing\WithAiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\WithDictationFieldActionFake;
 use Statikbe\FilamentSolaris\Testing\WithDictationToolbarActionFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\AiFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\DictationFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\DictationToolbarFormComponent;
 
@@ -65,7 +68,46 @@ it('answers the AI cleanup call of the dictation action through its own fake', f
     DictationFieldActionFake::getInstance()->assertPrompted(
         fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Spoken words.'),
     );
-    AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData)->toBe(['transcription' => 'Spoken words.']));
+    DictationFieldAction::assertProcessedWith(fn (array $sourceData) => expect($sourceData)->toBe(['transcription' => 'Spoken words.']));
+});
+
+it('does not answer an un-faked AiFormAction with the dictation fake\'s AI response', function () {
+    Event::fake([SolarisResponseReceived::class, SolarisResponseFailed::class]);
+    DictationFieldAction::fake('Spoken words.', ['summary' => 'Dictated summary.']);
+
+    Livewire::test(AiFormComponent::class)
+        ->fillForm(['title' => 'Title', 'body' => 'Body'])
+        ->callAction('generateSummary')
+        ->assertNotified()
+        ->assertFormSet(['summary' => null]);
+
+    Event::assertNotDispatched(SolarisResponseReceived::class);
+    Event::assertDispatched(SolarisResponseFailed::class, fn (SolarisResponseFailed $event): bool => str_contains(
+        $event->exception->getMessage(),
+        'No Solaris fake for '.AiFormAction::class,
+    ));
+    DictationFieldAction::assertNotCalled();
+});
+
+it('keeps an AiFormAction fake and a dictation fake apart', function () {
+    AiFormAction::fake(['summary' => 'Form summary.']);
+    DictationFieldAction::fake('Spoken words.', ['summary' => 'Dictated summary.']);
+
+    Livewire::test(DictationFormComponent::class)
+        ->callFormComponentAction('summary', 'dictateAndSummarize')
+        ->assertFormSet(['summary' => 'Dictated summary.']);
+
+    Livewire::test(AiFormComponent::class)
+        ->fillForm(['title' => 'Title', 'body' => 'Body'])
+        ->callAction('generateSummary')
+        ->assertFormSet(['summary' => 'Form summary.']);
+
+    AiFormAction::assertCalledTimes(1);
+    AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData)->toBe(['title' => 'Title', 'body' => 'Body']));
+    DictationFieldAction::assertProcessedWith(fn (array $sourceData) => expect($sourceData)->toBe(['transcription' => 'Spoken words.']));
+    AiFormActionFake::getInstance()->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Body'));
+    expect(fn () => AiFormActionFake::getInstance()->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Spoken words.')))
+        ->toThrow(ExpectationFailedException::class);
 });
 
 it('fails the test when a prompt-builder dictation is faked without an AI response', function () {

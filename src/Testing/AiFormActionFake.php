@@ -58,6 +58,21 @@ class AiFormActionFake extends SolarisFake
     }
 
     /**
+     * @internal A fake that answers with the given response but is not
+     * registered for {@see AiFormAction}: another fake uses it to shape and
+     * record the replies to its own action's text calls.
+     *
+     * @param  array<string, mixed>  $defaultResponse
+     */
+    public static function unregistered(array $defaultResponse = []): static
+    {
+        $fake = new static;
+        $fake->defaultResponse = $defaultResponse;
+
+        return $fake;
+    }
+
+    /**
      * Activate with an error simulation.
      */
     public static function activateError(string $message = 'AI service error'): static

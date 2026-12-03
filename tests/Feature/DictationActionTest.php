@@ -1,7 +1,6 @@
 <?php
 
 use Livewire\Livewire;
-use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\DictationFieldActionFake;
@@ -108,7 +107,7 @@ it('passes transcript as source data to AI pipeline', function () {
     Livewire::test(DictationFormComponent::class)
         ->callFormComponentAction('summary', 'dictateAndSummarize');
 
-    AiFormAction::assertCalledWith(function (array $sourceData, string $prompt) {
+    DictationFieldAction::assertProcessedWith(function (array $sourceData, string $prompt) {
         expect($sourceData)->toHaveKey('transcription')
             ->and($sourceData['transcription'])->toBe('My transcribed audio content.');
     });

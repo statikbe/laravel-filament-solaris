@@ -268,6 +268,8 @@ trait HandlesDictation
             // through the modal's data array, but no UI is rendered.
             // Storage is disabled so the temp upload is left for us to
             // read and discard.
+            // Don't set afterStateHydrated() on this field: the test-side
+            // Testing\FakeRecording replaces it to seed a fake recording.
             FileUpload::make(self::AUDIO_FIELD)
                 ->columnSpan(['default' => 'hidden'])
                 ->dehydrated()

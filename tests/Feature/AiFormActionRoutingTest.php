@@ -204,7 +204,7 @@ it('records and writes a dictation prompt-builder run under the fake', function 
         ->callFormComponentAction('summary', 'dictateAndSummarize')
         ->assertFormSet(['summary' => 'Dictated summary.']);
 
-    AiFormAction::assertCalledWith(function (array $sourceData, string $prompt) {
+    DictationFieldAction::assertProcessedWith(function (array $sourceData, string $prompt) {
         expect($sourceData)->toBe(['transcription' => 'Spoken words.'])
             ->and($prompt)->toContain('Summarize the transcription');
     });

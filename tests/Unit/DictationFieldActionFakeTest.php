@@ -25,11 +25,11 @@ it('activates with a transcript', function () {
         ->and(DictationFieldActionFake::getInstance()->getTranscript())->toBe('Hello world');
 });
 
-it('activates AiFormActionFake when AI response is provided', function () {
+it('keeps the AI response to itself instead of activating an AiFormActionFake', function () {
     DictationFieldActionFake::activate('Hello', ['summary' => 'Test']);
 
     expect(DictationFieldActionFake::isActive())->toBeTrue()
-        ->and(AiFormActionFake::isActive())->toBeTrue();
+        ->and(AiFormActionFake::isActive())->toBeFalse();
 });
 
 it('does not activate AiFormActionFake when no AI response is provided', function () {
@@ -39,12 +39,21 @@ it('does not activate AiFormActionFake when no AI response is provided', functio
         ->and(AiFormActionFake::isActive())->toBeFalse();
 });
 
-it('resets both fakes when AI response was provided', function () {
-    DictationFieldActionFake::activate('Hello', ['summary' => 'Test']);
+it('leaves an active AiFormActionFake alone on activate and reset', function () {
+    $formFake = AiFormActionFake::activate(['summary' => 'Form']);
+
+    DictationFieldActionFake::activate('Hello', ['summary' => 'Dictation']);
     DictationFieldActionFake::reset();
 
     expect(DictationFieldActionFake::isActive())->toBeFalse()
-        ->and(AiFormActionFake::isActive())->toBeFalse();
+        ->and(AiFormActionFake::getInstance())->toBe($formFake);
+});
+
+it('fails assertProcessedWith when no AI call on the transcript was made', function () {
+    DictationFieldActionFake::activate('Hello', ['summary' => 'Test']);
+
+    expect(fn () => DictationFieldActionFake::getInstance()->assertProcessedWith(fn () => true))
+        ->toThrow(ExpectationFailedException::class);
 });
 
 it('records calls', function () {

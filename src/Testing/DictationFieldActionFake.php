@@ -2,26 +2,31 @@
 
 namespace Statikbe\FilamentSolaris\Testing;
 
+use Closure;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Prompts\AgentPrompt;
 use LogicException;
-use Statikbe\FilamentSolaris\Actions\AiFormAction;
+use PHPUnit\Framework\Assert;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithTranscript;
 
 /**
  * Fake for {@see DictationFieldAction} (and subclasses). The transcription is
  * answered through laravel/ai's transcription fake with the canned transcript.
- * When the action feeds the transcript through a prompt, that AI call is
- * answered with the canned AI response by an {@see AiFormActionFake}, which is
- * also the active AiFormAction fake (so `AiFormAction::assertCalledWith()` sees
- * the call, as before).
+ * When the action feeds the transcript through a prompt, that AI call (made as
+ * DictationFieldAction too) is answered with the canned AI response and
+ * recorded here, for {@see assertProcessedWith()}. It never answers an
+ * AiFormAction's calls, nor touches an AiFormAction fake.
  */
 class DictationFieldActionFake extends SolarisFake
 {
     use RepliesWithTranscript;
 
+    /**
+     * Shapes and records the replies to the action's AI calls on the
+     * transcript; never registered, so it answers nothing else.
+     */
     protected ?AiFormActionFake $aiFake = null;
 
     protected ?string $misuse = null;
@@ -37,25 +42,10 @@ class DictationFieldActionFake extends SolarisFake
         $fake->useTranscript($transcript);
 
         if ($aiResponse !== null) {
-            $fake->aiFake = AiFormActionFake::activate($aiResponse);
+            $fake->aiFake = AiFormActionFake::unregistered($aiResponse);
         }
 
         return $fake;
-    }
-
-    /**
-     * Reset the fake, including the AiFormActionFake it activated (when that is
-     * still the active one).
-     */
-    public static function reset(): void
-    {
-        $aiFake = static::isActive() ? static::getInstance()->aiFake : null;
-
-        parent::reset();
-
-        if ($aiFake !== null && FakeRouter::registered(AiFormAction::class) === $aiFake) {
-            AiFormActionFake::reset();
-        }
     }
 
     public static function callerClass(): string
@@ -83,6 +73,21 @@ class DictationFieldActionFake extends SolarisFake
         parent::recordPrompt($prompt);
 
         $this->aiFake?->recordPrompt($prompt);
+    }
+
+    /**
+     * Assert the last AI call on the transcript, with the arguments of
+     * {@see AiFormActionFake::assertCalledWith()}: source data (the
+     * transcription), prompt, provider, model, timeout, options, attachments.
+     */
+    public function assertProcessedWith(Closure $callback): void
+    {
+        Assert::assertNotEmpty(
+            $this->aiFake?->calls(),
+            static::failureMessage('Expected DictationFieldAction to send the transcript through a prompt, but it did not.')
+        );
+
+        $this->aiFake->assertCalledWith($callback);
     }
 
     public function misuse(): ?string

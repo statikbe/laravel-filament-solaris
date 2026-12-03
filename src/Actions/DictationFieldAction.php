@@ -260,6 +260,15 @@ class DictationFieldAction extends SolarisAction
         DictationFieldActionFake::getInstance()->assertTranscribedWith($callback);
     }
 
+    /**
+     * Assert the last AI call on the transcript (prompt/preset configured),
+     * with the arguments of {@see AiFormAction::assertCalledWith()}.
+     */
+    public static function assertProcessedWith(Closure $callback): void
+    {
+        DictationFieldActionFake::getInstance()->assertProcessedWith($callback);
+    }
+
     public static function assertNotCalled(): void
     {
         DictationFieldActionFake::getInstance()->assertNotCalled();
