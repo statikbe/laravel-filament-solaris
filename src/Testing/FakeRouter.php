@@ -34,7 +34,8 @@ use Statikbe\FilamentSolaris\Support\HandlerInvocations;
  * with stray-call protection on. Each reply reads the caller from
  * {@see AiCallContext} and asks that caller's fake (or the fake of a parent
  * class) for the answer. A caller without a fake gets a RuntimeException, never
- * a real call.
+ * a real call, and the test fails when the router is reset (the real code may
+ * have swallowed the exception into a notification or a failed row).
  *
  * The router does not mix with laravel/ai fakes the app installs itself for
  * the same things (`SolarisAgent::fake()`, `Image::fake()`, …): registering a
@@ -77,6 +78,11 @@ final class FakeRouter
     private ?FakeTranscriptionGateway $transcriptionGateway = null;
 
     /**
+     * @var array<string, true> the "No Solaris fake for …" messages of calls no fake answered
+     */
+    private array $unfakedCalls = [];
+
+    /**
      * Answer the AI calls started by the given class (or a subclass) with the fake.
      *
      * @throws LogicException for an abstract or too generic caller, or when the
@@ -95,25 +101,28 @@ final class FakeRouter
     /**
      * Stop answering the given class's calls. With no fake left, the laravel/ai
      * fakes the router installed are removed again. Fails the test when the
-     * fake noticed a test-setup mistake (see SolarisFake::misuse()).
+     * fake noticed a test-setup mistake (see SolarisFake::misuse()), or, once
+     * no fake is left, when a call came from a class without a fake.
      */
     public static function forget(string $callerClass): void
     {
         $router = self::instance();
         $fake = $router->fakes[$callerClass] ?? null;
+        $unfakedCalls = [];
 
         unset($router->fakes[$callerClass]);
 
         if ($router->fakes === []) {
-            $router->uninstall();
+            $unfakedCalls = $router->uninstall();
         }
 
-        self::failOnMisuse($fake === null ? [] : [$fake]);
+        self::failOnMisuse($fake === null ? [] : [$fake], $unfakedCalls);
     }
 
     /**
      * Forget every fake and remove the laravel/ai fakes the router installed.
-     * Fails the test when a fake noticed a test-setup mistake.
+     * Fails the test when a fake noticed a test-setup mistake, or when a call
+     * came from a class without a fake.
      */
     public static function reset(): void
     {
@@ -121,25 +130,27 @@ final class FakeRouter
         $fakes = $router->fakes;
 
         $router->fakes = [];
-        $router->uninstall();
+        $unfakedCalls = $router->uninstall();
 
-        self::failOnMisuse($fakes);
+        self::failOnMisuse($fakes, $unfakedCalls);
     }
 
     /**
-     * Fail the test when a forgotten fake noticed a test-setup mistake.
+     * Fail the test when a forgotten fake noticed a test-setup mistake, or a
+     * call came from a class without a fake.
      *
      * @param  array<SolarisFake>  $fakes
+     * @param  list<string>  $unfakedCalls
      */
-    private static function failOnMisuse(array $fakes): void
+    private static function failOnMisuse(array $fakes, array $unfakedCalls = []): void
     {
         $misuses = [];
 
         foreach ($fakes as $fake) {
-            $misuses[spl_object_id($fake)] = $fake->misuse();
+            $misuses[] = $fake->misuse();
         }
 
-        $misuses = array_filter($misuses);
+        $misuses = array_filter([...$misuses, ...$unfakedCalls]);
 
         if ($misuses !== []) {
             Assert::fail(implode(' ', array_unique($misuses)));
@@ -233,8 +244,16 @@ final class FakeRouter
     {
         $caller = AiCallContext::current();
 
-        return self::fakeFor($caller)
-            ?? throw new RuntimeException('No Solaris fake for '.($caller ?? 'an unknown caller'));
+        $fake = self::fakeFor($caller);
+
+        if ($fake === null) {
+            $message = 'No Solaris fake for '.($caller ?? 'an unknown caller');
+            self::instance()->unfakedCalls[$message] = true;
+
+            throw new RuntimeException($message);
+        }
+
+        return $fake;
     }
 
     /**
@@ -335,9 +354,12 @@ final class FakeRouter
     /**
      * Remove the laravel/ai fakes this router installed, leaving any fake the
      * app installed itself. laravel/ai has no API to remove a fake, so this
-     * reaches into the manager's fake state.
+     * reaches into the manager's fake state. Returns (and clears) the messages
+     * of the calls no fake answered.
+     *
+     * @return list<string>
      */
-    private function uninstall(): void
+    private function uninstall(): array
     {
         if (Container::getInstance()->resolved(AiManager::class)) {
             $textGateways = $this->textGateways;
@@ -366,6 +388,11 @@ final class FakeRouter
         $this->transcriptionGateway = null;
 
         HandlerInvocations::observe(null);
+
+        $unfakedCalls = array_keys($this->unfakedCalls);
+        $this->unfakedCalls = [];
+
+        return $unfakedCalls;
     }
 
     /**

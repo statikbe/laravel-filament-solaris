@@ -102,17 +102,32 @@ it('routes a subclass of a faked caller to the parent fake', function () {
     expect(promptAs(FirstCallerChild::class, 'a'))->toBe(['summary' => 'parent']);
 });
 
-it('throws for a caller without a fake while another fake is active', function () {
+it('throws for a caller without a fake while another fake is active, and fails the test on reset', function () {
     FirstCallerFake::activate();
 
-    promptAs(SecondCaller::class, 'a');
-})->throws(RuntimeException::class, 'No Solaris fake for '.SecondCaller::class);
+    expect(fn () => promptAs(SecondCaller::class, 'a'))->toThrow(RuntimeException::class, 'No Solaris fake for '.SecondCaller::class);
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.SecondCaller::class);
+});
 
-it('throws for a call without a caller while a fake is active', function () {
+it('throws for a call without a caller while a fake is active, and fails the test on reset', function () {
     FirstCallerFake::activate();
 
-    promptSolarisAgent('a');
-})->throws(RuntimeException::class, 'No Solaris fake for an unknown caller');
+    expect(fn () => promptSolarisAgent('a'))->toThrow(RuntimeException::class, 'No Solaris fake for an unknown caller');
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for an unknown caller');
+});
+
+it('reports an un-faked call when the last fake is forgotten, not before', function () {
+    FirstCallerFake::activate();
+    SecondCallerFake::activate();
+
+    expect(fn () => promptSolarisAgent('a'))->toThrow(RuntimeException::class);
+
+    FirstCallerFake::reset();
+    expect(fn () => SecondCallerFake::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for an unknown caller');
+
+    // Reported once: the router starts clean again.
+    FakeRouter::reset();
+});
 
 it('throws a Throwable reply from the fake', function () {
     FirstCallerFake::activate()->replyWith = new LogicException('provider down');
@@ -323,11 +338,13 @@ it('routes image generation to the fake of the calling class', function () {
         ->and($fake->calls())->toBe([['image' => 'a cat']]);
 });
 
-it('throws for image generation by a caller without a fake', function () {
+it('throws for image generation by a caller without a fake, and fails the test on reset', function () {
     FirstCallerFake::activate();
 
-    AiCallContext::run(SecondCaller::class, fn () => Image::of('a cat')->generate());
-})->throws(RuntimeException::class, 'No Solaris fake for '.SecondCaller::class);
+    expect(fn () => AiCallContext::run(SecondCaller::class, fn () => Image::of('a cat')->generate()))
+        ->toThrow(RuntimeException::class, 'No Solaris fake for '.SecondCaller::class);
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.SecondCaller::class);
+});
 
 it('routes transcriptions to the fake of the calling class', function () {
     $fake = FirstCallerFake::activate();

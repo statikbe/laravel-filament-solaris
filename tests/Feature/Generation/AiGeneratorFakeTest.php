@@ -172,7 +172,7 @@ it('records the call details the generator resolved', function () {
         ->and($fake->calls()[0]['rows'])->toBe([['name' => 'a', '_index' => 0], ['name' => 'b', '_index' => 1]]);
 });
 
-it('does not answer a headless run with an action fake only', function () {
+it('does not answer a headless run with an action fake only, and fails the test on reset', function () {
     AiGenerateAction::fake(['t' => 'action']);
 
     expect(fn () => AiGenerator::make()
@@ -180,6 +180,7 @@ it('does not answer a headless run with an action fake only', function () {
         ->schema(fn ($s) => ['t' => $s->string()])
         ->runInline())
         ->toThrow(AiException::class, 'No Solaris fake for '.AiGenerator::class);
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.AiGenerator::class);
 });
 
 // ── Review Focus 4: Throwable entries run the real retries ──────
@@ -262,4 +263,5 @@ it('does not answer a headless queued run with the action fake', function () {
         ->each->toContain('No Solaris fake for '.AiGenerator::class);
     AiGenerateAction::assertNotCalled();
     expect($run)->toBeInstanceOf(SolarisBatchRun::class);
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.AiGenerator::class);
 });

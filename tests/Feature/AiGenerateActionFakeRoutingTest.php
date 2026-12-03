@@ -5,12 +5,14 @@ use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Event;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Livewire;
+use PHPUnit\Framework\AssertionFailedError;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Support\HandlerInvocations;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Testing\FakeRouter;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AiFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ProbeGenerateAction;
 
@@ -80,6 +82,9 @@ it('does not record handler calls of an action whose class has no fake', functio
     expect($received)->toBeNull();
     $observed->assertNotCalled();
     expect(AiGenerateActionFake::isActive())->toBeFalse();
+
+    // The un-faked call fails the test when the fakes are reset.
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.AiGenerateAction::class);
 });
 
 it('observes handler calls only while a Solaris fake is active', function () {

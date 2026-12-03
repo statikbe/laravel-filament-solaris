@@ -6,12 +6,14 @@ use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Prompts\ImagePrompt;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Livewire;
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\ExpectationFailedException;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\ImageGenerationAction;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
+use Statikbe\FilamentSolaris\Testing\FakeRouter;
 use Statikbe\FilamentSolaris\Testing\ImageGenerationActionFake;
 use Statikbe\FilamentSolaris\Testing\WithImageGenerationActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AiFormComponent;
@@ -108,6 +110,7 @@ it('fails an un-faked image action call while another Solaris fake is active, wi
         $event->exception->getMessage(),
         'No Solaris fake for '.ImageGenerationAction::class,
     ));
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.ImageGenerationAction::class);
 });
 
 it('previews the faked image and stores it on accept', function () {

@@ -16,6 +16,7 @@ use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\DictationFieldActionFake;
+use Statikbe\FilamentSolaris\Testing\FakeRouter;
 use Statikbe\FilamentSolaris\Testing\WithAiFormActionFake;
 use Statikbe\FilamentSolaris\Testing\WithDictationFieldActionFake;
 use Statikbe\FilamentSolaris\Testing\WithDictationToolbarActionFake;
@@ -87,6 +88,7 @@ it('does not answer an un-faked AiFormAction with the dictation fake\'s AI respo
         'No Solaris fake for '.AiFormAction::class,
     ));
     DictationFieldAction::assertNotCalled();
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.AiFormAction::class);
 });
 
 it('keeps an AiFormAction fake and a dictation fake apart', function () {
@@ -139,6 +141,7 @@ it('fails an un-faked dictation while another Solaris fake is active, without a 
         $event->exception->getMessage(),
         'No Solaris fake for '.DictationFieldAction::class,
     ));
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.DictationFieldAction::class);
 });
 
 it('transcribes the toolbar dictation through laravel/ai on the real path under the fake', function () {
@@ -168,4 +171,5 @@ it('fails an un-faked toolbar dictation while the field dictation is faked', fun
         'No Solaris fake for '.DictationToolbarAction::class,
     ));
     DictationFieldAction::assertNotCalled();
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'No Solaris fake for '.DictationToolbarAction::class);
 });
