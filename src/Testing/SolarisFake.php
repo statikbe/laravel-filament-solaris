@@ -100,6 +100,17 @@ abstract class SolarisFake
     }
 
     /**
+     * A test-setup mistake the fake noticed during a call (e.g. a fakeEach()
+     * queue that ran out), which {@see FakeRouter} fails the test with on reset.
+     * The call itself failed like a provider error, which the real code may
+     * have swallowed into a failed row.
+     */
+    public function misuse(): ?string
+    {
+        return null;
+    }
+
+    /**
      * @internal Called by {@see FakeRouter} for each text prompt this fake answers.
      */
     public function recordPrompt(AgentPrompt $prompt): void

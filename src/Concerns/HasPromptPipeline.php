@@ -412,23 +412,10 @@ trait HasPromptPipeline
 
         $fakeActive = AiFormActionFake::isActive();
 
-        $generator = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput);
-
-        // The call itself reaches the fake through laravel/ai; it records what
-        // the action resolved (the fake only sees the prompt and attachments).
-        if ($fakeActive) {
-            ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
-
-            AiFormActionFake::getInstance()->expectCall(
-                $this->getName(),
-                $sourceData,
-                $prompt,
-                $provider,
-                $model,
-                $this->resolveTimeout(),
-                $this->resolveGenerationOptions(),
-            );
-        }
+        // Set here, not inside buildPipelineGenerator(), so an override of that
+        // method still carries the source data with the call.
+        $generator = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput)
+            ->callDetails($userInput, $sourceData);
 
         try {
             $result = $generator->runInline();

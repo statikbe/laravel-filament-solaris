@@ -16,6 +16,7 @@ use Livewire\LivewireServiceProvider;
 use Livewire\Mechanisms\DataStore;
 use Orchestra\Testbench\TestCase as Orchestra;
 use Statikbe\FilamentSolaris\FilamentSolarisServiceProvider;
+use Statikbe\FilamentSolaris\Testing\FakeRouter;
 use Statikbe\FilamentSolaris\Tests\Providers\TestPanelProvider;
 
 class TestCase extends Orchestra
@@ -31,6 +32,17 @@ class TestCase extends Orchestra
             DataStore::class,
             $this->app->make(DataStore::class),
         );
+    }
+
+    protected function tearDown(): void
+    {
+        // Forget every Solaris fake while the app is still there; fails the
+        // test when a fake noticed a setup mistake (e.g. an exhausted fakeEach()).
+        if (isset($this->app)) {
+            FakeRouter::reset();
+        }
+
+        parent::tearDown();
     }
 
     protected function getPackageProviders($app)

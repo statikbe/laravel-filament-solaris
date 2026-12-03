@@ -6,6 +6,7 @@ use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Exceptions\RateLimitedException;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Prompts\AgentPrompt;
+use PHPUnit\Framework\AssertionFailedError;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
@@ -121,7 +122,7 @@ it('fails every call under fakeError()', function () {
         ->toThrow(AiException::class, 'provider down');
 });
 
-it('fails the call once a fakeEach() queue runs out', function () {
+it('fails the call once a fakeEach() queue runs out, and the test on reset', function () {
     AiGenerator::fakeEach([]);
 
     expect(fn () => AiGenerator::make()
@@ -129,6 +130,46 @@ it('fails the call once a fakeEach() queue runs out', function () {
         ->schema(fn ($s) => ['t' => $s->string()])
         ->runInline())
         ->toThrow(AiException::class, 'fakeEach queue exhausted');
+
+    expect(fn () => FakeRouter::reset())->toThrow(AssertionFailedError::class, 'AiGenerator fakeEach queue exhausted');
+    expect(FakeRouter::isActive())->toBeFalse();
+});
+
+it('fails the test on the fake reset when a swallowed call ran out of responses', function () {
+    AiGenerator::fakeEach([]);
+
+    $summary = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->inputRows(fakeTestRows())
+        ->resultsTo(Create::records())
+        ->runInline();
+
+    expect($summary->failed)->toBe(2);
+    expect(fn () => AiGeneratorFake::reset())->toThrow(AssertionFailedError::class, 'fakeEach queue exhausted');
+});
+
+it('does not fail on reset when the queue was used up exactly', function () {
+    AiGenerator::fakeEach([['t' => 'x']]);
+
+    AiGenerator::make()->prompt('P')->schema(fn ($s) => ['t' => $s->string()])->runInline();
+
+    AiGeneratorFake::reset();
+    expect(FakeRouter::isActive())->toBeFalse();
+});
+
+it('records the call details the generator resolved', function () {
+    $fake = AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+
+    AiGenerator::make()
+        ->eventSource('headless-import')
+        ->forModel(SeedCategory::class)
+        ->inputRows(fakeTestRows()->userInput(['tone' => 'dry', 'empty' => '']))
+        ->resultsTo(Create::records())
+        ->runInline();
+
+    expect($fake->calls()[0]['name'])->toBe('headless-import')
+        ->and($fake->calls()[0]['userInput'])->toBe(['tone' => 'dry', 'empty' => ''])
+        ->and($fake->calls()[0]['rows'])->toBe([['name' => 'a', '_index' => 0], ['name' => 'b', '_index' => 1]]);
 });
 
 it('does not answer a headless run with an action fake only', function () {
@@ -196,6 +237,9 @@ it('answers a headless queued run on the sync queue', function () {
     expect($run->refresh()->succeeded)->toBe(2)
         ->and(SeedCategory::query()->orderBy('id')->pluck('name')->all())->toBe(['A', 'B']);
     $fake->assertCalledTimes(1);
+    $fake->assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Upper-case them.')
+        && str_contains($prompt->prompt, '## Records')
+        && str_contains($prompt->prompt, '"name": "b"'));
 });
 
 it('does not answer a headless queued run with the action fake', function () {

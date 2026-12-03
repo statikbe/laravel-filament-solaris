@@ -24,6 +24,7 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
@@ -124,6 +125,12 @@ class AiGenerator
 
     /** The current run's options; filled at {@see runInline()} / {@see runQueued()} start. */
     protected Inline|Queued|null $runOptions = null;
+
+    /** @var array<string, mixed>|null  set by {@see callDetails()}; null = the Rows user input */
+    protected ?array $callUserInput = null;
+
+    /** @var array<string, mixed> */
+    protected array $callSourceData = [];
 
     public function __construct()
     {
@@ -248,6 +255,25 @@ class AiGenerator
     {
         $this->sourceName = $name;
         $this->sourceClass = $sourceClass ?? $this->sourceClass;
+
+        return $this;
+    }
+
+    /**
+     * Extra details of the calls this generator makes, as the calling action
+     * resolved them: its user input (a single call has no Rows to carry it)
+     * and the form's source data. They travel with every call in its
+     * {@see AiCallDescriptor}.
+     *
+     * @internal
+     *
+     * @param  array<string, mixed>|null  $userInput
+     * @param  array<string, mixed>  $sourceData
+     */
+    public function callDetails(?array $userInput = null, array $sourceData = []): static
+    {
+        $this->callUserInput = $userInput;
+        $this->callSourceData = $sourceData;
 
         return $this;
     }
@@ -875,7 +901,7 @@ class AiGenerator
 
             $this->options->applyTo($agent);
 
-            return $this->callAgent($agent, $instruction, $files)->toArray();
+            return $this->callAgent($agent, $instruction, $files, [$row])->toArray();
         };
     }
 
@@ -1015,6 +1041,7 @@ class AiGenerator
 
         return function (array $batch) use ($promptBuilder, $schemaResolver, $userInput): BatchResponse {
             $instruction = $promptBuilder->build($this->prompt, $batch, $userInput);
+            [, $rows] = $promptBuilder->enrich($batch);
 
             $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
 
@@ -1025,7 +1052,7 @@ class AiGenerator
             $this->options->applyTo($agent);
 
             try {
-                $response = $this->callAgent($agent, $instruction);
+                $response = $this->callAgent($agent, $instruction, null, $rows);
             } catch (AiException $e) {
                 throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
             }
@@ -1252,8 +1279,9 @@ class AiGenerator
      * path re-wraps it as a BatchGenerationException.
      *
      * @param  ?array<int, File>  $attachments  the call's files; null = the run-level ->attachments()
+     * @param  array<int, array<string, mixed>|Model>  $rows  the rows the call is about (see {@see AiCallDescriptor})
      */
-    protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null): StructuredAgentResponse
+    protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null, array $rows = []): StructuredAgentResponse
     {
         $files = $attachments ?? $this->attachments;
         $provider = $this->resolveProvider();
@@ -1268,6 +1296,17 @@ class AiGenerator
             $model,
             $this->hasUser ? $this->user : auth()->user(),
             $this->livewire,
+            new AiCallDescriptor(
+                name: $this->sourceName,
+                userInput: $this->callUserInput ?? $this->resolveUserInput(),
+                rows: $rows,
+                sourceData: $this->callSourceData,
+                prompt: $prompt,
+                provider: $this->provider,
+                model: $this->model,
+                timeout: $this->timeout,
+                options: $this->options,
+            ),
         );
     }
 

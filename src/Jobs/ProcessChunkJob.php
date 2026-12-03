@@ -28,6 +28,7 @@ use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
@@ -296,7 +297,7 @@ class ProcessChunkJob implements ShouldQueue
 
         try {
             $files = $this->rehydrateAttachments();
-            $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files));
+            $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, $this->rowDescriptors));
         } catch (Throwable $e) {
             // A rehydrate or AI failure fails the chunk, not the job.
             throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
@@ -323,7 +324,7 @@ class ProcessChunkJob implements ShouldQueue
 
         $agent = $this->makeAgent();
 
-        $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files))->toArray();
+        $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, [$row]))->toArray();
 
         $this->markWritingStarted();
 
@@ -358,8 +359,9 @@ class ProcessChunkJob implements ShouldQueue
      * headless run ({@see AiCaller::callerFor()}).
      *
      * @param  array<int, File>  $files
+     * @param  array<int, array<string, mixed>>  $rows  the chunk's row descriptors, or the one row of a per-row job
      */
-    private function callAgent(SolarisAgent $agent, array $files): StructuredAgentResponse
+    private function callAgent(SolarisAgent $agent, array $files, array $rows): StructuredAgentResponse
     {
         $config = $this->config;
 
@@ -371,6 +373,14 @@ class ProcessChunkJob implements ShouldQueue
             $config->model,
             $this->runUser(),
             null,
+            new AiCallDescriptor(
+                name: $config->actionName,
+                rows: $rows,
+                prompt: $this->prompt,
+                provider: $config->provider,
+                model: $config->model,
+                timeout: $config->timeout,
+            ),
         );
     }
 

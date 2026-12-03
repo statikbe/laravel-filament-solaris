@@ -27,6 +27,9 @@ trait RepliesWithCannedResponses
 
     protected ?string $errorMessage = null;
 
+    /** Set when a call found the fakeEach() queue empty; reported on reset. */
+    protected ?string $exhausted = null;
+
     /**
      * @param  array<string, mixed>  $response
      */
@@ -94,7 +97,9 @@ trait RepliesWithCannedResponses
     }
 
     /**
-     * The next response; an exhausted queue becomes this call's failure.
+     * The next response. An exhausted queue becomes this call's failure (the
+     * real code handles it like a provider error) and is remembered, so the
+     * test still fails when the fake is reset.
      *
      * @return array<string, mixed>|Throwable
      */
@@ -103,8 +108,15 @@ trait RepliesWithCannedResponses
         try {
             return $this->nextResponse();
         } catch (AiGenerateActionFakeException $e) {
+            $this->exhausted = $e->getMessage();
+
             return $e;
         }
+    }
+
+    public function misuse(): ?string
+    {
+        return $this->exhausted;
     }
 
     /**

@@ -3,11 +3,14 @@
 namespace Statikbe\FilamentSolaris\Testing;
 
 use Closure;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Files\File;
 use PHPUnit\Framework\Assert;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\Support\AiCallContext;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithCannedResponses;
 
@@ -16,8 +19,8 @@ use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithCannedResponses;
  * queue. Answers the action's AI calls through laravel/ai's fake, so the real
  * prompt building, retries, events and write-back run.
  *
- * Each call is recorded with the user input and rows read back from the prompt
- * (`## User context`, `## Records` / `## Record`) and the call's attachments.
+ * Each call is recorded with the action name, user input and rows from the
+ * call's {@see AiCallDescriptor}, and the call's attachments.
  */
 class AiGenerateActionFake extends SolarisFake
 {
@@ -39,12 +42,14 @@ class AiGenerateActionFake extends SolarisFake
     {
         $response = $this->nextResponseOrFailure();
 
+        $call = AiCallContext::descriptor();
+
         $this->recordCall(
-            static::callerLabel(),
+            $call->name ?? static::callerLabel(),
             is_array($response) ? $response : [],
-            self::jsonBlock($prompt, 'User context') ?? [],
+            $call->userInput ?? [],
             $attachments->values()->all(),
-            self::promptRows($prompt),
+            $call->rows ?? [],
         );
 
         return $this->answer($response);
@@ -54,7 +59,7 @@ class AiGenerateActionFake extends SolarisFake
      * @param  array<string, mixed>  $data
      * @param  array<string, mixed>  $userInput
      * @param  array<int, File>  $attachments
-     * @param  array<int, array<string, mixed>>  $batch
+     * @param  array<int, array<string, mixed>|Model>  $batch
      */
     public function recordCall(string $actionName, array $data, array $userInput = [], array $attachments = [], array $batch = []): void
     {
@@ -65,41 +70,6 @@ class AiGenerateActionFake extends SolarisFake
             'attachments' => $attachments,
             'batch' => $batch,
         ]);
-    }
-
-    /**
-     * The rows the prompt sends: the `## Records` list of a batched call (with
-     * their identifier), the one `## Record` of a one-call-per-row call, else none.
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    protected static function promptRows(string $prompt): array
-    {
-        $records = self::jsonBlock($prompt, 'Records');
-
-        if ($records !== null) {
-            return array_values($records);
-        }
-
-        $record = self::jsonBlock($prompt, 'Record');
-
-        return $record === null ? [] : [$record];
-    }
-
-    /**
-     * The decoded JSON of the prompt's `## {$heading}` block, if any.
-     *
-     * @return array<int|string, mixed>|null
-     */
-    protected static function jsonBlock(string $prompt, string $heading): ?array
-    {
-        if (preg_match('/^## '.preg_quote($heading, '/')."\n```json\n(.*?)\n```/ms", $prompt, $match) !== 1) {
-            return null;
-        }
-
-        $decoded = json_decode($match[1], true);
-
-        return is_array($decoded) ? $decoded : null;
     }
 
     public function assertCalled(): void

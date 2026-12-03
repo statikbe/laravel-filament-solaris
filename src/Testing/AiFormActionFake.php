@@ -9,6 +9,8 @@ use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\File;
 use PHPUnit\Framework\Assert;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
+use Statikbe\FilamentSolaris\Support\AiCallContext;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 
 /**
@@ -17,14 +19,6 @@ use Statikbe\FilamentSolaris\Support\GenerationOptions;
  */
 class AiFormActionFake extends SolarisFake
 {
-    /**
-     * The pipeline call about to be made, set by the action; completed with the
-     * call's attachments and recorded when the call reaches {@see reply()}.
-     *
-     * @var array{name: string, sourceData: array<string, mixed>, prompt: string, provider: Lab|array<int|string, string>|string|null, model: ?string, timeout: ?int, options: GenerationOptions}|null
-     */
-    protected ?array $pendingCall = null;
-
     /**
      * @var array<string, mixed>
      */
@@ -108,50 +102,23 @@ class AiFormActionFake extends SolarisFake
     }
 
     /**
-     * Describe the pipeline call the action is about to make; recorded once the
-     * call reaches the fake.
-     *
-     * @param  array<string, mixed>  $sourceData
-     * @param  Lab|array<int|string, string>|string|null  $provider
-     */
-    public function expectCall(string $actionName, array $sourceData, string $prompt, Lab|array|string|null $provider, ?string $model, ?int $timeout, GenerationOptions $options): void
-    {
-        $this->pendingCall = [
-            'name' => $actionName,
-            'sourceData' => $sourceData,
-            'prompt' => $prompt,
-            'provider' => $provider,
-            'model' => $model,
-            'timeout' => $timeout,
-            'options' => $options,
-        ];
-    }
-
-    /**
-     * Answer the pipeline call: record it, then throw on a simulated error or
+     * Answer the pipeline call: record it (with what the action resolved, from
+     * the call's {@see AiCallDescriptor}), then throw on a simulated error or
      * timeout, or return the canned response.
      */
     public function reply(string $prompt, Collection $attachments, TextProvider $provider, string $model): mixed
     {
-        $call = $this->pendingCall ?? [
-            'name' => static::callerLabel(),
-            'sourceData' => [],
-            'prompt' => $prompt,
-            'provider' => null,
-            'model' => null,
-            'timeout' => null,
-            'options' => new GenerationOptions,
-        ];
-        $this->pendingCall = null;
+        $call = AiCallContext::descriptor();
+        $name = $call->name ?? static::callerLabel();
 
         $this->recordCall(
-            $call['name'],
-            $call['sourceData'],
-            $call['prompt'],
-            $call['provider'],
-            $call['model'],
-            $call['timeout'],
-            $call['options'],
+            $name,
+            $call->sourceData ?? [],
+            $call->prompt ?? $prompt,
+            $call?->provider,
+            $call?->model,
+            $call?->timeout,
+            $call->options ?? new GenerationOptions,
             $attachments->values()->all(),
         );
 
@@ -165,7 +132,7 @@ class AiFormActionFake extends SolarisFake
             throw new AiException($failure);
         }
 
-        return $this->resolve($call['name']) ?? [];
+        return $this->resolve($name) ?? [];
     }
 
     /**

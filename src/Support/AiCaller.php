@@ -40,6 +40,7 @@ final class AiCaller
      * @param  Closure(): TResponse  $call  the provider call itself
      * @param  class-string  $actionClass  the dispatching action, or the generator's source class when headless
      * @param  Lab|array<mixed>|string|null  $provider  the requested provider (event + log)
+     * @param  ?AiCallDescriptor  $descriptor  what the call is about, for the test fakes
      * @return TResponse
      *
      * @throws AiException
@@ -52,11 +53,12 @@ final class AiCaller
         ?string $model,
         ?Authenticatable $user,
         ?object $livewire,
+        ?AiCallDescriptor $descriptor = null,
     ): mixed {
         $startedAt = microtime(true);
 
         try {
-            $response = AiCallContext::run(self::callerFor($actionClass), $call);
+            $response = AiCallContext::run(self::callerFor($actionClass), $call, $descriptor);
         } catch (\Throwable $original) {
             // Every Throwable, not just AiException: providers can leak a raw
             // RequestException past laravel/ai's failover wrapper.

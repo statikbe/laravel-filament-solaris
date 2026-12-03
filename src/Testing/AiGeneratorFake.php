@@ -5,6 +5,8 @@ namespace Statikbe\FilamentSolaris\Testing;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Support\AiCallContext;
+use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithCannedResponses;
 
 /**
@@ -12,7 +14,8 @@ use Statikbe\FilamentSolaris\Testing\Concerns\RepliesWithCannedResponses;
  * answers the AI calls a generator starts outside a Filament action. Calls from
  * an action are answered by that action's own fake.
  *
- * Each call is recorded with its prompt, attachments, provider and model; use
+ * Each call is recorded with its name, user input and rows (from the call's
+ * {@see AiCallDescriptor}), prompt, attachments, provider and model; use
  * {@see assertPrompted()} to inspect the full laravel/ai prompt.
  */
 class AiGeneratorFake extends SolarisFake
@@ -28,7 +31,12 @@ class AiGeneratorFake extends SolarisFake
     {
         $response = $this->nextResponseOrFailure();
 
+        $call = AiCallContext::descriptor();
+
         $this->record([
+            'name' => $call?->name,
+            'userInput' => $call->userInput ?? [],
+            'rows' => $call->rows ?? [],
             'prompt' => $prompt,
             'attachments' => $attachments->values()->all(),
             'provider' => $provider->name(),

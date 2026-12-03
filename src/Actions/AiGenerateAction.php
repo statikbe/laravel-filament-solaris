@@ -865,7 +865,8 @@ class AiGenerateAction extends SolarisAction
         // execute() routes here only without ->forModel(); validateConfiguration()
         // then guarantees ->outputSchema(). Not sanitized: the handler gets raw output.
         $generator = $this->baseGenerator($provider, $model, $this->resolveAttachments($userInput))
-            ->prompt($this->renderSingleCallPrompt($userInput));
+            ->prompt($this->renderSingleCallPrompt($userInput))
+            ->callDetails($userInput);
 
         try {
             $result = $generator->runInline();

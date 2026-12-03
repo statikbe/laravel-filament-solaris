@@ -15,6 +15,7 @@ use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Prompts\ImagePrompt;
 use Laravel\Ai\Prompts\TranscriptionPrompt;
 use LogicException;
+use PHPUnit\Framework\Assert;
 use ReflectionClass;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
@@ -90,28 +91,56 @@ final class FakeRouter
 
     /**
      * Stop answering the given class's calls. With no fake left, the laravel/ai
-     * fakes the router installed are removed again.
+     * fakes the router installed are removed again. Fails the test when the
+     * fake noticed a test-setup mistake (see SolarisFake::misuse()).
      */
     public static function forget(string $callerClass): void
     {
         $router = self::instance();
+        $fake = $router->fakes[$callerClass] ?? null;
 
         unset($router->fakes[$callerClass]);
 
         if ($router->fakes === []) {
             $router->uninstall();
         }
+
+        self::failOnMisuse($fake === null ? [] : [$fake]);
     }
 
     /**
      * Forget every fake and remove the laravel/ai fakes the router installed.
+     * Fails the test when a fake noticed a test-setup mistake.
      */
     public static function reset(): void
     {
         $router = self::instance();
+        $fakes = $router->fakes;
 
         $router->fakes = [];
         $router->uninstall();
+
+        self::failOnMisuse($fakes);
+    }
+
+    /**
+     * Fail the test when a forgotten fake noticed a test-setup mistake.
+     *
+     * @param  array<SolarisFake>  $fakes
+     */
+    private static function failOnMisuse(array $fakes): void
+    {
+        $misuses = [];
+
+        foreach ($fakes as $fake) {
+            $misuses[spl_object_id($fake)] = $fake->misuse();
+        }
+
+        $misuses = array_filter($misuses);
+
+        if ($misuses !== []) {
+            Assert::fail(implode(' ', array_unique($misuses)));
+        }
     }
 
     /**
