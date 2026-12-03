@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Testing;
 
 use Closure;
+use Filament\Actions\Action;
 use Illuminate\Container\Container;
 use Illuminate\Support\Collection;
 use Laravel\Ai\AiManager;
@@ -13,7 +14,10 @@ use Laravel\Ai\Gateway\FakeTranscriptionGateway;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Prompts\ImagePrompt;
 use Laravel\Ai\Prompts\TranscriptionPrompt;
+use LogicException;
+use ReflectionClass;
 use RuntimeException;
+use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Support\AiCallContext;
@@ -26,8 +30,12 @@ use Statikbe\FilamentSolaris\Support\AiCallContext;
  * with stray-call protection on. Each reply reads the caller from
  * {@see AiCallContext} and asks that caller's fake (or the fake of a parent
  * class) for the answer. A caller without a fake gets a RuntimeException, never
- * a real call. A laravel/ai fake the app installed itself is never replaced
- * or removed.
+ * a real call.
+ *
+ * The router does not mix with laravel/ai fakes the app installs itself for
+ * the same things (`SolarisAgent::fake()`, `Image::fake()`, …): registering a
+ * Solaris fake on top of one throws, and the assertions say so when the app
+ * replaced one of the router's fakes afterwards.
  *
  * The state lives in the application container, so it starts empty with every
  * application, just like laravel/ai's own fakes.
@@ -38,6 +46,17 @@ final class FakeRouter
      * The Solaris agent classes that are always faked together.
      */
     public const AGENT_CLASSES = [SolarisAgent::class, ConversationalSolarisAgent::class];
+
+    /**
+     * The laravel/ai fake state the router reads or clears; laravel/ai has no
+     * API for either.
+     */
+    private const MANAGER_PROPERTIES = ['fakeAgentGateways', 'recordedPrompts', 'fakeImageGateway', 'fakeTranscriptionGateway'];
+
+    /**
+     * Calling classes too generic to fake: a fake for them would answer every action.
+     */
+    private const REFUSED_CALLERS = [Action::class, SolarisAction::class];
 
     /**
      * @var array<string, SolarisFake> calling class => fake
@@ -55,13 +74,18 @@ final class FakeRouter
 
     /**
      * Answer the AI calls started by the given class (or a subclass) with the fake.
+     *
+     * @throws LogicException for an abstract or too generic caller, or when the
+     *                        app already faked a Solaris agent, images or transcriptions itself
      */
     public static function register(string $callerClass, SolarisFake $fake): void
     {
+        self::ensureFakeableCaller($callerClass);
+
         $router = self::instance();
 
+        $router->install($callerClass);
         $router->fakes[$callerClass] = $fake;
-        $router->install();
     }
 
     /**
@@ -131,6 +155,24 @@ final class FakeRouter
         return null;
     }
 
+    /**
+     * Why the router may not be seeing calls: the fakes it installed that the
+     * app replaced since (e.g. `SolarisAgent::fake()` after a Solaris fake was
+     * activated). Null when nothing was replaced.
+     */
+    public static function replacedFakesHint(): ?string
+    {
+        $replaced = self::instance()->replacedFakes();
+
+        if ($replaced === []) {
+            return null;
+        }
+
+        return implode(', ', $replaced).' faked directly after a Solaris fake was activated, so those calls no longer '
+            .'reach the Solaris fakes. Don\'t mix laravel/ai fakes of these with Solaris fakes: use the action\'s '
+            .'fake() and assertPrompted() instead.';
+    }
+
     private static function instance(): self
     {
         $container = Container::getInstance();
@@ -142,6 +184,19 @@ final class FakeRouter
         return $container->make(self::class);
     }
 
+    private static function ensureFakeableCaller(string $callerClass): void
+    {
+        if (! class_exists($callerClass)) {
+            throw new LogicException("A Solaris fake needs an existing calling class, [{$callerClass}] is not one.");
+        }
+
+        if (in_array($callerClass, self::REFUSED_CALLERS, true) || (new ReflectionClass($callerClass))->isAbstract()) {
+            throw new LogicException(
+                "A Solaris fake can't answer [{$callerClass}]: fake a concrete action (or the generator), not a base class."
+            );
+        }
+    }
+
     private static function fakeForCurrentCaller(): SolarisFake
     {
         $caller = AiCallContext::current();
@@ -151,31 +206,47 @@ final class FakeRouter
     }
 
     /**
-     * Install the routing fakes that are not installed yet. A laravel/ai fake
-     * the app installed itself (e.g. its own Image::fake()) is left in place
-     * and keeps answering.
+     * Install the routing fakes, all of them or none: refuses when the app
+     * already faked any of them itself.
      */
-    private function install(): void
+    private function install(string $callerClass): void
     {
         $manager = $this->manager();
+        $label = class_basename($callerClass);
 
         foreach (self::AGENT_CLASSES as $agentClass) {
-            if (! isset($this->textGateways[$agentClass]) && ! $manager->hasFakeGatewayFor($agentClass)) {
-                $this->textGateways[$agentClass] = $agentClass::fake($this->textReply($agentClass))->preventStrayPrompts();
+            if (! isset($this->textGateways[$agentClass]) && $manager->hasFakeGatewayFor($agentClass)) {
+                throw $this->alreadyFaked(class_basename($agentClass), class_basename($agentClass).'::fake()', $label);
             }
         }
 
-        if ($this->imageGateway === null && ! $manager->imagesAreFaked()) {
-            $this->imageGateway = $manager
-                ->fakeImages(fn (ImagePrompt $prompt): mixed => self::fakeForCurrentCaller()->replyToImage($prompt))
-                ->preventStrayImages();
+        if ($this->imageGateway === null && $manager->imagesAreFaked()) {
+            throw $this->alreadyFaked('Image generation', 'Image::fake()', $label);
         }
 
-        if ($this->transcriptionGateway === null && ! $manager->transcriptionsAreFaked()) {
-            $this->transcriptionGateway = $manager
-                ->fakeTranscriptions(fn (TranscriptionPrompt $prompt): mixed => self::fakeForCurrentCaller()->replyToTranscription($prompt))
-                ->preventStrayTranscriptions();
+        if ($this->transcriptionGateway === null && $manager->transcriptionsAreFaked()) {
+            throw $this->alreadyFaked('Transcription', 'Transcription::fake()', $label);
         }
+
+        foreach (self::AGENT_CLASSES as $agentClass) {
+            $this->textGateways[$agentClass] ??= $agentClass::fake($this->textReply($agentClass))->preventStrayPrompts();
+        }
+
+        $this->imageGateway ??= $manager
+            ->fakeImages(fn (ImagePrompt $prompt): mixed => self::fakeForCurrentCaller()->replyToImage($prompt))
+            ->preventStrayImages();
+
+        $this->transcriptionGateway ??= $manager
+            ->fakeTranscriptions(fn (TranscriptionPrompt $prompt): mixed => self::fakeForCurrentCaller()->replyToTranscription($prompt))
+            ->preventStrayTranscriptions();
+    }
+
+    private function alreadyFaked(string $what, string $call, string $callerLabel): LogicException
+    {
+        return new LogicException(
+            "{$what} is already faked directly ({$call}); don't mix that with Solaris fakes. "
+            ."Use {$callerLabel}::fake() and assertPrompted() instead."
+        );
     }
 
     /**
@@ -195,16 +266,49 @@ final class FakeRouter
     }
 
     /**
+     * @return list<string>
+     */
+    private function replacedFakes(): array
+    {
+        if (! Container::getInstance()->resolved(AiManager::class)) {
+            return [];
+        }
+
+        $gateways = Closure::bind(fn (): array => $this->fakeAgentGateways, $this->internalsOfManager(), AiManager::class)();
+        $replaced = [];
+
+        foreach ($this->textGateways as $agentClass => $gateway) {
+            if (($gateways[$agentClass] ?? null) !== $gateway) {
+                $replaced[] = class_basename($agentClass);
+            }
+        }
+
+        $manager = $this->manager();
+
+        if ($this->imageGateway !== null && $manager->fakeImageGateway() !== $this->imageGateway) {
+            $replaced[] = 'Image generation';
+        }
+
+        if ($this->transcriptionGateway !== null && $manager->fakeTranscriptionGateway() !== $this->transcriptionGateway) {
+            $replaced[] = 'Transcription';
+        }
+
+        return $replaced;
+    }
+
+    /**
      * Remove the laravel/ai fakes this router installed, leaving any fake the
      * app installed itself. laravel/ai has no API to remove a fake, so this
      * reaches into the manager's fake state.
      */
     private function uninstall(): void
     {
-        $container = Container::getInstance();
+        if (Container::getInstance()->resolved(AiManager::class)) {
+            $textGateways = $this->textGateways;
+            $image = $this->imageGateway;
+            $transcription = $this->transcriptionGateway;
 
-        if ($container->resolved(AiManager::class)) {
-            Closure::bind(function (array $textGateways, ?FakeImageGateway $image, ?FakeTranscriptionGateway $transcription): void {
+            Closure::bind(function () use ($textGateways, $image, $transcription): void {
                 foreach ($textGateways as $agentClass => $gateway) {
                     if (($this->fakeAgentGateways[$agentClass] ?? null) === $gateway) {
                         unset($this->fakeAgentGateways[$agentClass], $this->recordedPrompts[$agentClass]);
@@ -218,7 +322,7 @@ final class FakeRouter
                 if ($transcription !== null && $this->fakeTranscriptionGateway === $transcription) {
                     $this->fakeTranscriptionGateway = null;
                 }
-            }, $this->manager(), AiManager::class)($this->textGateways, $this->imageGateway, $this->transcriptionGateway);
+            }, $this->internalsOfManager(), AiManager::class)();
         }
 
         $this->textGateways = [];
@@ -235,13 +339,31 @@ final class FakeRouter
     {
         $prompts = Closure::bind(
             fn (): array => $this->recordedPrompts[$agentClass] ?? [],
-            $this->manager(),
+            $this->internalsOfManager(),
             AiManager::class,
         )();
 
         $last = end($prompts);
 
         return $last instanceof AgentPrompt ? $last : null;
+    }
+
+    /**
+     * laravel/ai's manager, for binding into its protected fake state (it has
+     * no API to read recorded prompts or remove a fake). Fails loudly when
+     * laravel/ai's internals changed.
+     */
+    private function internalsOfManager(): AiManager
+    {
+        foreach (self::MANAGER_PROPERTIES as $property) {
+            if (! property_exists(AiManager::class, $property)) {
+                throw new LogicException(
+                    "laravel/ai's internals changed: AiManager has no [{$property}] property, which the Solaris fakes rely on."
+                );
+            }
+        }
+
+        return $this->manager();
     }
 
     private function manager(): AiManager

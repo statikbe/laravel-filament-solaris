@@ -127,7 +127,7 @@ abstract class SolarisFake
     {
         Assert::assertNotEmpty(
             $this->calls,
-            'Expected '.static::callerLabel().' to be called, but it was not.'
+            static::failureMessage('Expected '.static::callerLabel().' to be called, but it was not.')
         );
     }
 
@@ -135,7 +135,7 @@ abstract class SolarisFake
     {
         Assert::assertEmpty(
             $this->calls,
-            'Expected '.static::callerLabel().' not to be called, but it was called '.count($this->calls).' times.'
+            static::failureMessage('Expected '.static::callerLabel().' not to be called, but it was called '.count($this->calls).' times.')
         );
     }
 
@@ -144,7 +144,7 @@ abstract class SolarisFake
         Assert::assertCount(
             $count,
             $this->calls,
-            'Expected '.static::callerLabel()." to be called {$count} times, but it was called ".count($this->calls).' times.'
+            static::failureMessage('Expected '.static::callerLabel()." to be called {$count} times, but it was called ".count($this->calls).' times.')
         );
     }
 
@@ -157,7 +157,7 @@ abstract class SolarisFake
     {
         Assert::assertTrue(
             (new Collection($this->prompts))->contains(fn (AgentPrompt $prompt): bool => $callback($prompt)),
-            'An expected '.static::callerLabel().' prompt was not received.'
+            static::failureMessage('An expected '.static::callerLabel().' prompt was not received.')
         );
     }
 
@@ -167,6 +167,17 @@ abstract class SolarisFake
     protected function record(array $call): void
     {
         $this->calls[] = $call;
+    }
+
+    /**
+     * The assertion message, plus a hint when the app replaced one of the
+     * router's laravel/ai fakes (so calls may have bypassed this fake).
+     */
+    protected static function failureMessage(string $message): string
+    {
+        $hint = FakeRouter::replacedFakesHint();
+
+        return $hint === null ? $message : $message.' '.$hint;
     }
 
     protected static function callerLabel(): string

@@ -1,11 +1,13 @@
 <?php
 
+use Filament\Actions\Action;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Ai;
 use Laravel\Ai\Image;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Transcription;
 use PHPUnit\Framework\AssertionFailedError;
+use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Support\AiCallContext;
@@ -13,6 +15,7 @@ use Statikbe\FilamentSolaris\Testing\FakeRouter;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\FirstCaller;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\FirstCallerChild;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\FirstCallerFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\ScriptedFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\SecondCaller;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\SecondCallerFake;
 
@@ -147,16 +150,72 @@ it('reset removes every fake it installed', function () {
         ->and(SecondCallerFake::isActive())->toBeFalse();
 });
 
-it('never replaces or removes a laravel/ai fake the app installed itself', function () {
-    $appGateway = Image::fake();
-    FirstCallerFake::activate();
+// --- Mixing with the app's own laravel/ai fakes ---
 
-    expect(Ai::fakeImageGateway())->toBe($appGateway);
+it('refuses a Solaris fake when the app already faked an agent, images or transcriptions', function (Closure $appFake, string $message) {
+    $appFake();
+
+    expect(fn () => FirstCallerFake::activate())->toThrow(LogicException::class, $message);
+
+    // Nothing half-installed: neither agent class is faked by the router.
+    expect(FakeRouter::isActive())->toBeFalse()
+        ->and(FirstCallerFake::isActive())->toBeFalse()
+        ->and(SolarisAgent::isFaked() && ConversationalSolarisAgent::isFaked())->toBeFalse();
+})->with([
+    'SolarisAgent' => [fn () => SolarisAgent::fake(), 'SolarisAgent is already faked directly (SolarisAgent::fake()); don\'t mix that with Solaris fakes. Use FirstCaller::fake() and assertPrompted() instead.'],
+    'ConversationalSolarisAgent' => [fn () => ConversationalSolarisAgent::fake(), 'ConversationalSolarisAgent is already faked directly'],
+    'images' => [fn () => Image::fake(), 'Image generation is already faked directly (Image::fake())'],
+    'transcriptions' => [fn () => Transcription::fake(), 'Transcription is already faked directly (Transcription::fake())'],
+]);
+
+it('leaves the app fake in place when it refuses', function () {
+    $appGateway = Image::fake();
+
+    try {
+        FirstCallerFake::activate();
+    } catch (LogicException) {
+    }
 
     FakeRouter::reset();
 
     expect(Ai::fakeImageGateway())->toBe($appGateway);
 });
+
+it('hints in failed assertions when the app faked an agent directly after a Solaris fake', function () {
+    $fake = FirstCallerFake::activate();
+    SolarisAgent::fake([['summary' => 'direct']]);
+
+    expect(promptAs(FirstCaller::class, 'a'))->toBe(['summary' => 'direct'])
+        ->and(fn () => $fake->assertCalled())
+        ->toThrow(AssertionFailedError::class, 'SolarisAgent faked directly after a Solaris fake was activated')
+        ->and(fn () => $fake->assertCalledTimes(1))
+        ->toThrow(AssertionFailedError::class, 'SolarisAgent faked directly after a Solaris fake was activated')
+        ->and(fn () => $fake->assertPrompted(fn (): bool => true))
+        ->toThrow(AssertionFailedError::class, 'SolarisAgent faked directly after a Solaris fake was activated');
+});
+
+it('gives no hint when nothing replaced the router fakes', function () {
+    $fake = FirstCallerFake::activate();
+
+    expect(FakeRouter::replacedFakesHint())->toBeNull();
+
+    try {
+        $fake->assertCalled();
+    } catch (AssertionFailedError $e) {
+        expect($e->getMessage())->not->toContain('faked directly');
+    }
+});
+
+// --- Callers ---
+
+it('refuses a caller that is too generic or not a concrete class', function (string $caller) {
+    FakeRouter::register($caller, new FirstCallerFake);
+})->with([
+    'Filament action base' => Action::class,
+    'Solaris action base' => SolarisAction::class,
+    'abstract class' => ScriptedFake::class,
+    'unknown class' => 'App\\Missing\\Action',
+])->throws(LogicException::class);
 
 it('keeps the laravel/ai fakes while another Solaris fake is still active', function () {
     FirstCallerFake::activate();
