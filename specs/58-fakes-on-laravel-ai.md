@@ -22,7 +22,9 @@ the *action's* fake; and a call from an action that isn't faked makes a real API
 1. **Our test API stays** (option a): each fake is rebuilt on laravel/ai's fakes; app tests never
    need to know our agent classes (`SolarisAgent`, `ConversationalSolarisAgent`).
 2. **Each fake catches only its own action** (as today). A call from an action (or generator) that
-   isn't faked throws — never a real call.
+   isn't faked never reaches a provider: the call throws `"No Solaris fake for <class>"`, which the
+   action turns into its normal error notification, and the test **fails at teardown** with that
+   message (via the `With…Fake` traits / `FakeRouter::reset()`). *(Wording updated 2026-12-04.)*
 3. **Stray-call protection:** laravel/ai's `preventStrayPrompts()` is on whenever any Solaris fake
    is active.
 4. `fakeTimeout()` and `fakePartial()` stay.
