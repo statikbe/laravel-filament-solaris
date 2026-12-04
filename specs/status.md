@@ -26,13 +26,13 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
    (write / handler / fan-out), mode-scoped config objects ([spec 41](41-handler-terminal-and-agent-reuse.md)
    §4.6, breaking change accepted), queue options, spec 42 step 5 write-back hook (done in spec 51).
    Progress: spec 50 ✅, spec 51 ✅, spec 52 ✅ (`Handle` destinations; spec 41 §7 steps 3-4 partly
-   done: handler terminal and per-row `RowResult`), spec 53 ✅ (one call per row), 54 ✅ (queue plumbing), 55 ✅ (retries, merged), 56 ✅ (collected results + completion message, merged). Roadmap step 1 is complete. Then spec 57 ✅ (cleanup, merged) and spec 58 ✅ (fakes, implemented on `feature/fakes`); next is release 0.5, then spec 39. Renumbered 2026-11-30: 54 = queue plumbing (✅ implemented on branch
+   done: handler terminal and per-row `RowResult`), spec 53 ✅ (one call per row), 54 ✅ (queue plumbing), 55 ✅ (retries, merged), 56 ✅ (collected results + completion message, merged). Roadmap step 1 is complete. Then spec 57 ✅ (cleanup, merged) and spec 58 ✅ (fakes, merged 2026-12-04); next is spec 39. Release 0.5 is postponed until needed (Sten, 2026-12-04). Renumbered 2026-11-30: 54 = queue plumbing (✅ implemented on branch
    `feature/queue-plumbing`, since merged); 55 = retries (decided: retry the failed step in place, inline and
    queued, backoff waited in between); 56 = `collectResults` + `completionMessage`.
 2. ✅ **Spec 58** — fakes on laravel/ai's `Agent::fake()` / `Image::fake()` / `Transcription::fake()`,
    a native `AiGenerator::fake()`, no fake branches in production code, a shared AI-call helper.
-   Implemented 2026-12-03 on `feature/fakes`.
-3. **Release 0.5.**
+   Merged 2026-12-04.
+3. ~~**Release 0.5.**~~ Postponed until needed (Sten, 2026-12-04).
 4. **[Spec 39](39-conversational-preview-exploration.md)** — `refine()` through `AiGenerator` and
    continuing conversations via `RemembersConversations` (now unblocked: laravel/ai 1.4.2 rehydrates
    attachments), shared conversational + preview, staging store.
@@ -58,7 +58,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
 | Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ merged + pushed (2026-11-23) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` is unchanged |
 | Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
-| Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing, next (after release 0.5) | Approach A + staged-write-on-approve settled; run reuse and guidance distillation still open. `refine()` through `AiGenerator` + `RemembersConversations` is unblocked by laravel/ai 1.4.2's attachment rehydration |
+| Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing, next | Approach A + staged-write-on-approve settled; run reuse and guidance distillation still open. `refine()` through `AiGenerator` + `RemembersConversations` is unblocked by laravel/ai 1.4.2's attachment rehydration |
 | Handler terminal, agent reuse, per-row attachments ([spec 41](41-handler-terminal-and-agent-reuse.md)) | ✅ decided | Decisions taken 2026-09-24 (§6); decision 3 (definition/run split) reversed 2026-10-14. Step 1 of its §7 sequencing is now spec 43 |
 | Per-field selection in the preview — spec 42 step 1 ([spec 44](44-per-field-selection.md)) | ✅ merged | Plumbing generic (keyed by preview item), enabled on `AiFormAction` only. Selectable fields are read from the action's config on accept, never from client state |
 | Per-field metadata core — spec 42 step 2 ([spec 45](45-field-metadata-core.md)) | ✅ merged | `FactorySchema` + `FieldMetadata` envelope wrap/unwrap (reusable presets via subclass + `::make()`), `->fieldMetadata()` / `->fieldMetadataInstructions()` / `->afterFieldsWritten()`, info-icon tooltip in the preview. Preview state is `#[Locked]`; selection lives in `solarisPreviewSelected`; Accept writes only target fields. Tooltip a11y + JSON length cap done in spec 46. Deferred: client `filledLabels` on non-selectable Accept, non-array metadata TypeError, tests for dictation Accept + real refine wrapping |
