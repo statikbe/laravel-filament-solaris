@@ -178,10 +178,10 @@ it('never throws from failed() when the cache is unreachable', function () {
 
 it('records the rows of a job that throws inside handle() before rethrowing', function () {
     $run = failedRun(2);
-    $job = new ProcessChunkJob(failedConfig($run->id), 'p', [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]);
-    AiGenerator::fake(['records' => 'malformed']);   // an unparseable response throws inside handle()
+    // No write-back destination: building the terminal throws inside handle(), outside the AI call.
+    $job = new ProcessChunkJob(failedConfig($run->id, ['writeTerminal' => null]), 'p', [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']]);
 
-    expect(fn () => $job->handle())->toThrow(TypeError::class);
+    expect(fn () => $job->handle())->toThrow(RuntimeException::class, 'ProcessChunkJob requires a model class + write terminal for write-back.');
     expect($run->refresh()->failed)->toBe(2);
 
     // Laravel's failed() afterwards does not count them again.

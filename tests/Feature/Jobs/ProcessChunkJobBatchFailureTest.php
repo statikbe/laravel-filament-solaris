@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
@@ -46,7 +48,16 @@ afterEach(function () {
 
 it('records a failing last job\'s rows before the run is finalised', function () {
     Event::fake([SolarisBatchCompleted::class]);
-    AiGenerator::fake(['records' => 'malformed']);   // an unparseable response throws inside handle()
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+    // The run's counter update fails once (a database outage outside the AI call), so handle() throws.
+    $crashed = false;
+    DB::listen(function (QueryExecuted $query) use (&$crashed) {
+        if (! $crashed && str_starts_with($query->sql, 'update "solaris_batch_runs" set "succeeded"')) {
+            $crashed = true;
+
+            throw new RuntimeException('database down');
+        }
+    });
 
     $generator = AiGenerator::make()
         ->eventSource('batch-fail')
@@ -57,11 +68,12 @@ it('records a failing last job\'s rows before the run is finalised', function ()
 
     try {
         $generator->runQueued(Queued::make()->onCompletion([RecordingHandler::class]));
-    } catch (TypeError) {
+    } catch (RuntimeException) {
         // The sync queue rethrows the job's exception after its batch bookkeeping.
     }
 
     // Only what the finaliser saw: on sync the job runs inside Batch::add()'s transaction, so its throw rolls the rows back.
+    expect($crashed)->toBeTrue();
     expect(RecordingHandler::$received)->toHaveCount(1)
         ->and(RecordingHandler::$received[0]->failed)->toBe(2);
     Event::assertDispatched(SolarisBatchCompleted::class, fn (SolarisBatchCompleted $e) => $e->failed === 2);
