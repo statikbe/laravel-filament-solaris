@@ -8,6 +8,7 @@ use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Facades\FilamentAsset;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Facades\RateLimiter;
+use Livewire\Livewire;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
@@ -15,6 +16,7 @@ use Statikbe\FilamentSolaris\Commands\PruneBatchRunsCommand;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris as FilamentSolarisFacade;
 use Statikbe\FilamentSolaris\Factories\SpatieMediaLibraryFileUploadFactory;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
+use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\RichEditor\DictationRichEditorPlugin;
 
 class FilamentSolarisServiceProvider extends PackageServiceProvider
@@ -48,6 +50,10 @@ class FilamentSolarisServiceProvider extends PackageServiceProvider
         FilamentAsset::register([
             AlpineComponent::make('dictation-modal', __DIR__.'/../dist/components/dictation.js'),
         ], 'statikbe/filament-solaris');
+
+        // The review component of a Staged run (spec 59), registered by name so
+        // it resolves on every Livewire request wherever it is embedded.
+        Livewire::component('filament-solaris.review-staged-run', ReviewStagedRun::class);
 
         // Shared rate limit for throttled queued runs (spec 54): every throttled
         // ProcessChunkJob with the same key draws from one per-minute budget.

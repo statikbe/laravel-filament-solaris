@@ -1,0 +1,495 @@
+<?php
+
+namespace Statikbe\FilamentSolaris\Livewire;
+
+use Closure;
+use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Actions\Concerns\InteractsWithActions;
+use Filament\Actions\Contracts\HasActions;
+use Filament\Forms\Components\Textarea;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Concerns\InteractsWithSchemas;
+use Filament\Schemas\Contracts\HasSchemas;
+use Filament\Schemas\Schema;
+use Filament\Support\Components\Attributes\Unexposed;
+use Filament\Support\Enums\Width;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
+use Livewire\Component;
+use Livewire\WithoutUrlPagination;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\ReviewOperation;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+
+/**
+ * Review the rows of a Staged run before they are written (spec 59): a table
+ * of the staged rows with row and bulk actions for draft comments and
+ * exclusion, a general message, and Submit review / Approve / Discard.
+ *
+ * Row edits go straight to the staged rows. Refine, approve and discard need
+ * the generator that staged the run, which this component never holds: it
+ * dispatches {@see self::REQUESTED} (runId, operation, message) for its host to
+ * handle — see {@see Concerns\HostsStagedReview} and {@see ReviewOperation} —
+ * and refreshes when the host answers with {@see self::UPDATED} (runId,
+ * operation, ok). Only the run id survives between requests.
+ *
+ * The run's owner is checked on mount and on every later request.
+ */
+class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTable
+{
+    use InteractsWithActions;
+    use InteractsWithSchemas;
+    use InteractsWithTable;
+    use WithoutUrlPagination;
+
+    /** Dispatched to the host: refine / commit / discard this run. Params: runId, operation, message. */
+    public const REQUESTED = 'solaris-review-requested';
+
+    /** Dispatched by the host when it handled a request. Params: runId, operation, ok. */
+    public const UPDATED = 'solaris-review-updated';
+
+    /** Values longer than this are truncated in the table, the full value in a tooltip. */
+    public const TRUNCATE_AT = 60;
+
+    #[Locked]
+    public string $runId;
+
+    /** The general message of the next refine turn. */
+    public ?string $message = null;
+
+    /** The run, loaded and authorised once per request — never kept between requests. */
+    protected ?SolarisBatchRun $loadedRun = null;
+
+    /** @var array{ready: int, failed: int, excluded: int, commented: int, drafts: int}|null per request, reset by edits */
+    protected ?array $loadedCounts = null;
+
+    public function mount(string $runId): void
+    {
+        $this->runId = $runId;
+
+        $this->authorizeRun();
+    }
+
+    public function hydrate(): void
+    {
+        $this->authorizeRun();
+    }
+
+    #[On(self::UPDATED)]
+    public function hostUpdated(string $runId, string $operation, bool $ok): void
+    {
+        if ($runId !== $this->runId) {
+            return;
+        }
+
+        if ($ok && $operation === ReviewOperation::Refine->value) {
+            $this->message = null;
+        }
+
+        $this->loadedRun = null;
+        $this->loadedCounts = null;
+        $this->deselectAllTableRecords();
+    }
+
+    #[Unexposed]
+    public function run(): SolarisBatchRun
+    {
+        return $this->loadedRun ??= SolarisBatchRun::query()->findOrFail($this->runId);
+    }
+
+    #[Unexposed]
+    public function isOpen(): bool
+    {
+        return $this->run()->status === BatchRunStatus::Staged;
+    }
+
+    /**
+     * Rows per status, rows with a comment (draft or sent) and rows whose
+     * draft the next refine turn sends.
+     *
+     * @return array{ready: int, failed: int, excluded: int, commented: int, drafts: int}
+     */
+    #[Unexposed]
+    public function counts(): array
+    {
+        return $this->loadedCounts ??= $this->countRows();
+    }
+
+    /** @return array{ready: int, failed: int, excluded: int, commented: int, drafts: int} */
+    protected function countRows(): array
+    {
+        $byStatus = $this->rows()->toBase()
+            ->selectRaw('status, count(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        return [
+            'ready' => (int) ($byStatus[StagedRecordStatus::Ready->value] ?? 0),
+            'failed' => (int) ($byStatus[StagedRecordStatus::Failed->value] ?? 0),
+            'excluded' => (int) ($byStatus[StagedRecordStatus::Excluded->value] ?? 0),
+            'commented' => $this->rows()->where(fn (Builder $q) => $this->whereCommented($q))->count(),
+            'drafts' => $this->rows()
+                ->where('status', '!=', StagedRecordStatus::Excluded)
+                ->where(fn (Builder $q) => $this->whereHasDraft($q))
+                ->count(),
+        ];
+    }
+
+    /** @return list<string> */
+    #[Unexposed]
+    public function columns(): array
+    {
+        return array_values(array_map('strval', $this->run()->meta['staging']['columns'] ?? []));
+    }
+
+    #[Unexposed]
+    public function table(Table $table): Table
+    {
+        $turn = $this->run()->meta['staging']['turn'] ?? null;
+
+        return $table
+            ->query(fn (): Builder => $this->rows())
+            ->defaultSort('position')
+            ->columns([
+                TextColumn::make('position')
+                    ->label((string) filament_solaris_trans('review.columns.position'))
+                    ->formatStateUsing(fn (int $state): string => (string) ($state + 1))
+                    ->sortable(),
+                ...array_map(fn (string $column): TextColumn => $this->proposedColumn($column), $this->columns()),
+                TextColumn::make('status')
+                    ->label((string) filament_solaris_trans('review.columns.status'))
+                    ->badge()
+                    ->formatStateUsing(fn (StagedRecordStatus $state): string => (string) filament_solaris_trans('review.status.'.$state->value))
+                    ->color(fn (StagedRecordStatus $state): string => match ($state) {
+                        StagedRecordStatus::Ready => 'success',
+                        StagedRecordStatus::Failed => 'danger',
+                        StagedRecordStatus::Excluded => 'gray',
+                    })
+                    ->tooltip(fn (SolarisStagedRecord $record): ?string => $record->reason),
+                IconColumn::make('draft')
+                    ->label((string) filament_solaris_trans('review.columns.draft'))
+                    ->state(fn (SolarisStagedRecord $record): bool => $record->hasDraftComment())
+                    ->icon(fn (bool $state): ?Heroicon => $state ? Heroicon::ChatBubbleLeftEllipsis : null)
+                    ->color('primary')
+                    ->tooltip(fn (SolarisStagedRecord $record): ?string => $record->draft_comment),
+                IconColumn::make('changed')
+                    ->label((string) filament_solaris_trans('review.columns.changed'))
+                    ->state(fn (SolarisStagedRecord $record): bool => $turn !== null && $record->changed_in_turn === (int) $turn)
+                    ->icon(fn (bool $state): ?Heroicon => $state ? Heroicon::Sparkles : null)
+                    ->color('info')
+                    ->tooltip(fn (bool $state): ?string => $state ? (string) filament_solaris_trans('review.changed_tooltip') : null),
+            ])
+            ->filters([
+                SelectFilter::make('state')
+                    ->label((string) filament_solaris_trans('review.filters.state'))
+                    ->placeholder((string) filament_solaris_trans('review.filters.all'))
+                    ->options([
+                        'ready' => (string) filament_solaris_trans('review.filters.ready'),
+                        'failed' => (string) filament_solaris_trans('review.filters.failed'),
+                        'commented' => (string) filament_solaris_trans('review.filters.commented'),
+                        'excluded' => (string) filament_solaris_trans('review.filters.excluded'),
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        'ready' => $query->where('status', StagedRecordStatus::Ready),
+                        'failed' => $query->where('status', StagedRecordStatus::Failed),
+                        'excluded' => $query->where('status', StagedRecordStatus::Excluded),
+                        'commented' => $query->where(fn (Builder $q) => $this->whereCommented($q)),
+                        default => $query,
+                    }),
+            ])
+            ->searchPlaceholder((string) filament_solaris_trans('review.search_placeholder'))
+            ->recordAction('review')
+            ->recordActions([
+                $this->reviewRowAction(),
+                $this->excludeRowAction('exclude'),
+                $this->includeRowAction('include'),
+            ])
+            ->toolbarActions([
+                BulkAction::make('comment')
+                    ->label((string) filament_solaris_trans('review.actions.comment'))
+                    ->icon(Heroicon::ChatBubbleLeftEllipsis)
+                    ->schema([
+                        Textarea::make('comment')
+                            ->label((string) filament_solaris_trans('review.comment_field'))
+                            ->helperText((string) filament_solaris_trans('review.bulk_comment_help'))
+                            ->required()
+                            ->rows(3),
+                    ])
+                    ->action(fn (Collection $records, array $data) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->addDraftComment((string) ($data['comment'] ?? ''))))
+                    ->deselectRecordsAfterCompletion()
+                    ->visible(fn (): bool => $this->isOpen()),
+                BulkAction::make('exclude')
+                    ->label((string) filament_solaris_trans('review.actions.exclude'))
+                    ->icon(Heroicon::EyeSlash)
+                    ->color('gray')
+                    ->action(fn (Collection $records) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->exclude()))
+                    ->deselectRecordsAfterCompletion()
+                    ->visible(fn (): bool => $this->isOpen()),
+                BulkAction::make('include')
+                    ->label((string) filament_solaris_trans('review.actions.include'))
+                    ->icon(Heroicon::Eye)
+                    ->color('gray')
+                    ->action(fn (Collection $records) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->include()))
+                    ->deselectRecordsAfterCompletion()
+                    ->visible(fn (): bool => $this->isOpen()),
+                BulkAction::make('clearDraft')
+                    ->label((string) filament_solaris_trans('review.actions.clear_draft'))
+                    ->icon(Heroicon::XMark)
+                    ->color('gray')
+                    ->action(fn (Collection $records) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->clearDraftComment()))
+                    ->deselectRecordsAfterCompletion()
+                    ->visible(fn (): bool => $this->isOpen()),
+            ])
+            ->paginated([10, 25, 50, 100])
+            ->defaultPaginationPageOption(25)
+            ->emptyStateHeading((string) filament_solaris_trans('review.empty'))
+            ->persistFiltersInSession(false);
+    }
+
+    #[Unexposed]
+    public function messageForm(Schema $schema): Schema
+    {
+        return $schema->components([
+            Textarea::make('message')
+                ->label((string) filament_solaris_trans('review.message_field'))
+                ->placeholder((string) filament_solaris_trans('review.message_placeholder'))
+                ->rows(3),
+        ]);
+    }
+
+    public function submitReviewAction(): Action
+    {
+        return Action::make('submitReview')
+            ->label((string) filament_solaris_trans('review.actions.submit'))
+            ->icon(Heroicon::PaperAirplane)
+            ->visible(fn (): bool => $this->isOpen())
+            ->action(function (): void {
+                if ($this->counts()['drafts'] === 0) {
+                    Notification::make()->warning()->title(StagedRunException::nothingToRefine()->getMessage())->send();
+
+                    return;
+                }
+
+                $this->requestHost(ReviewOperation::Refine, $this->message);
+            });
+    }
+
+    public function approveAction(): Action
+    {
+        return Action::make('approve')
+            ->label(fn (): string => filament_solaris_trans_choice('review.actions.approve', $this->counts()['ready'], ['count' => $this->counts()['ready']]))
+            ->icon(Heroicon::Check)
+            ->color('success')
+            ->requiresConfirmation()
+            ->modalHeading((string) filament_solaris_trans('review.confirm.approve_heading'))
+            ->modalDescription(fn (): string => filament_solaris_trans_choice('review.confirm.approve_description', $this->counts()['ready'], ['count' => $this->counts()['ready']]))
+            ->visible(fn (): bool => $this->isOpen())
+            ->action(fn () => $this->requestHost(ReviewOperation::Commit));
+    }
+
+    public function discardAction(): Action
+    {
+        return Action::make('discard')
+            ->label((string) filament_solaris_trans('review.actions.discard'))
+            ->icon(Heroicon::Trash)
+            ->color('danger')
+            ->requiresConfirmation()
+            ->modalHeading((string) filament_solaris_trans('review.confirm.discard_heading'))
+            ->modalDescription((string) filament_solaris_trans('review.confirm.discard_description'))
+            ->visible(fn (): bool => $this->isOpen())
+            ->action(fn () => $this->requestHost(ReviewOperation::Discard));
+    }
+
+    #[Unexposed]
+    public function render(): View
+    {
+        return view('filament-solaris::review.staged-run');
+    }
+
+    /**
+     * The format a proposed value has in the table and the row modal: scalars
+     * as text, booleans as true / false, lists and objects as JSON.
+     */
+    public static function displayValue(mixed $value): ?string
+    {
+        return match (true) {
+            $value === null => null,
+            is_bool($value) => $value ? 'true' : 'false',
+            is_scalar($value) => (string) $value,
+            default => (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        };
+    }
+
+    /** The run's staged rows — the table query, scoped to the run. */
+    protected function rows(): Builder
+    {
+        return SolarisStagedRecord::query()->where('batch_run_id', $this->runId);
+    }
+
+    protected function authorizeRun(): void
+    {
+        $run = SolarisBatchRun::query()->find($this->runId);
+
+        abort_if($run === null, 404);
+
+        try {
+            $run->ensureActingUser(auth()->user());
+        } catch (StagedRunException $e) {
+            abort(403, $e->getMessage());
+        }
+
+        $this->loadedRun = $run;
+    }
+
+    /**
+     * Run a row edit only while the run is still in review, showing the
+     * refusal otherwise. Reloads the run, so a review closed in another tab
+     * or request is noticed.
+     */
+    protected function whileOpen(Closure $edit): void
+    {
+        $this->loadedRun = null;
+
+        if (! $this->isOpen()) {
+            Notification::make()->warning()->title(StagedRunException::notStaged($this->run())->getMessage())->send();
+
+            return;
+        }
+
+        $edit();
+
+        $this->loadedCounts = null;
+    }
+
+    /**
+     * Apply an edit to each selected row, touching the run once instead of
+     * once per row (staged pruning keys on the run's updated_at).
+     *
+     * @param  Collection<int, SolarisStagedRecord>  $records
+     */
+    protected function eachRow(Collection $records, Closure $edit): void
+    {
+        $this->whileOpen(function () use ($records, $edit): void {
+            Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $records->each($edit));
+
+            $this->run()->touch();
+        });
+    }
+
+    protected function requestHost(ReviewOperation $operation, ?string $message = null): void
+    {
+        $this->whileOpen(fn () => $this->dispatch(
+            self::REQUESTED,
+            runId: $this->runId,
+            operation: $operation->value,
+            message: filled($message) ? $message : null,
+        ));
+    }
+
+    protected function proposedColumn(string $column): TextColumn
+    {
+        return TextColumn::make('proposed.'.$column)
+            ->label(Str::headline($column))
+            ->state(fn (SolarisStagedRecord $record): ?string => static::displayValue($record->proposed[$column] ?? null))
+            ->limit(self::TRUNCATE_AT)
+            ->tooltip(function (TextColumn $component): ?string {
+                $state = $component->getState();
+
+                return is_string($state) && mb_strlen($state) > self::TRUNCATE_AT ? $state : null;
+            })
+            ->placeholder('—')
+            ->searchable(query: fn (Builder $query, string $search): Builder => $this->whereProposedLike($query, $column, $search));
+    }
+
+    /**
+     * Case-insensitive search in one proposed field. The JSON path goes through
+     * Laravel's grammar (json_extract on SQLite, json_unquote(json_extract())
+     * on MySQL / MariaDB, ->> on PostgreSQL), so values are compared unescaped.
+     */
+    protected function whereProposedLike(Builder $query, string $column, string $search): Builder
+    {
+        $path = $query->getQuery()->getGrammar()->wrap($query->qualifyColumn('proposed').'->'.$column);
+        // `!` escapes the LIKE wildcards: unlike a backslash it needs no escaping
+        // in the SQL string literal on any of these databases.
+        $term = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($search)).'%';
+
+        return $query->whereRaw("lower({$path}) like ? escape '!'", [$term]);
+    }
+
+    protected function whereHasDraft(Builder $query): Builder
+    {
+        return $query->whereNotNull('draft_comment')->where('draft_comment', '!=', '');
+    }
+
+    /** A draft comment or a comment sent in an earlier turn. */
+    protected function whereCommented(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $this->whereHasDraft($q))
+            ->orWhereJsonLength('comments', '>', 0);
+    }
+
+    protected function reviewRowAction(): Action
+    {
+        return Action::make('review')
+            ->label((string) filament_solaris_trans('review.actions.open'))
+            ->icon(Heroicon::Eye)
+            ->iconButton()
+            ->modalHeading(fn (SolarisStagedRecord $record): string => (string) filament_solaris_trans('review.row.heading', ['position' => $record->position + 1]))
+            ->modalWidth(Width::FiveExtraLarge)
+            ->modalContent(fn (SolarisStagedRecord $record): View => view('filament-solaris::review.row', [
+                'record' => $record,
+                'columns' => $this->columns(),
+            ]))
+            ->schema(fn (): array => $this->isOpen() ? [
+                Textarea::make('comment')
+                    ->label((string) filament_solaris_trans('review.comment_field'))
+                    ->placeholder((string) filament_solaris_trans('review.comment_placeholder'))
+                    ->rows(3),
+            ] : [])
+            ->modalSubmitActionLabel((string) filament_solaris_trans('review.actions.add_comment'))
+            ->modalSubmitAction(fn (Action $action): Action => $action->visible($this->isOpen()))
+            ->extraModalFooterActions(fn (): array => [
+                $this->excludeRowAction('excludeInModal')->cancelParentActions(),
+                $this->includeRowAction('includeInModal')->cancelParentActions(),
+            ])
+            ->action(fn (SolarisStagedRecord $record, array $data) => $this->whileOpen(
+                fn () => $record->addDraftComment((string) ($data['comment'] ?? '')),
+            ));
+    }
+
+    protected function excludeRowAction(string $name): Action
+    {
+        return Action::make($name)
+            ->label((string) filament_solaris_trans('review.actions.exclude'))
+            ->icon(Heroicon::EyeSlash)
+            ->color('gray')
+            ->visible(fn (SolarisStagedRecord $record): bool => $this->isOpen() && ! $record->isExcluded())
+            ->action(fn (SolarisStagedRecord $record) => $this->whileOpen(fn () => $record->exclude()));
+    }
+
+    protected function includeRowAction(string $name): Action
+    {
+        return Action::make($name)
+            ->label((string) filament_solaris_trans('review.actions.include'))
+            ->icon(Heroicon::Eye)
+            ->color('gray')
+            ->visible(fn (SolarisStagedRecord $record): bool => $this->isOpen() && $record->isExcluded())
+            ->action(fn (SolarisStagedRecord $record) => $this->whileOpen(fn () => $record->include()));
+    }
+}

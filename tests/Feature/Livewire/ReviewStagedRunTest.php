@@ -1,0 +1,467 @@
+<?php
+
+use Filament\Actions\Testing\TestAction;
+use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewHostComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+
+beforeEach(function () {
+    Sleep::fake();
+
+    foreach (solarisMigrationFiles() as $file) {
+        $migration = include $file;
+        $migration->down();
+        $migration->up();
+    }
+
+    if (! Schema::hasTable('agent_conversations')) {
+        (require __DIR__.'/../../../vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
+    }
+
+    Schema::dropIfExists('users');
+    Schema::create('users', function ($table) {
+        $table->id();
+        $table->timestamps();
+    });
+
+    Schema::dropIfExists('seed_categories');
+    Schema::create('seed_categories', function ($table) {
+        $table->id();
+        $table->string('name');
+        $table->string('slug')->nullable();
+        $table->text('description')->nullable();
+        $table->timestamps();
+    });
+});
+
+afterEach(function () {
+    AiGeneratorFake::reset();
+    Schema::dropIfExists('users');
+    Schema::dropIfExists('seed_categories');
+    foreach (solarisMigrationFiles() as $file) {
+        (include $file)->down();
+    }
+});
+
+function signInReviewer(int $id = 1): User
+{
+    $user = User::query()->find($id) ?? new User;
+    $user->id = $id;
+    $user->save();
+    test()->actingAs($user);
+
+    return $user;
+}
+
+/**
+ * Stage four rows through the host's generator (as user 1): A and B ready,
+ * C ready with a long description, D failed.
+ */
+function stageReviewRun(): SolarisBatchRun
+{
+    signInReviewer();
+
+    AiGenerator::fake([
+        'records' => [
+            ['_index' => 0, 'name' => 'Acme', 'description' => 'A company'],
+            ['_index' => 1, 'name' => 'Bolt', 'description' => 'Screws'],
+            ['_index' => 2, 'name' => 'Crane', 'description' => str_repeat('Lifting things up high. ', 10)],
+        ],
+        'failed' => [['identifier' => '3', 'reason' => 'not a category']],
+    ]);
+
+    $run = ReviewHostComponent::generator()->stageInline();
+
+    AiGeneratorFake::reset();
+
+    return $run;
+}
+
+function reviewRow(SolarisBatchRun $run, int $position): SolarisStagedRecord
+{
+    return $run->stagedRecords()->where('position', $position)->firstOrFail();
+}
+
+function reviewComponent(SolarisBatchRun $run): Testable
+{
+    return Livewire::test(ReviewStagedRun::class, ['runId' => $run->id]);
+}
+
+// ── Rendering ────────────────────────────────────────────────────
+
+it('lists the staged rows with a column per schema field and a status badge', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->assertOk()
+        ->assertCanSeeTableRecords($run->stagedRecords()->get())
+        ->assertTableColumnExists('proposed.name')
+        ->assertTableColumnExists('proposed.description')
+        ->assertTableColumnExists('status')
+        ->assertTableColumnStateSet('proposed.name', 'Acme', reviewRow($run, 0))
+        ->assertTableColumnFormattedStateSet('status', 'Ready', reviewRow($run, 0))
+        ->assertTableColumnFormattedStateSet('status', 'Failed', reviewRow($run, 3))
+        ->assertSee('Acme')
+        ->assertSee(Str::limit(str_repeat('Lifting things up high. ', 10), ReviewStagedRun::TRUNCATE_AT));
+});
+
+it('shows the counts per status and the commented rows', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 0)->addDraftComment('Shorter');
+    reviewRow($run, 1)->exclude();
+    reviewRow($run, 2)->update(['comments' => [['text' => 'Old', 'turn' => 1, 'outcome' => 'updated', 'changed' => []]]]);
+
+    $component = reviewComponent($run);
+
+    expect($component->instance()->counts())->toBe([
+        'ready' => 2,
+        'failed' => 1,
+        'excluded' => 1,
+        'commented' => 2,
+        'drafts' => 1,
+    ]);
+
+    $component->assertSee('Approve & write 2 rows');
+});
+
+it('marks the rows with a draft comment and the rows changed in the last turn', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 0)->addDraftComment('Shorter');
+    reviewRow($run, 1)->update(['changed_in_turn' => 2]);
+    reviewRow($run, 2)->update(['changed_in_turn' => 1]);
+    $run->update(['meta' => [...$run->meta, 'staging' => [...$run->meta['staging'], 'turn' => 2]]]);
+
+    reviewComponent($run)
+        ->assertTableColumnStateSet('draft', true, reviewRow($run, 0))
+        ->assertTableColumnStateSet('draft', false, reviewRow($run, 1))
+        ->assertTableColumnStateSet('changed', true, reviewRow($run, 1))
+        ->assertTableColumnStateSet('changed', false, reviewRow($run, 2))
+        ->assertTableColumnStateSet('changed', false, reviewRow($run, 0));
+});
+
+it('filters on ready, failed, commented and excluded rows', function () {
+    $run = stageReviewRun();
+    [$a, $b, $c, $d] = [reviewRow($run, 0), reviewRow($run, 1), reviewRow($run, 2), reviewRow($run, 3)];
+    $a->addDraftComment('Shorter');
+    $b->exclude();
+    $c->update(['comments' => [['text' => 'Old', 'turn' => 1, 'outcome' => 'updated', 'changed' => []]]]);
+
+    reviewComponent($run)
+        ->filterTable('state', 'ready')
+        ->assertCanSeeTableRecords([$a, $c])->assertCanNotSeeTableRecords([$b, $d])
+        ->filterTable('state', 'failed')
+        ->assertCanSeeTableRecords([$d])->assertCanNotSeeTableRecords([$a, $b, $c])
+        ->filterTable('state', 'excluded')
+        ->assertCanSeeTableRecords([$b])->assertCanNotSeeTableRecords([$a, $c, $d])
+        ->filterTable('state', 'commented')
+        ->assertCanSeeTableRecords([$a, $c])->assertCanNotSeeTableRecords([$b, $d])
+        ->resetTableFilters()
+        ->assertCanSeeTableRecords([$a, $b, $c, $d]);
+});
+
+it('searches the proposed values, case-insensitively', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->searchTable('screw')
+        ->assertCanSeeTableRecords([reviewRow($run, 1)])
+        ->assertCanNotSeeTableRecords([reviewRow($run, 0), reviewRow($run, 2)])
+        ->searchTable('ACME')
+        ->assertCanSeeTableRecords([reviewRow($run, 0)])
+        ->assertCanNotSeeTableRecords([reviewRow($run, 1)]);
+});
+
+// ── Row actions ──────────────────────────────────────────────────
+
+it('opens a row on click, showing source, proposed values, reason and history', function () {
+    $run = stageReviewRun();
+    $d = reviewRow($run, 3);
+    $d->update(['comments' => [['text' => 'It is a category', 'sent_at' => now()->toIso8601String(), 'turn' => 1, 'outcome' => 'failed', 'changed' => [], 'reason' => 'still not']]]);
+
+    reviewComponent($run)
+        ->mountTableAction('review', $d)
+        ->assertMountedActionModalSee(['Row 4', 'Source', 'Proposed', 'not a category', 'It is a category', 'still not', 'Turn 1']);
+});
+
+it('adds a draft comment from the row modal, appending to an existing draft', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $a->addDraftComment('First');
+
+    reviewComponent($run)
+        ->callTableAction('review', $a, data: ['comment' => 'Second'])
+        ->assertHasNoTableActionErrors();
+
+    expect($a->refresh()->draft_comment)->toBe("First\nSecond");
+});
+
+it('excludes and includes a row', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $d = reviewRow($run, 3);
+
+    $component = reviewComponent($run)
+        ->callTableAction('exclude', $a)
+        ->callTableAction('exclude', $d);
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Excluded)
+        ->and($d->refresh()->status)->toBe(StagedRecordStatus::Excluded);
+
+    $component->assertTableActionHidden('exclude', $a)
+        ->assertTableActionVisible('include', $a)
+        ->callTableAction('include', $a)
+        ->callTableAction('include', $d);
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready)
+        ->and($d->refresh()->status)->toBe(StagedRecordStatus::Failed);
+});
+
+it('excludes and includes a row from its modal', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+
+    reviewComponent($run)
+        ->callAction([TestAction::make('review')->table($a), TestAction::make('excludeInModal')]);
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Excluded);
+
+    reviewComponent($run)
+        ->callAction([TestAction::make('review')->table($a), TestAction::make('includeInModal')]);
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready);
+});
+
+// ── Bulk actions ─────────────────────────────────────────────────
+
+it('appends a bulk comment to each selected row\'s draft', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $b = reviewRow($run, 1);
+    $c = reviewRow($run, 2);
+    $a->addDraftComment('Own note');
+
+    reviewComponent($run)
+        ->callTableBulkAction('comment', [$a, $b], data: ['comment' => 'Use a formal tone'])
+        ->assertHasNoTableBulkActionErrors();
+
+    expect($a->refresh()->draft_comment)->toBe("Own note\nUse a formal tone")
+        ->and($b->refresh()->draft_comment)->toBe('Use a formal tone')
+        ->and($c->refresh()->draft_comment)->toBeNull();
+});
+
+it('excludes, includes and clears drafts in bulk, touching the run', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $b = reviewRow($run, 1);
+    $a->addDraftComment('x');
+    $b->addDraftComment('y');
+
+    $this->travel(5)->days();
+
+    $component = reviewComponent($run)->callTableBulkAction('exclude', [$a, $b]);
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Excluded)
+        ->and($b->refresh()->status)->toBe(StagedRecordStatus::Excluded)
+        ->and($run->fresh()->updated_at->isToday())->toBeTrue();
+
+    $component->callTableBulkAction('include', [$a, $b])
+        ->callTableBulkAction('clearDraft', [$a, $b]);
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready)
+        ->and($a->draft_comment)->toBeNull()
+        ->and($b->refresh()->draft_comment)->toBeNull();
+});
+
+// ── The host seam ────────────────────────────────────────────────
+
+it('asks its host to refine with the general message', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 0)->addDraftComment('Shorter');
+
+    reviewComponent($run)
+        ->set('message', 'Use a formal tone.')
+        ->callAction('submitReview')
+        ->assertDispatched(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine', message: 'Use a formal tone.');
+});
+
+it('refuses to submit a review without commented rows, with the hint', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 0)->addDraftComment('Excluded anyway');
+    reviewRow($run, 0)->exclude();
+
+    reviewComponent($run)
+        ->set('message', 'Only a message')
+        ->callAction('submitReview')
+        ->assertNotDispatched(ReviewStagedRun::REQUESTED)
+        ->assertNotified('Comment on rows, or select rows and comment on them, before submitting the review.');
+});
+
+it('asks its host to approve and to discard', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->callAction('approve')
+        ->assertDispatched(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'commit', message: null)
+        ->callAction('discard')
+        ->assertDispatched(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'discard', message: null);
+});
+
+it('refines through the host, which answers so the component refreshes', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $a->addDraftComment('Shorter');
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'name' => 'Acme', 'description' => 'Firm']], 'failed' => []]);
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine', message: 'Be brief.')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: true);
+
+    AiGenerator::assertPrompted(fn ($prompt) => str_contains($prompt->prompt, 'Be brief.'));
+
+    expect($a->refresh()->proposed)->toBe(['name' => 'Acme', 'description' => 'Firm'])
+        ->and($a->draft_comment)->toBeNull();
+
+    // The component, told by its host, clears the sent message and shows the change.
+    reviewComponent($run)
+        ->set('message', 'Be brief.')
+        ->dispatch(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: true)
+        ->assertSet('message', null)
+        ->assertTableColumnStateSet('changed', true, $a)
+        ->assertTableColumnStateSet('proposed.description', 'Firm', $a);
+});
+
+it('keeps the message when the host could not refine, and ignores other runs', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->set('message', 'Keep me')
+        ->dispatch(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: false)
+        ->assertSet('message', 'Keep me')
+        ->dispatch(ReviewStagedRun::UPDATED, runId: 'another-run', operation: 'refine', ok: true)
+        ->assertSet('message', 'Keep me');
+});
+
+it('shows the translated refusal when the host refines without comments', function () {
+    $run = stageReviewRun();
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine', message: null)
+        ->assertNotified('Comment on rows, or select rows and comment on them, before submitting the review.')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: false);
+
+    AiGenerator::assertNotCalled();
+});
+
+it('approves through the host, writing the ready rows', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 1)->exclude();
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'commit', message: null)
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'commit', ok: true);
+
+    expect(SeedCategory::query()->orderBy('id')->pluck('name')->all())->toBe(['Acme', 'Crane'])
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Completed);
+
+    // The component now shows the review as closed, without its actions.
+    reviewComponent($run)
+        ->assertSee('This review is closed')
+        ->assertActionHidden('approve')
+        ->assertActionHidden('submitReview');
+});
+
+it('discards through the host', function () {
+    $run = stageReviewRun();
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'discard', message: null)
+        ->assertNotified('Review discarded. Nothing was written.')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'discard', ok: true);
+
+    expect(SeedCategory::query()->count())->toBe(0)
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Discarded)
+        ->and($run->stagedRecords()->count())->toBe(0);
+});
+
+it('refuses a second approve through the host with the translated message', function () {
+    $run = stageReviewRun();
+    $run->update(['status' => BatchRunStatus::Discarded]);
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'commit', message: null)
+        ->assertNotified('This run is not awaiting review (status: discarded).')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'commit', ok: false);
+});
+
+// ── Ownership ────────────────────────────────────────────────────
+
+it('cannot be mounted by another user, or by a guest', function (?int $actingId) {
+    $run = stageReviewRun();
+
+    auth()->logout();
+    if ($actingId !== null) {
+        signInReviewer($actingId);
+    }
+
+    reviewComponent($run)->assertForbidden();
+})->with(['another user' => [2], 'a guest' => [null]]);
+
+it('refuses every action once the acting user is no longer the owner', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+
+    $component = reviewComponent($run);
+
+    signInReviewer(2);
+
+    $component->call('mountAction', 'exclude', [], ['table' => true, 'recordKey' => (string) $a->getKey()])
+        ->assertForbidden();
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready);
+});
+
+it('refuses the host operations of another user', function () {
+    $run = stageReviewRun();
+    $host = Livewire::test(ReviewHostComponent::class, ['runId' => $run->id]);
+
+    signInReviewer(2);
+
+    $host->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'discard', message: null)
+        ->assertNotified('This review belongs to another user.');
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('hides the row and bulk actions of a run that left review meanwhile', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+
+    $component = reviewComponent($run);
+    $run->update(['status' => BatchRunStatus::Discarded]);
+
+    $component->callTableAction('exclude', $a)
+        ->assertSee('This review is closed')
+        ->assertTableActionHidden('exclude', $a)
+        ->assertTableBulkActionHidden('comment');
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready);
+});
+
+it('is registered under its Livewire name', function () {
+    $run = stageReviewRun();
+
+    Livewire::test('filament-solaris.review-staged-run', ['runId' => $run->id])->assertOk();
+});

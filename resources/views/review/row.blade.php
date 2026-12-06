@@ -1,0 +1,105 @@
+@php
+    use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
+
+    /** @var \Statikbe\FilamentSolaris\Models\SolarisStagedRecord $record */
+    $source = $record->source ?? [];
+    $proposed = $record->proposed ?? [];
+    $proposedKeys = array_values(array_unique([...$columns, ...array_keys($proposed)]));
+@endphp
+
+<div class="flex flex-col gap-6">
+    <div class="flex flex-wrap items-center gap-2">
+        <x-filament::badge :color="match ($record->status->value) { 'ready' => 'success', 'failed' => 'danger', default => 'gray' }">
+            {{ filament_solaris_trans('review.status.'.$record->status->value) }}
+        </x-filament::badge>
+    </div>
+
+    @if (filled($record->reason))
+        <x-filament::callout color="danger" :heading="filament_solaris_trans('review.row.reason')" :description="$record->reason" />
+    @endif
+
+    <div class="grid gap-6 md:grid-cols-2">
+        <section>
+            <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.source') }}</h3>
+
+            @if ($source === [])
+                <p class="text-sm text-gray-500 dark:text-gray-400">{{ filament_solaris_trans('review.row.no_source') }}</p>
+            @else
+                <dl class="flex flex-col gap-2 text-sm">
+                    @foreach ($source as $key => $value)
+                        <div>
+                            <dt class="font-medium text-gray-500 dark:text-gray-400">{{ \Illuminate\Support\Str::headline((string) $key) }}</dt>
+                            <dd class="whitespace-pre-line break-words">{{ ReviewStagedRun::displayValue($value) ?? '—' }}</dd>
+                        </div>
+                    @endforeach
+                </dl>
+            @endif
+        </section>
+
+        <section>
+            <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.proposed') }}</h3>
+
+            @if ($proposed === [])
+                <p class="text-sm text-gray-500 dark:text-gray-400">{{ filament_solaris_trans('review.row.no_proposed') }}</p>
+            @else
+                <dl class="flex flex-col gap-2 text-sm">
+                    @foreach ($proposedKeys as $key)
+                        <div>
+                            <dt class="font-medium text-gray-500 dark:text-gray-400">{{ \Illuminate\Support\Str::headline((string) $key) }}</dt>
+                            <dd class="whitespace-pre-line break-words">{{ ReviewStagedRun::displayValue($proposed[$key] ?? null) ?? '—' }}</dd>
+                        </div>
+                    @endforeach
+                </dl>
+            @endif
+        </section>
+    </div>
+
+    @if ($record->hasDraftComment())
+        <section>
+            <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.draft') }}</h3>
+            <p class="whitespace-pre-line text-sm">{{ $record->draft_comment }}</p>
+        </section>
+    @endif
+
+    <section>
+        <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.history') }}</h3>
+
+        @if (($record->comments ?? []) === [])
+            <p class="text-sm text-gray-500 dark:text-gray-400">{{ filament_solaris_trans('review.row.no_history') }}</p>
+        @else
+            <ol class="flex flex-col gap-3 text-sm">
+                @foreach ($record->comments as $entry)
+                    <li class="rounded-lg border border-gray-200 p-3 dark:border-white/10">
+                        <div class="mb-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                            @isset($entry['turn'])
+                                <span>{{ filament_solaris_trans('review.row.turn', ['turn' => $entry['turn']]) }}</span>
+                            @endisset
+                            @isset($entry['outcome'])
+                                <x-filament::badge size="sm" :color="match ($entry['outcome']) { 'updated' => 'success', 'failed' => 'danger', default => 'gray' }">
+                                    {{ filament_solaris_trans('review.outcome.'.$entry['outcome']) }}
+                                </x-filament::badge>
+                            @endisset
+                            @if (filled($entry['sent_at'] ?? null))
+                                <span>{{ \Illuminate\Support\Carbon::parse($entry['sent_at'])->isoFormat('lll') }}</span>
+                            @endif
+                        </div>
+
+                        <p class="whitespace-pre-line">{{ $entry['text'] ?? '' }}</p>
+
+                        @if (($entry['outcome'] ?? null) === 'updated')
+                            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                {{ ($entry['changed'] ?? []) === []
+                                    ? filament_solaris_trans('review.row.nothing_changed')
+                                    : filament_solaris_trans('review.row.changed_fields', ['fields' => implode(', ', array_map(fn ($f) => \Illuminate\Support\Str::headline((string) $f), $entry['changed']))]) }}
+                            </p>
+                        @endif
+
+                        @if (filled($entry['reason'] ?? null))
+                            <p class="mt-1 text-xs text-danger-600 dark:text-danger-400">{{ $entry['reason'] }}</p>
+                        @endif
+                    </li>
+                @endforeach
+            </ol>
+        @endif
+    </section>
+</div>
