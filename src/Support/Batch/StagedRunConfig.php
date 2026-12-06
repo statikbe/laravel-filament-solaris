@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
+use Statikbe\FilamentSolaris\Contracts\StagedRunConfigurator;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 
@@ -16,7 +17,9 @@ use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
  * under `review.restore` for the configurator to put back.
  *
  * Stored encrypted on the run (`meta.review.config`), so it cannot be tampered
- * with before it is unserialised.
+ * with before it is unserialised. It also holds the configurator class, the parts
+ * it must restore and the parts nothing can: the plain copies in `meta.review` are for reading
+ * without decrypting (e.g. an index of reviewable runs) and must match.
  */
 final readonly class StagedRunConfig
 {
@@ -32,6 +35,9 @@ final readonly class StagedRunConfig
      * @param  array<int, array<string, mixed>>  $attachments  File::toArray() payloads
      * @param  array<string, Sanitizer>  $fieldSanitizers
      * @param  class-string<CompletionMessage>|null  $completionMessage
+     * @param  class-string<StagedRunConfigurator>|null  $configurator  the trusted copy; `meta.review.configurator` must match it
+     * @param  array<int, string>  $restore  the parts the configurator must restore (trusted copy of `meta.review.restore`)
+     * @param  array<int, string>  $blockers  the parts nothing can restore (trusted copy of `meta.review.blockers`)
      */
     public function __construct(
         public BatchRunConfig $run,
@@ -45,5 +51,8 @@ final readonly class StagedRunConfig
         public ?Sanitizer $sanitizer = null,
         public array $fieldSanitizers = [],
         public ?string $completionMessage = null,
+        public ?string $configurator = null,
+        public array $restore = [],
+        public array $blockers = [],
     ) {}
 }

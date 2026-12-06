@@ -397,6 +397,7 @@ it('still stages a run whose sanitizer object cannot be serialised, and blocks i
 
     expect($run->stagedRecords()->count())->toBe(1)
         ->and($run->meta['review']['config'])->toBeNull()
+        ->and($run->meta['review']['blockers'])->toBe(['a config that cannot be stored (Exception)'])
         ->and(fn () => AiGenerator::fromStagedRun($run))->toThrow(InvalidArgumentException::class, 'a config that cannot be stored');
 });
 
@@ -442,7 +443,61 @@ it('refuses a tampered configurator class in the run meta', function () {
     $meta['review']['configurator'] = RecordingRowHandler::class;
     $run->update(['meta' => $meta]);
 
-    expect(fn () => AiGenerator::fromStagedRun($run->fresh()))->toThrow(InvalidArgumentException::class, StagedRunConfigurator::class);
+    expect(fn () => AiGenerator::fromStagedRun($run->fresh()))->toThrow(InvalidArgumentException::class, 'does not match');
+});
+
+it('refuses a run whose meta configurator differs from the one in its encrypted config', function (?string $staged, ?string $tampered) {
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []]);
+
+    $generator = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(rebuiltVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(RecordingRowHandler::class));
+
+    $run = ($staged === null ? $generator : $generator->reviewUsing($staged))->stageInline();
+
+    $meta = $run->meta;
+    $meta['review']['configurator'] = $tampered;
+    $run->update(['meta' => $meta]);
+
+    expect(fn () => AiGenerator::fromStagedRun($run->fresh()))->toThrow(InvalidArgumentException::class, 'does not match');
+    expect(RecordingStagedRunConfigurator::$configuredRuns)->toBe([]);
+})->with([
+    'configurator added' => [null, RecordingStagedRunConfigurator::class],
+    'configurator removed' => [RecordingStagedRunConfigurator::class, null],
+]);
+
+it('checks the parts to restore from the encrypted config, not the meta copy', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(rebuiltVerdictSchema())
+        ->sanitize(fn (string $v): string => strip_tags($v))
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->stageInline();
+
+    $meta = $run->meta;
+    $meta['review']['restore'] = [];
+    $run->update(['meta' => $meta]);
+
+    expect(fn () => AiGenerator::fromStagedRun($run->fresh()))->toThrow(InvalidArgumentException::class, 'a closure sanitizer');
+});
+
+it('stores the configurator inside the encrypted config', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(rebuiltVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(RecordingRowHandler::class))
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->stageInline();
+
+    expect(Crypt::decrypt($run->meta['review']['config'])->configurator)->toBe(RecordingStagedRunConfigurator::class);
 });
 
 // ── Stored meta ──────────────────────────────────────────────────

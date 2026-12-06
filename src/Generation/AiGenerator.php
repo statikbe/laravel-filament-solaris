@@ -1228,15 +1228,21 @@ class AiGenerator
             throw new InvalidArgumentException("AiGenerator: run {$run->id} has no stored generator config; only a run staged with ->stageInline() or ->stageQueued() can be rebuilt.");
         }
 
-        $configurator = isset($review['configurator']) ? self::validateConfigurator($review['configurator']) : null;
-
-        self::assertRebuildable(
-            array_values(array_map('strval', (array) ($review['restore'] ?? []))),
-            array_values(array_map('strval', (array) ($review['blockers'] ?? []))),
-            $configurator,
-        );
+        // A config that could not be stored leaves only the blockers to report.
+        if (($review['config'] ?? null) === null) {
+            self::assertRebuildable([], array_values(array_map('strval', (array) ($review['blockers'] ?? []))), null);
+        }
 
         $config = self::decryptStagedConfig($run);
+
+        // The encrypted copy decides; a plain meta copy that differs was changed after staging.
+        if (($review['configurator'] ?? null) !== $config->configurator) {
+            throw new InvalidArgumentException("AiGenerator: the configurator in run {$run->id}'s meta does not match the one it was staged with; refusing to rebuild it.");
+        }
+
+        $configurator = $config->configurator === null ? null : self::validateConfigurator($config->configurator);
+
+        self::assertRebuildable($config->restore, $config->blockers, $configurator);
 
         $generator = new static;
         $generator->applyStagedConfig($config, (array) ($run->meta['userInput'] ?? []));
@@ -1394,9 +1400,10 @@ class AiGenerator
         } catch (Throwable $e) {
             // A sanitizer or schema object that does not serialise, or no app key:
             // the run still stages (the overlay rebuilds from the action), it just
-            // cannot be rebuilt from the run.
+            // cannot be rebuilt from the run. The message stays out of the meta.
+            report($e);
             $config = null;
-            $blockers[] = 'a config that cannot be stored ('.$e->getMessage().')';
+            $blockers[] = 'a config that cannot be stored ('.$e::class.')';
         }
 
         return [
@@ -1425,6 +1432,7 @@ class AiGenerator
         }
 
         $sanitizers = new SanitizerExecutor($default, $fields);
+        $gaps = $this->rebuildGaps();
         $completionMessage = $this->runOptions?->getCompletionMessage();
         $destination = $this->destination;
 
@@ -1446,6 +1454,9 @@ class AiGenerator
             sanitizer: $default,
             fieldSanitizers: $fields,
             completionMessage: is_string($completionMessage) ? $completionMessage : null,
+            configurator: $this->reviewConfigurator,
+            restore: $gaps['restore'],
+            blockers: $gaps['blockers'],
         );
     }
 
