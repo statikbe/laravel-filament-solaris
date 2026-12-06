@@ -247,7 +247,7 @@ class ProcessChunkJob implements ShouldQueue
 
         /** @var string $encrypted */
         $encrypted = $this->config->rebuildConfig;
-        $generator = AiGenerator::fromQueuedRunConfig($run, $encrypted);
+        $generator = AiGenerator::fromQueuedRunConfig($run, $encrypted, $this->config->userInput);
         $this->tools = $generator->getTools();
 
         return $generator->queuedTerminal($run);

@@ -1495,7 +1495,7 @@ class AiGenerator
 
         self::assertRebuildable($config->restore, $config->blockers, $configurator);
 
-        return static::rebuildFrom($config, $run, $configurator);
+        return static::rebuildFrom($config, $run, $configurator, (array) ($run->meta['userInput'] ?? []), queued: false);
     }
 
     /**
@@ -1503,13 +1503,16 @@ class AiGenerator
      * configurator, rebuilt on the worker from the job's encrypted config
      * ({@see BatchRunConfig::$rebuildConfig}) with the configurator applied —
      * for its tools, sanitizers and destination (closures restored). The job
-     * itself carries the prompts, rows and files.
+     * itself carries the prompts, rows, files and user input (the trusted copy,
+     * not the run's meta).
      *
      * @internal for {@see ProcessChunkJob}
      *
+     * @param  array<string, mixed>  $userInput  the job's copy ({@see BatchRunConfig::$userInput})
+     *
      * @throws InvalidArgumentException when the config cannot be read, belongs to another run, has no (valid) configurator, or the configurator does not restore the destination
      */
-    public static function fromQueuedRunConfig(SolarisBatchRun $run, string $encrypted): static
+    public static function fromQueuedRunConfig(SolarisBatchRun $run, string $encrypted, array $userInput = []): static
     {
         $config = self::decryptConfig($encrypted, $run->id);
 
@@ -1517,16 +1520,22 @@ class AiGenerator
             throw new InvalidArgumentException("AiGenerator: the rebuild config of queued run {$run->id} has no configurator; refusing to rebuild it.");
         }
 
-        return static::rebuildFrom($config, $run, self::validateConfigurator($config->configurator));
+        return static::rebuildFrom($config, $run, self::validateConfigurator($config->configurator), $userInput, queued: true);
     }
 
     /**
+     * Rebuild from the stored config, apply the configurator, then refuse a
+     * generator that is missing something the original had and the config could
+     * not carry ({@see assertRestored()}). `$queued`: a plain queued job, which
+     * carries its own prompts and files, so those need not be restored.
+     *
      * @param  class-string<StagedRunConfigurator>|null  $configurator
+     * @param  array<string, mixed>  $userInput
      */
-    protected static function rebuildFrom(StagedRunConfig $config, SolarisBatchRun $run, ?string $configurator): static
+    protected static function rebuildFrom(StagedRunConfig $config, SolarisBatchRun $run, ?string $configurator, array $userInput, bool $queued): static
     {
         $generator = new static;
-        $generator->applyStagedConfig($config, (array) ($run->meta['userInput'] ?? []));
+        $generator->applyStagedConfig($config, $userInput);
         $generator->reviewConfigurator = $configurator;
 
         if ($configurator !== null) {
@@ -1543,7 +1552,138 @@ class AiGenerator
             throw new InvalidArgumentException('AiGenerator: run '.$run->id.' was staged with a destination its stored config cannot carry; '.($configurator ?? 'its configurator').'::configure() must restore it with ->resultsTo().');
         }
 
+        $generator->assertRestored($config, $run, $configurator, $queued);
+
         return $generator;
+    }
+
+    /**
+     * Fail closed (spec 60): the rebuilt generator must write where the original
+     * did — the same destination type, a per-row or per-chunk handler alike —
+     * and have back every part the stored config left out: each closure
+     * sanitizer (by field, or the default one), handler, retryWhen, write hooks
+     * and tools; for the review page and a staged rebuild also a closure prompt
+     * over the rows and local attachments. A forgotten sanitizer would
+     * otherwise write unsanitised values.
+     *
+     * @param  class-string<StagedRunConfigurator>|null  $configurator
+     *
+     * @throws InvalidArgumentException naming what is missing
+     */
+    protected function assertRestored(StagedRunConfig $config, SolarisBatchRun $run, ?string $configurator, bool $queued): void
+    {
+        $who = ($configurator ?? 'its configurator').'::configure()';
+        $destination = $this->destination;
+        $perChunk = $destination instanceof Handle && $destination->isPerChunk();
+
+        if ($this->writeTerminal() !== $config->run->writeTerminal || $perChunk !== $config->run->handlerPerChunk) {
+            throw new InvalidArgumentException("AiGenerator: {$who} restored a different destination than run {$run->id} was started with (".self::describeDestination($config->run->writeTerminal, $config->run->handlerPerChunk).' expected, got '.self::describeDestination($this->writeTerminal(), $perChunk).'); refusing to rebuild it.');
+        }
+
+        $missing = [];
+
+        foreach ($config->restoreSanitizers as $field) {
+            $restored = $field === StagedRunConfig::DEFAULT_SANITIZER ? $this->sanitizer !== null : isset($this->fieldSanitizers[$field]);
+
+            if (! $restored) {
+                $missing[] = $field === StagedRunConfig::DEFAULT_SANITIZER ? 'the default sanitizer' : "a sanitizer for {$field}";
+            }
+        }
+
+        $handle = $destination instanceof Handle ? $destination : null;
+        $write = $this->writeDestination();
+
+        foreach ($config->restoreParts as $part) {
+            if ($queued && in_array($part, StagedRunConfig::STAGED_ONLY_PARTS, true)) {
+                continue;
+            }
+
+            [$restored, $label] = match ($part) {
+                StagedRunConfig::PART_HANDLER => [$handle !== null, 'the handler'],
+                StagedRunConfig::PART_RETRY_WHEN => [$handle?->getRetryWhen() !== null, 'the retryWhen'],
+                StagedRunConfig::PART_AFTER_WRITTEN => [$write?->getAfterWritten() !== null, 'the afterWritten hook'],
+                StagedRunConfig::PART_AFTER_CHUNK_WRITTEN => [$write?->getAfterChunkWritten() !== null, 'the afterChunkWritten hook'],
+                StagedRunConfig::PART_TOOLS => [self::hasTools($this->tools), 'tools'],
+                StagedRunConfig::PART_PROMPT => [$this->prompt !== '', 'the prompt'],
+                StagedRunConfig::PART_ATTACHMENTS => [$this->attachments !== [], 'the attachments'],
+                default => [false, $part],
+            };
+
+            if (! $restored) {
+                $missing[] = $label;
+            }
+        }
+
+        if ($missing !== []) {
+            throw new InvalidArgumentException("AiGenerator: {$who} did not restore ".implode(', ', $missing)." on run {$run->id}; refusing to rebuild it without them.");
+        }
+    }
+
+    protected static function describeDestination(?string $writeTerminal, bool $perChunk): string
+    {
+        return $writeTerminal ?? ($perChunk ? 'a per-chunk Handle' : 'a per-row Handle');
+    }
+
+    /** @param  ?iterable<mixed>  $tools */
+    protected static function hasTools(?iterable $tools): bool
+    {
+        return $tools !== null && (! is_countable($tools) || count($tools) > 0);
+    }
+
+    /**
+     * Machine-readable {@see rebuildGaps()} `restore`: the parts and closure
+     * sanitizers {@see assertRestored()} checks after configure().
+     *
+     * @return array{parts: array<int, string>, sanitizers: array<int, string>}
+     */
+    protected function restoreRequirements(): array
+    {
+        $parts = [];
+        $destination = $this->destination;
+
+        if ($destination instanceof Handle) {
+            if ($destination->getHandler() instanceof Closure) {
+                $parts[] = StagedRunConfig::PART_HANDLER;
+            }
+
+            if ($destination->getRetryWhen() instanceof Closure) {
+                $parts[] = StagedRunConfig::PART_RETRY_WHEN;
+            }
+        } elseif ($destination !== null) {
+            if ($destination->getAfterWritten() instanceof Closure) {
+                $parts[] = StagedRunConfig::PART_AFTER_WRITTEN;
+            }
+
+            if ($destination->getAfterChunkWritten() instanceof Closure) {
+                $parts[] = StagedRunConfig::PART_AFTER_CHUNK_WRITTEN;
+            }
+        }
+
+        if (self::hasTools($this->tools)) {
+            $parts[] = StagedRunConfig::PART_TOOLS;
+        }
+
+        if ($this->prompt instanceof Closure && $this->sourceRows() !== null) {
+            $parts[] = StagedRunConfig::PART_PROMPT;
+        }
+
+        if ($this->storableAttachments() === null) {
+            $parts[] = StagedRunConfig::PART_ATTACHMENTS;
+        }
+
+        $sanitizers = [];
+
+        if ($this->sanitizer !== null && ! (new SanitizerExecutor(SanitizerExecutor::wrap($this->sanitizer)))->isSerializable()) {
+            $sanitizers[] = StagedRunConfig::DEFAULT_SANITIZER;
+        }
+
+        foreach ($this->fieldSanitizers as $field => $sanitizer) {
+            if (! (new SanitizerExecutor(null, [$field => SanitizerExecutor::wrap($sanitizer)]))->isSerializable()) {
+                $sanitizers[] = (string) $field;
+            }
+        }
+
+        return ['parts' => $parts, 'sanitizers' => $sanitizers];
     }
 
     /**
@@ -1756,6 +1896,7 @@ class AiGenerator
 
         $sanitizers = new SanitizerExecutor($default, $fields);
         $gaps = $this->rebuildGaps();
+        $requirements = $this->restoreRequirements();
         $completionMessage = $this->runOptions?->getCompletionMessage();
         $destination = $this->destination;
 
@@ -1781,6 +1922,8 @@ class AiGenerator
             restore: $gaps['restore'],
             blockers: $gaps['blockers'],
             runId: $run->id,
+            restoreParts: $requirements['parts'],
+            restoreSanitizers: $requirements['sanitizers'],
         );
     }
 
@@ -2166,8 +2309,9 @@ class AiGenerator
             handler: $handler,
             handlerPerChunk: $handle?->isPerChunk() ?? false,
             customSchema: $this->resolveCustomSchemaProperties(),
-            // Only a Handle run reads userInput on the worker; write-back payloads stay as before.
-            userInput: $handle !== null ? $this->resolveUserInput() : [],
+            // Only a Handle run, or a worker that rebuilds the generator (configurator), reads
+            // userInput on the worker; write-back payloads without a configurator stay as before.
+            userInput: $handle !== null || $rebuildConfig !== null ? $this->resolveUserInput() : [],
             onePerCall: $this->inputRows instanceof PerRowSource,
             queue: $queued?->getQueue() ?? FilamentSolaris::config()->getQueueName(),
             connection: $queued?->getConnection() ?? FilamentSolaris::config()->getQueueConnection(),

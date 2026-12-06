@@ -24,6 +24,7 @@ use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\LookupTool;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterWritten;
+use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingChunkHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingRowHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingStagedRunConfigurator;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -497,4 +498,174 @@ it('refuses a rebuild config without a configurator', function () {
     expect(fn () => $job->handle())->toThrow(InvalidArgumentException::class, 'no configurator');
 
     AiGenerator::assertNotCalled();
+});
+
+// ── An incomplete restore is refused (fix round 1) ───────────────
+
+/**
+ * A generator missing one part its configurator must restore: [the original's
+ * setup, the configurator's configure(), a fragment of the refusal].
+ *
+ * @return array<string, array{0: Closure, 1: Closure, 2: string}>
+ */
+function incompleteRestores(): array
+{
+    $same = fn (AiGenerator $g): AiGenerator => $g;
+
+    return [
+        'forgotten per-field sanitizer' => [fn (AiGenerator $g) => $g->sanitizeField('name', fn (string $v): string => $v)->resultsTo(Create::records()), $same, 'a sanitizer for name'],
+        'forgotten default sanitizer' => [fn (AiGenerator $g) => $g->sanitize(fn (string $v): string => $v)->resultsTo(Create::records()), $same, 'the default sanitizer'],
+        'forgotten afterWritten hook' => [fn (AiGenerator $g) => $g->resultsTo(Create::records()->afterWritten(fn () => null)), fn (AiGenerator $g) => $g->resultsTo(Create::records()), 'the afterWritten hook'],
+        'forgotten afterChunkWritten hook' => [fn (AiGenerator $g) => $g->resultsTo(Create::records()->afterChunkWritten(fn () => null)), fn (AiGenerator $g) => $g->resultsTo(Create::records()), 'the afterChunkWritten hook'],
+        'forgotten retryWhen' => [fn (AiGenerator $g) => $g->resultsTo(Handle::using(RecordingRowHandler::class)->retryWhen(fn () => false)), fn (AiGenerator $g) => $g->resultsTo(Handle::using(RecordingRowHandler::class)), 'the retryWhen'],
+        'forgotten tools' => [fn (AiGenerator $g) => $g->tools([new LookupTool])->resultsTo(Create::records()), $same, 'tools'],
+        'tools restored empty' => [fn (AiGenerator $g) => $g->tools([new LookupTool])->resultsTo(Create::records()), fn (AiGenerator $g) => $g->tools([]), 'tools'],
+        'destination type changed' => [fn (AiGenerator $g) => $g->resultsTo(Create::records()->afterWritten(fn () => null)), fn (AiGenerator $g) => $g->resultsTo(Handle::using(RecordingRowHandler::class)), 'a different destination'],
+        'handler made per chunk' => [fn (AiGenerator $g) => $g->resultsTo(Handle::using(fn () => null)), fn (AiGenerator $g) => $g->resultsTo(Handle::bulk(RecordingChunkHandler::class)), 'a different destination'],
+    ];
+}
+
+function incompleteRestoreGenerator(Closure $original, Closure $configure): AiGenerator
+{
+    RecordingStagedRunConfigurator::$configure = $configure;
+
+    return $original(AiGenerator::make()
+        ->prompt('Name it.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->reviewUsing(RecordingStagedRunConfigurator::class));
+}
+
+it('fails a queued job whose configurator does not restore everything, writing nothing', function (Closure $original, Closure $configure, string $missing) {
+    Bus::fake();
+
+    $run = incompleteRestoreGenerator($original, $configure)->runQueued();
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    expect(fn () => retamperedJob([])->handle())->toThrow(InvalidArgumentException::class, $missing);
+
+    expect(SeedCategory::query()->count())->toBe(0)
+        ->and(RecordingRowHandler::$received)->toBe([])
+        ->and($run->fresh()->failed)->toBe(1);
+    AiGenerator::assertNotCalled();
+})->with(incompleteRestores());
+
+it('refuses to rebuild a staged run whose configurator does not restore everything', function (Closure $original, Closure $configure, string $missing) {
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = incompleteRestoreGenerator($original, $configure)->stageInline();
+
+    expect(fn () => AiGenerator::fromStagedRun($run))->toThrow(InvalidArgumentException::class, $missing);
+})->with(incompleteRestores());
+
+it('refuses to rebuild a staged run whose configurator does not restore a closure prompt over the rows', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->prompt(fn (array $rows): string => 'Name them.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->stageInline();
+
+    expect(fn () => AiGenerator::fromStagedRun($run))->toThrow(InvalidArgumentException::class, 'the prompt');
+
+    RecordingStagedRunConfigurator::$configure = fn (AiGenerator $g): AiGenerator => $g->prompt(fn (array $rows): string => 'Name them.');
+
+    expect(AiGenerator::fromStagedRun($run))->toBeInstanceOf(AiGenerator::class);
+});
+
+it('does not require a closure prompt over the rows on a queued run (the job carries it)', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->prompt(fn (array $rows): string => 'Name them.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->runQueued();
+
+    expect(SeedCategory::query()->pluck('name')->all())->toBe(['A'])
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Completed);
+});
+
+it('passes when the configurator restores every part', function () {
+    RecordingStagedRunConfigurator::$configure = fn (AiGenerator $g): AiGenerator => $g
+        ->tools([new LookupTool])
+        ->sanitize(fn (string $v): string => strtoupper($v))
+        ->sanitizeField('name', fn (string $v): string => $v.'!')
+        ->resultsTo(Create::records()->afterWritten(fn () => null)->afterChunkWritten(fn () => null));
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'a']], 'failed' => []]);
+
+    AiGenerator::make()
+        ->prompt('Name it.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->tools([new LookupTool])
+        ->sanitize(fn (string $v): string => $v)
+        ->sanitizeField('name', fn (string $v): string => $v)
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records()->afterWritten(fn () => null)->afterChunkWritten(fn () => null))
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->runQueued();
+
+    expect(SeedCategory::query()->count())->toBe(1);
+    assertEveryPromptHasTools();
+});
+
+it('keys a failed later chunk of a restored closure Handle run-wide', function () {
+    Bus::fake();
+
+    $run = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(configuredVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Handle::using(fn (RowResult $row) => null))
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->runQueued();
+
+    $job = null;
+    Bus::assertBatched(function ($batch) use (&$job): bool {
+        $job = $batch->jobs->first(fn (ProcessChunkJob $j): bool => $j->chunkOffset === 2);
+
+        return true;
+    });
+
+    // The configurator restores nothing: the job fails before its AI call.
+    expect(fn () => $job->handle())->toThrow(InvalidArgumentException::class);
+
+    expect(SolarisBatchProblem::query()->where('batch_run_id', $run->id)->pluck('identifier')->all())->toBe(['2']);
+});
+
+it('rebuilds the queued generator with the job\'s own user input, not the run meta', function () {
+    $seen = [];
+    RecordingStagedRunConfigurator::$configure = function (AiGenerator $g) use (&$seen): AiGenerator {
+        return $g->resultsTo(Handle::using(function (RowResult $row) use (&$seen): void {
+            $seen[] = $row->userInput;
+        }));
+    };
+
+    Bus::fake();
+
+    $run = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(configuredVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a']])->userInput(['tone' => 'calm']))
+        ->resultsTo(Handle::using(fn (RowResult $row) => null))
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->runQueued();
+
+    $run->update(['meta' => [...$run->meta, 'userInput' => ['tone' => 'tampered']]]);
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []]);
+    retamperedJob([])->handle();
+
+    expect($seen)->toBe([['tone' => 'calm']]);
 });

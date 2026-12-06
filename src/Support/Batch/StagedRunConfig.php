@@ -29,6 +29,27 @@ final readonly class StagedRunConfig
 
     public const ROWS_PER_ROW = 'per_row';
 
+    /** Parts a configurator must restore ({@see $restoreParts}). */
+    public const PART_HANDLER = 'handler';
+
+    public const PART_RETRY_WHEN = 'retryWhen';
+
+    public const PART_AFTER_WRITTEN = 'afterWritten';
+
+    public const PART_AFTER_CHUNK_WRITTEN = 'afterChunkWritten';
+
+    public const PART_TOOLS = 'tools';
+
+    /** Only the review page and the staged rebuild need these; a queued job carries its prompts and files. */
+    public const PART_PROMPT = 'prompt';
+
+    public const PART_ATTACHMENTS = 'attachments';
+
+    public const STAGED_ONLY_PARTS = [self::PART_PROMPT, self::PART_ATTACHMENTS];
+
+    /** In {@see $restoreSanitizers}: the default (all-fields) sanitizer. */
+    public const DEFAULT_SANITIZER = '*';
+
     /**
      * @param  self::ROWS_*  $rowsMode
      * @param  array<int, string>  $contextColumns
@@ -39,6 +60,8 @@ final readonly class StagedRunConfig
      * @param  array<int, string>  $restore  the parts the configurator must restore (trusted copy of `meta.review.restore`)
      * @param  array<int, string>  $blockers  the parts nothing can restore (trusted copy of `meta.review.blockers`)
      * @param  string|null  $runId  the run it was stored on; a config copied onto another run is refused
+     * @param  array<int, string>  $restoreParts  machine-readable `restore` (self::PART_* values): what the rebuilt generator must have again after configure(); an unknown part fails closed
+     * @param  array<int, string>  $restoreSanitizers  the closure sanitizers left out, by field ({@see DEFAULT_SANITIZER} for the default one); each must be back after configure()
      */
     public function __construct(
         public BatchRunConfig $run,
@@ -56,5 +79,7 @@ final readonly class StagedRunConfig
         public array $restore = [],
         public array $blockers = [],
         public ?string $runId = null,
+        public array $restoreParts = [],
+        public array $restoreSanitizers = [],
     ) {}
 }
