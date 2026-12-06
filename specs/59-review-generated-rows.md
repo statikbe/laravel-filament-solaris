@@ -82,6 +82,17 @@ the headless API and the UI share them (exact names left to the builder).
 - Chat box (general message) + **Submit review**.
 - Footer: **Approve & write N** / **Discard**.
 
+## Unfinished reviews (Sten, 2026-12-06)
+
+1. **Close confirmation.** The overlay's close button asks first: "This review isn't finished"
+   with the counts (ready / failed / unsent draft comments) and three choices — **Keep for later**
+   (run stays `Staged`), **Discard review** (same as Discard), **Back to review** (cancel the close).
+2. **Resume before a new run.** When the user starts the action and has `Staged` runs from **this
+   action on this page** (same user, `action_name`, `page`), a step is shown **before** the action's
+   own form (or before staging when it has no form): one line per run (when, row counts) with
+   **Resume** (reopen the overlay for that run, bound as usual — run + action + page + user) and
+   **Discard**, plus **Start a new run anyway**. No step when there are none.
+
 ## Testing
 
 Headless and through the action, under the spec 58 fakes: stage / refine / commit / discard; each
