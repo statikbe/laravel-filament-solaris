@@ -1121,6 +1121,10 @@ class AiGenerator
                 chunks: (function () use ($staged, $allowedTypes): Generator {
                     foreach ($staged->chunk($this->refineChunkSize()) as $chunk) {
                         yield $this->stagedChunk($chunk->values()->all(), $allowedTypes);
+
+                        // Resumed once the runner wrote and recorded the chunk: a commit
+                        // that throws later keeps exactly the rows it did not write.
+                        SolarisStagedRecord::query()->whereKey($chunk->modelKeys())->delete();
                     }
                 })(),
                 terminal: $terminal,
@@ -1211,11 +1215,13 @@ class AiGenerator
 
     /**
      * One queued commit job's slice (spec 60), on the generator the worker
-     * rebuilt from the run: the given staged rows of this run (excluded ones
-     * left out), in chunks of the staging call size, written as stored through
-     * the destination — the same rows, failures and identifiers as the inline
-     * {@see commit()}. When a chunk throws, the rows not yet recorded are
-     * recorded as failed (`job failed: …`) and the throw is passed on.
+     * rebuilt from the run: the given staged rows of this run — fixed at the
+     * claim, so not filtered again — in chunks of the staging call size,
+     * written as stored through the destination: the same rows, failures and
+     * identifiers as the inline {@see commit()}. Each chunk's staged rows are
+     * deleted once it is written and recorded. When a chunk throws, the rows
+     * not yet recorded are recorded as failed (`job failed: …`) and stay
+     * staged, and the throw is passed on.
      *
      * @internal for {@see CommitStagedChunkJob}
      *
@@ -1225,7 +1231,6 @@ class AiGenerator
     {
         $staged = $run->stagedRecords()
             ->whereKey($stagedIds)
-            ->where('status', '!=', StagedRecordStatus::Excluded)
             ->orderBy('position')
             ->orderBy('id')
             ->get();
@@ -1243,6 +1248,8 @@ class AiGenerator
                 [$rows, $failures] = $this->stagedChunk($chunk->values()->all(), $allowedTypes);
                 $sink->record($processor->writeReconciled($rows, $failures));
                 $recorded += $chunk->count();
+
+                SolarisStagedRecord::query()->whereKey($chunk->modelKeys())->delete();
             }
         } catch (Throwable $e) {
             $sink->record(new BatchOutcome(0, $staged->slice($recorded)->values()->map(

@@ -414,7 +414,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         $this->whileOpen(function () use ($records, $update): void {
             foreach (array_chunk($records->modelKeys(), self::BULK_CHUNK) as $keys) {
-                $update($this->rows()->whereKey($keys));
+                // Conditional on the run in the same statement: an approve claimed meanwhile is not changed under it.
+                $update(SolarisStagedRecord::whereRunStaged($this->rows()->whereKey($keys)));
             }
 
             $this->run()->touch();

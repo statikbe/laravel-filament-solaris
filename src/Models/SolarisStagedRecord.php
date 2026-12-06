@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 
@@ -132,7 +133,7 @@ class SolarisStagedRecord extends Model
     public function exclude(): void
     {
         if (! $this->isExcluded()) {
-            $this->update(['status' => StagedRecordStatus::Excluded]);
+            $this->updateWhileStaged(['status' => StagedRecordStatus::Excluded]);
         }
     }
 
@@ -144,9 +145,44 @@ class SolarisStagedRecord extends Model
     public function include(): void
     {
         if ($this->isExcluded()) {
-            $this->update([
+            $this->updateWhileStaged([
                 'status' => $this->reason === null ? StagedRecordStatus::Ready : StagedRecordStatus::Failed,
             ]);
         }
+    }
+
+    /**
+     * Constrain a query to rows whose run is still `Staged` — in the same
+     * statement as an update, so an approve claimed in between (which fixes the
+     * rows it writes) cannot be changed under it.
+     */
+    public static function whereRunStaged(Builder $query): Builder
+    {
+        return $query->whereHas('run', fn (Builder $run) => $run->where('status', BatchRunStatus::Staged));
+    }
+
+    /**
+     * Update the row only while its run is still Staged (one conditional
+     * statement); nothing changes once the run was approved or discarded.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function updateWhileStaged(array $attributes): bool
+    {
+        $this->fill($attributes);
+
+        $updated = static::whereRunStaged(static::query()->whereKey($this->getKey()))
+            ->update([...$this->getDirty(), $this->getUpdatedAtColumn() => $this->freshTimestampString()]);
+
+        if ($updated === 0) {
+            $this->refresh();
+
+            return false;
+        }
+
+        $this->syncOriginal();
+        $this->touchOwners();
+
+        return true;
     }
 }

@@ -1,11 +1,13 @@
 <?php
 
+use Illuminate\Database\QueryException;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
@@ -24,6 +26,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ClosureTestRecord;
 use Statikbe\FilamentSolaris\Tests\Fixtures\LookupTool;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingChunkHandler;
@@ -611,4 +614,128 @@ it('only writes the staged rows of its own run', function () {
 
     expect(SeedCategory::query()->pluck('name')->all())->toBe(['A'])
         ->and($other->stagedRecords()->count())->toBe(1);
+});
+
+// ── Fix round 1: only unwritten rows stay staged ─────────────────
+
+/**
+ * Stage a, b, c (chunks [a, b], [c]) and make c's chunk throw on commit: its
+ * row claims a model type whose table does not exist, so re-fetching it fails.
+ */
+function qcBreakLastChunk(SolarisBatchRun $run): void
+{
+    qcRowAt($run, 2)->forceFill(['source_type' => ClosureTestRecord::class, 'source_key' => '1'])->save();
+
+    $meta = $run->fresh()->meta;
+    $meta['staging']['source_types'] = [ClosureTestRecord::class];
+    $run->fresh()->update(['meta' => $meta]);
+}
+
+it('keeps only the unwritten rows staged when a queued commit job throws after its first chunk', function () {
+    $user = qcStager();
+
+    AiGenerator::fakeEach([
+        ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
+        ['records' => [['_index' => 0, 'name' => 'C']], 'failed' => []],
+    ]);
+    $run = qcStageCreate($user, [['name' => 'a'], ['name' => 'b'], ['name' => 'c']], 2);
+    qcBreakLastChunk($run);
+
+    Bus::fake();
+    qcApprove($run, $user);
+
+    Bus::assertBatched(function ($batch) {
+        expect(fn () => $batch->jobs[0]->handle())->toThrow(QueryException::class);
+
+        return true;
+    });
+
+    (new FinalizeRun($run->id, $run->action_name, hasFailures: true))->handle();
+    $fresh = $run->fresh();
+
+    expect(SeedCategory::query()->orderBy('id')->pluck('name')->all())->toBe(['A', 'B'])
+        ->and($fresh->status)->toBe(BatchRunStatus::Failed)
+        ->and($fresh->total)->toBe(3)
+        ->and($fresh->succeeded)->toBe(2)
+        ->and($fresh->failed)->toBe(1)
+        ->and($fresh->stagedRecords()->pluck('position')->all())->toBe([2])
+        ->and(SolarisBatchProblem::query()->sole()->identifier)->toBe('2')
+        ->and(SolarisBatchProblem::query()->sole()->reason)->toStartWith('job failed: ');
+});
+
+it('keeps only the unwritten rows staged when an inline commit throws after its first chunk', function () {
+    $user = qcStager();
+
+    $generator = AiGenerator::make()
+        ->prompt('Name the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->forUser($user)
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Create::records());
+
+    AiGenerator::fakeEach([
+        ['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []],
+        ['records' => [['_index' => 0, 'name' => 'C']], 'failed' => []],
+    ]);
+    $run = $generator->stageInline();
+    qcBreakLastChunk($run);
+
+    expect(fn () => $generator->commit($run->fresh()))->toThrow(QueryException::class)
+        ->and(SeedCategory::query()->orderBy('id')->pluck('name')->all())->toBe(['A', 'B'])
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Failed)
+        ->and($run->stagedRecords()->pluck('position')->all())->toBe([2]);
+});
+
+it('writes the rows fixed at the claim, even one marked excluded after it', function () {
+    $user = qcStager();
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+    $run = qcStageCreate($user, [['name' => 'a']]);
+
+    Bus::fake();
+    qcApprove($run, $user);
+
+    // An exclude is refused once the run is claimed…
+    qcRowAt($run, 0)->exclude();
+    expect(qcRowAt($run, 0)->status)->toBe(StagedRecordStatus::Ready);
+
+    // …and the job does not filter again: the claim fixed what is written.
+    qcRowAt($run, 0)->forceFill(['status' => StagedRecordStatus::Excluded])->save();
+
+    Bus::assertBatched(function ($batch) {
+        $batch->jobs[0]->handle();
+
+        return true;
+    });
+
+    expect(SeedCategory::query()->pluck('name')->all())->toBe(['A'])
+        ->and($run->fresh()->succeeded)->toBe(1);
+});
+
+it('only excludes or includes a row while its run is staged', function () {
+    $user = qcStager();
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+    $run = qcStageCreate($user, [['name' => 'a'], ['name' => 'b']]);
+    qcRowAt($run, 1)->exclude();
+
+    $run->update(['status' => BatchRunStatus::Processing]);
+
+    $ready = qcRowAt($run, 0);
+    $excluded = qcRowAt($run, 1);
+    $ready->exclude();
+    $excluded->include();
+
+    expect($ready->status)->toBe(StagedRecordStatus::Ready)
+        ->and($excluded->status)->toBe(StagedRecordStatus::Excluded)
+        ->and(qcRowAt($run, 0)->status)->toBe(StagedRecordStatus::Ready)
+        ->and(qcRowAt($run, 1)->status)->toBe(StagedRecordStatus::Excluded);
+});
+
+it('gives a commit job a timeout below the queue\'s retry_after', function () {
+    $job = new CommitStagedChunkJob('run', [1]);
+
+    expect($job->timeout)->toBe(CommitStagedChunkJob::TIMEOUT_SECONDS)
+        ->and(CommitStagedChunkJob::TIMEOUT_SECONDS)->toBeLessThan(90);
 });

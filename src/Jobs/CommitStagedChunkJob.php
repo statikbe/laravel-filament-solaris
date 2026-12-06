@@ -10,7 +10,6 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use LogicException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
-use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
@@ -34,15 +33,27 @@ use Throwable;
  * Only runs against a run being approved on the queue — `Processing` with the
  * `meta.staging.committing` marker {@see AiGenerator::commit()} sets at the
  * claim; anything else (still Staged, staging, finished, a plain run) is
- * reported and left alone. tries = 1: a write is not idempotent. A job that
- * throws records its unwritten rows as failed (`job failed: …`) and fails, so
- * the run ends Failed with its staged rows kept.
+ * reported and left alone. tries = 1: a write is not idempotent. The rows
+ * are the ones fixed at the claim (not filtered again); each chunk's staged
+ * rows are deleted once written. A job that throws records its unwritten rows
+ * as failed (`job failed: …`) and fails, so the run ends Failed with exactly
+ * its unwritten rows still staged.
  */
 class CommitStagedChunkJob implements ShouldQueue
 {
     use Batchable, Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    /**
+     * Seconds a commit job may run. Keep it below the queue connection's
+     * `retry_after` (90 by default for the database and redis drivers): a job
+     * still running past `retry_after` is handed out again, and that duplicate
+     * could write the same rows (or finalise the run) while the first still writes.
+     */
+    public const TIMEOUT_SECONDS = 60;
+
     public int $tries = 1;
+
+    public int $timeout = self::TIMEOUT_SECONDS;
 
     /**
      * @param  array<int, int>  $stagedIds  the slice's staged rows (ids on the run's staged records table)
@@ -103,14 +114,13 @@ class CommitStagedChunkJob implements ShouldQueue
         try {
             $rows = $run->stagedRecords()
                 ->whereKey($this->stagedIds)
-                ->where('status', '!=', StagedRecordStatus::Excluded)
                 ->orderBy('position')
                 ->orderBy('id')
                 ->get();
 
             (new DatabaseBatchSink($run->id))->record(new BatchOutcome(0, $rows->map(
                 fn (SolarisStagedRecord $row): FailedRecord => new FailedRecord(
-                    $row->sourceIdentity()[1] ?? $row->position,
+                    $row->sourceIdentity() === null ? $row->position : $row->sourceIdentity()[1],
                     'job failed: '.$e->getMessage(),
                     $row->source,
                 ),
