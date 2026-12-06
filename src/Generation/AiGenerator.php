@@ -689,7 +689,7 @@ class AiGenerator
      *
      * The rows go in chunks of the staging call size (`perCall()` rows; one with
      * one call per row; all at once from scratch), each chunk one exchange in the
-     * run's laravel/ai conversation with the run's user as participant (none for
+     * run's laravel/ai conversation with the refining user as participant (none for
      * a run staged without a user: stateless), started on the first turn and its id stored on the run. Each
      * refine() call is one review turn: its number is kept in the run's
      * `meta.staging.turn` and stamped on the rows it changes (`changed_in_turn`).
@@ -698,7 +698,7 @@ class AiGenerator
      * {@see BatchGenerationException} for an answer without the batched shape);
      * chunks already applied stay applied, the rest keep their draft comments.
      *
-     * @throws StagedRunException when the acting user (->forUser() or the signed-in one) is not the run's user ({@see SolarisBatchRun::ensureActingUser()}), the run is not Staged, or no row is commented
+     * @throws StagedRunException when the acting user (->forUser() or the signed-in one) may not review the run ({@see SolarisBatchRun::canReview()}), the run is not Staged, or no row is commented
      */
     public function refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): SolarisBatchRun
     {
@@ -731,8 +731,10 @@ class AiGenerator
         $columns = $this->schemaColumns($propertiesResolver);
         $required = $this->requiredColumns($propertiesResolver);
         $userInput = $this->resolveUserInput() ?: ($run->meta['userInput'] ?? []);
-        // The run's owner (the acting user, checked above); none for a run staged without a user.
-        $user = $run->getUser();
+        // The conversation participant: the refining user (the stager, or a colleague
+        // the run's configurator lets review — their turns are attributed to them in
+        // the run's one conversation); none for a run staged without a user (stateless).
+        $user = $run->user_id === null ? null : $this->actingUser();
         $turn = (int) ($run->meta['staging']['turn'] ?? 0) + 1;
         $sanitizers = $this->resolveSanitizers();
         // `source` keeps the full input row (commit writes by it); the AI and the
@@ -887,12 +889,18 @@ class AiGenerator
         $run->stagedRecords()->delete();
     }
 
+    /** The user a review step acts as: the one passed to {@see forUser()}, else the signed-in one. */
+    protected function actingUser(): ?Authenticatable
+    {
+        return $this->hasUser ? $this->user : auth()->user();
+    }
+
     /**
-     * @throws StagedRunException when the acting user is not the run's user, or the run is not Staged
+     * @throws StagedRunException when the acting user may not review the run ({@see SolarisBatchRun::canReview()}), or the run is not Staged
      */
     protected function ensureStagedFor(SolarisBatchRun $run): void
     {
-        $run->ensureActingUser($this->hasUser ? $this->user : auth()->user());
+        $run->ensureActingUser($this->actingUser());
 
         if ($run->status !== BatchRunStatus::Staged) {
             throw StagedRunException::notStaged($run);
@@ -1263,6 +1271,38 @@ class AiGenerator
         }
 
         return $generator;
+    }
+
+    /**
+     * The configurator a run was staged with, read from its encrypted config —
+     * the trusted copy the access policy ({@see SolarisBatchRun::canReview()})
+     * uses, without rebuilding the generator. `meta.review.configurator` is only
+     * a hint for listings. Null when the run has no stored config or it cannot
+     * be read (the default stager-only rule then applies, never wider access).
+     *
+     * @return class-string<StagedRunConfigurator>|null
+     *
+     * @throws InvalidArgumentException when the meta copy differs from the encrypted one (changed after staging), or the stored class is not a configurator
+     */
+    public static function stagedReviewConfigurator(SolarisBatchRun $run): ?string
+    {
+        $review = $run->meta['review'] ?? null;
+
+        if (! is_array($review) || ! is_string($review['config'] ?? null)) {
+            return null;
+        }
+
+        try {
+            $config = self::decryptStagedConfig($run);
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return null;
+        }
+
+        if (($review['configurator'] ?? null) !== $config->configurator) {
+            throw new InvalidArgumentException("AiGenerator: the configurator in run {$run->id}'s meta does not match the one it was staged with.");
+        }
+
+        return $config->configurator === null ? null : self::validateConfigurator($config->configurator);
     }
 
     /**

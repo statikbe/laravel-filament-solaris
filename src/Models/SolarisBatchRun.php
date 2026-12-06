@@ -6,11 +6,13 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use InvalidArgumentException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 
 /**
  * @property string $id
@@ -180,30 +182,59 @@ class SolarisBatchRun extends Model
     }
 
     /**
-     * Guard a review action on this run (spec 59: refine, commit, discard): a run
-     * staged for a user can only be acted on as that user — the signed-in user,
-     * or the one a headless caller passes (`AiGenerator::forUser()`). A run without
-     * a user (staged headless, nobody signed in) has no owner and no conversation
-     * to protect, so anyone may act on it. Users are compared by auth identifier,
-     * as `user_id` stores it.
+     * The review access policy (spec 59, spec 60): whether the user may review
+     * this run — see it, refine, approve, discard.
+     *
+     * - A run staged with a configurator ({@see AiGenerator::reviewUsing()}):
+     *   its `canReview()` decides entirely — a typical implementation includes
+     *   the stager. The configurator comes from the run's encrypted config
+     *   ({@see AiGenerator::stagedReviewConfigurator()}); a meta copy changed
+     *   after staging refuses everyone.
+     * - Otherwise only the user it was staged for — the signed-in user, or the
+     *   one a headless caller passes (`AiGenerator::forUser()`); users are
+     *   compared by auth identifier, as `user_id` stores it.
+     *
+     * A run without a user (staged headless, nobody signed in) has no owner and
+     * no conversation to protect: anyone may act on it without a configurator,
+     * and with one a headless call without a user may (a signed-in user is
+     * still asked). The review UI refuses such runs ({@see self::ensureReviewer()}).
+     */
+    public function canReview(?Authenticatable $user): bool
+    {
+        try {
+            $configurator = AiGenerator::stagedReviewConfigurator($this);
+        } catch (InvalidArgumentException) {
+            return false;
+        }
+
+        if ($configurator !== null) {
+            return $user === null
+                ? $this->user_id === null
+                : app($configurator)->canReview($user, $this);
+        }
+
+        return $this->user_id === null
+            || ($user !== null && (string) $user->getAuthIdentifier() === $this->user_id);
+    }
+
+    /**
+     * Guard a review action on this run (spec 59: refine, commit, discard) with
+     * the access policy, {@see self::canReview()}.
      *
      * @throws StagedRunException
      */
     public function ensureActingUser(?Authenticatable $user): void
     {
-        if ($this->user_id === null) {
-            return;
-        }
-
-        if ($user === null || (string) $user->getAuthIdentifier() !== $this->user_id) {
+        if (! $this->canReview($user)) {
             throw StagedRunException::notOwner();
         }
     }
 
     /**
      * Guard the review UI (spec 59): stricter than {@see self::ensureActingUser()},
-     * a run without a user is refused too — the UI only reviews a run for the
-     * user it was staged for. The headless API keeps the lenient rule.
+     * a run without a user is refused too — the UI only reviews a run staged for
+     * a user (by them, or by whom its configurator allows). The headless API
+     * keeps the lenient rule.
      *
      * @throws StagedRunException
      */

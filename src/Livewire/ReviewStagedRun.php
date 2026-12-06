@@ -49,7 +49,9 @@ use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
  * and refreshes when the host answers with {@see self::UPDATED} (runId,
  * operation, ok). Only the run id survives between requests.
  *
- * The run's owner is checked on mount and on every later request.
+ * Access ({@see SolarisBatchRun::ensureReviewer()}: the run's owner, or whom
+ * its configurator's canReview() allows) is checked on mount and on every
+ * later request.
  */
 class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTable
 {

@@ -42,7 +42,8 @@ enum ReviewOperation: string
     /**
      * Handle a review request from the UI: load the run, authorise the signed-in
      * user as its reviewer ({@see SolarisBatchRun::ensureReviewer()} — the run's
-     * owner; a run without a user is refused), and only then build the generator
+     * owner, or whom its configurator's canReview() allows; a run without a user
+     * is refused), and only then build the generator
      * and perform the operation. The check uses `auth()->user()`, never the
      * generator's `forUser()`, so a host cannot widen it.
      *
