@@ -1,0 +1,440 @@
+<?php
+
+use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
+use Laravel\Ai\Exceptions\AiException;
+use Laravel\Ai\Exceptions\RateLimitedException;
+use Laravel\Ai\Prompts\AgentPrompt;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Inline;
+use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
+use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+
+beforeEach(function () {
+    Sleep::fake();
+
+    foreach (solarisMigrationFiles() as $file) {
+        $migration = include $file;
+        $migration->down();
+        $migration->up();
+    }
+
+    if (! Schema::hasTable('agent_conversations')) {
+        (require __DIR__.'/../../../vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
+    }
+
+    Schema::dropIfExists('seed_categories');
+    Schema::create('seed_categories', function ($table) {
+        $table->id();
+        $table->string('name');
+        $table->string('slug')->nullable();
+        $table->text('description')->nullable();
+        $table->timestamps();
+    });
+});
+
+afterEach(function () {
+    AiGeneratorFake::reset();
+    Schema::dropIfExists('seed_categories');
+    foreach (solarisMigrationFiles() as $file) {
+        (include $file)->down();
+    }
+});
+
+/**
+ * @param  array<int, array<string, mixed>>  $rows
+ */
+function refineGenerator(int $perCall = 10, array $rows = []): AiGenerator
+{
+    return AiGenerator::make()
+        ->prompt('Describe the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name', 'description'])
+        ->inputRows(Rows::from($rows)->perCall($perCall))
+        ->resultsTo(Create::records());
+}
+
+/**
+ * A Staged run with the given rows (position = list index).
+ *
+ * @param  array<int, array<string, mixed>>  $rows
+ */
+function refineStagedRun(array $rows): SolarisBatchRun
+{
+    $run = SolarisBatchRun::start('ai-generator', null, null, count($rows), [], [], true, false, null);
+    $run->update(['status' => BatchRunStatus::Staged, 'meta' => [...$run->meta, 'staging' => ['columns' => ['name', 'description']]]]);
+
+    foreach ($rows as $position => $row) {
+        $run->stagedRecords()->create(['position' => $position, 'source' => ['name' => 'src-'.$position], ...$row]);
+    }
+
+    return $run->fresh();
+}
+
+function refineRowAt(SolarisBatchRun $run, int $position): SolarisStagedRecord
+{
+    return $run->stagedRecords()->where('position', $position)->firstOrFail();
+}
+
+function signInRefineUser(): void
+{
+    $user = new User;
+    $user->id = 1;
+    test()->actingAs($user);
+}
+
+it('sends only the commented, non-excluded rows with their input, values and comment', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A', 'description' => 'a'], 'draft_comment' => 'Longer please'],
+        ['proposed' => ['name' => 'B', 'description' => 'b']],
+        ['proposed' => ['name' => 'C', 'description' => 'c'], 'draft_comment' => 'Skip me', 'status' => StagedRecordStatus::Excluded],
+        ['proposed' => null, 'status' => StagedRecordStatus::Failed, 'reason' => 'not a company', 'draft_comment' => 'It is one'],
+    ]);
+    $a = refineRowAt($run, 0);
+    $d = refineRowAt($run, 3);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator()->refine($run, 'Use a formal tone.');
+
+    AiGenerator::assertCalledTimes(1);
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => $rows === [
+        ['_row' => $a->id, '_input' => ['name' => 'src-0'], 'name' => 'A', 'description' => 'a', '_comment' => 'Longer please'],
+        ['_row' => $d->id, '_input' => ['name' => 'src-3'], '_reason' => 'not a company', '_comment' => 'It is one'],
+    ]);
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, "## Reviewer message\nUse a formal tone.")
+        && str_contains($prompt->prompt, '## Records')
+        && str_contains($prompt->prompt, '"_row": '.$a->id)
+        && ! str_contains($prompt->prompt, 'Skip me')
+        && str_contains($prompt->prompt, 'echoing the `_row` field unchanged')
+        && str_contains($prompt->agent->instructions(), 'Describe the categories.'));
+});
+
+it('leaves the model identity out of a model row\'s input', function () {
+    $run = refineStagedRun([
+        ['source' => ['name' => 'x', '_model' => SeedCategory::class, '_key' => 5], 'proposed' => ['name' => 'X'], 'draft_comment' => 'c'],
+    ]);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => $rows[0]['_input'] === ['name' => 'x']);
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, '## Reviewer message'));
+});
+
+it('chunks the commented rows by the run\'s rows per call', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A'], 'draft_comment' => '1'],
+        ['proposed' => ['name' => 'B'], 'draft_comment' => '2'],
+        ['proposed' => ['name' => 'C']],
+        ['proposed' => ['name' => 'D'], 'draft_comment' => '3'],
+    ]);
+
+    $sent = [];
+    EchoGeneratorFake::using(function (array $rows) use (&$sent): array {
+        $sent[] = array_column($rows, '_comment');
+
+        return ['records' => [], 'failed' => []];
+    });
+
+    refineGenerator(perCall: 2)->refine($run, 'm');
+
+    expect($sent)->toBe([['1', '2'], ['3']]);
+});
+
+it('updates the proposed values, sanitized, and moves the comment to the history', function () {
+    $this->travelTo('2026-12-06 10:00:00');
+
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A', 'description' => 'old'], 'draft_comment' => 'More detail'],
+        ['proposed' => ['name' => 'B', 'description' => 'b']],
+    ]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'name' => 'A', 'description' => '<b>new</b> text']], 'failed' => []]);
+
+    $result = refineGenerator()->sanitize(new StripTagsSanitizer)->refine($run, 'm');
+
+    $a->refresh();
+
+    expect($result->is($run))->toBeTrue()
+        ->and($a->proposed)->toBe(['name' => 'A', 'description' => 'new text'])
+        ->and($a->status)->toBe(StagedRecordStatus::Ready)
+        ->and($a->draft_comment)->toBeNull()
+        ->and($a->changed_in_turn)->toBe(1)
+        ->and($a->comments)->toBe([[
+            'text' => 'More detail',
+            'sent_at' => now()->toIso8601String(),
+            'turn' => 1,
+            'outcome' => 'updated',
+            'changed' => ['description'],
+        ]])
+        ->and(refineRowAt($run, 1)->changed_in_turn)->toBeNull()
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'description'], 'turn' => 1])
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('keeps fields the AI left out of a returned record', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A', 'description' => 'a'], 'draft_comment' => 'c']]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => (string) $a->id, 'name' => 'A2', '_comment' => 'c']], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    expect($a->refresh()->proposed)->toBe(['name' => 'A2', 'description' => 'a'])
+        ->and($a->comments[0]['changed'])->toBe(['name']);
+});
+
+it('marks a row the AI could not revise as failed with its reason', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'Make it a company']]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [], 'failed' => [['identifier' => (string) $a->id, 'reason' => 'no company found']]]);
+
+    refineGenerator()->refine($run, null);
+
+    $a->refresh();
+
+    expect($a->status)->toBe(StagedRecordStatus::Failed)
+        ->and($a->reason)->toBe('no company found')
+        ->and($a->proposed)->toBe(['name' => 'A'])
+        ->and($a->changed_in_turn)->toBe(1)
+        ->and($a->comments[0])->toMatchArray(['outcome' => 'failed', 'changed' => [], 'reason' => 'no company found']);
+});
+
+it('makes a failed row ready and clears its reason when the AI returns it', function () {
+    $run = refineStagedRun([['proposed' => null, 'status' => StagedRecordStatus::Failed, 'reason' => 'not a company', 'draft_comment' => 'It is']]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'name' => 'Acme']], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    $a->refresh();
+
+    expect($a->status)->toBe(StagedRecordStatus::Ready)
+        ->and($a->reason)->toBeNull()
+        ->and($a->proposed)->toBe(['name' => 'Acme'])
+        ->and($a->comments[0]['changed'])->toBe(['name']);
+
+    // Excluding and including it again restores Ready, not Failed.
+    $a->exclude();
+    $a->include();
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready);
+});
+
+it('leaves a row the AI did not answer unchanged, its comment in the history', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A'], 'draft_comment' => 'c1'],
+        ['proposed' => ['name' => 'B'], 'draft_comment' => 'c2'],
+    ]);
+    [$a, $b] = [refineRowAt($run, 0), refineRowAt($run, 1)];
+
+    // An answer for B with an unknown second record, a duplicate and a failure for a row not sent.
+    AiGenerator::fake(['records' => [
+        ['_row' => $b->id, 'name' => 'B2'],
+        ['_row' => $b->id, 'name' => 'B3'],
+        ['_row' => 999, 'name' => 'Z'],
+    ], 'failed' => [['identifier' => '998', 'reason' => 'x']]]);
+
+    refineGenerator()->refine($run, null);
+
+    $a->refresh();
+
+    expect($a->proposed)->toBe(['name' => 'A'])
+        ->and($a->status)->toBe(StagedRecordStatus::Ready)
+        ->and($a->draft_comment)->toBeNull()
+        ->and($a->changed_in_turn)->toBeNull()
+        ->and($a->comments[0])->toMatchArray(['text' => 'c1', 'outcome' => 'no_response', 'changed' => []])
+        ->and($b->refresh()->proposed)->toBe(['name' => 'B2'])
+        ->and($run->stagedRecords()->count())->toBe(2);
+});
+
+it('refuses a turn without commented rows', function (array $rows) {
+    $run = refineStagedRun($rows);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    expect(fn () => refineGenerator()->refine($run, 'Do better'))
+        ->toThrow(StagedRunException::class, 'Comment on rows, or select rows and comment on them, before submitting the review.');
+
+    AiGenerator::assertNotCalled();
+})->with([
+    'no comments' => [[['proposed' => ['name' => 'A']]]],
+    'blank comment' => [[['proposed' => ['name' => 'A'], 'draft_comment' => '']]],
+    'only excluded rows commented' => [[['proposed' => ['name' => 'A'], 'draft_comment' => 'c', 'status' => StagedRecordStatus::Excluded]]],
+]);
+
+it('refuses a run that is not staged', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
+    $run->update(['status' => BatchRunStatus::Completed]);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    expect(fn () => refineGenerator()->refine($run, null))
+        ->toThrow(StagedRunException::class, 'This run is not awaiting review (status: completed).');
+
+    AiGenerator::assertNotCalled();
+});
+
+it('translates the refusal', function () {
+    app()->setLocale('nl');
+
+    expect(StagedRunException::nothingToRefine()->getMessage())->toStartWith('Geef commentaar op rijen');
+});
+
+it('retries a failed refine call with the run\'s retries', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fakeEach([
+        new RateLimitedException('slow down'),
+        ['records' => [['_row' => $a->id, 'name' => 'A2']], 'failed' => []],
+    ]);
+
+    refineGenerator()->refine($run, null, Inline::make()->retries(1, 0));
+
+    AiGenerator::assertCalledTimes(2);
+    expect($a->refresh()->proposed)->toBe(['name' => 'A2']);
+});
+
+it('keeps the drafts of the rows not refined when a call fails', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A'], 'draft_comment' => 'c1'],
+        ['proposed' => ['name' => 'B'], 'draft_comment' => 'c2'],
+    ]);
+    [$a, $b] = [refineRowAt($run, 0), refineRowAt($run, 1)];
+
+    AiGenerator::fakeEach([
+        ['records' => [['_row' => $a->id, 'name' => 'A2']], 'failed' => []],
+        new RuntimeException('provider down'),
+    ]);
+
+    expect(fn () => refineGenerator(perCall: 1)->refine($run, null))->toThrow(AiException::class, 'provider down');
+
+    expect($a->refresh()->proposed)->toBe(['name' => 'A2'])
+        ->and($a->draft_comment)->toBeNull()
+        ->and($b->refresh()->proposed)->toBe(['name' => 'B'])
+        ->and($b->draft_comment)->toBe('c2')
+        ->and($b->comments)->toBe([]);
+});
+
+it('throws on an answer without the batched shape', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
+
+    AiGenerator::fake(['records' => 'nope']);
+
+    expect(fn () => refineGenerator()->refine($run, null))->toThrow(BatchGenerationException::class);
+    expect(refineRowAt($run, 0)->draft_comment)->toBe('c');
+});
+
+it('runs every turn in the run\'s one conversation', function () {
+    signInRefineUser();
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+
+    $run = refineGenerator(rows: [['name' => 'a'], ['name' => 'b']])->stageInline();
+
+    expect($run->conversation_id)->toBeNull();
+
+    AiGeneratorFake::reset();
+    [$a, $b] = [refineRowAt($run, 0), refineRowAt($run, 1)];
+    $a->addDraftComment('c1');
+    $b->addDraftComment('c2');
+
+    AiGenerator::fakeEach([
+        ['records' => [['_row' => $a->id, 'name' => 'A2']], 'failed' => []],
+        ['records' => [['_row' => $b->id, 'name' => 'B2']], 'failed' => []],
+        ['records' => [['_row' => $a->id, 'name' => 'A3']], 'failed' => []],
+    ]);
+
+    refineGenerator(perCall: 1)->refine($run->fresh(), 'first');
+
+    $conversationId = $run->fresh()->conversation_id;
+
+    // Two chunks, one conversation: two exchanges of user + assistant.
+    expect($conversationId)->toBeString()
+        ->and(DB::table('agent_conversations')->count())->toBe(1)
+        ->and(DB::table('agent_conversation_messages')->where('conversation_id', $conversationId)->count())->toBe(4);
+
+    $a->refresh()->addDraftComment('again');
+
+    refineGenerator(perCall: 1)->refine($run->fresh(), 'second');
+
+    expect($run->fresh()->conversation_id)->toBe($conversationId)
+        ->and(DB::table('agent_conversations')->count())->toBe(1)
+        ->and(DB::table('agent_conversation_messages')->where('conversation_id', $conversationId)->count())->toBe(6)
+        ->and($a->refresh()->proposed)->toBe(['name' => 'A3'])
+        ->and($a->changed_in_turn)->toBe(2)
+        ->and(array_column($a->comments, 'turn'))->toBe([1, 2])
+        ->and($b->refresh()->changed_in_turn)->toBe(1)
+        ->and($run->fresh()->meta['staging']['turn'])->toBe(2);
+});
+
+it('sends a from-scratch run\'s rows in one call, its prompt closure getting the user input', function () {
+    $run = refineStagedRun([
+        ['source' => null, 'proposed' => ['name' => 'A'], 'draft_comment' => '1'],
+        ['source' => null, 'proposed' => ['name' => 'B'], 'draft_comment' => '2'],
+    ]);
+    $received = null;
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    AiGenerator::make()
+        ->prompt(function (array $userInput) use (&$received): string {
+            $received = $userInput;
+
+            return 'Invent categories about '.$userInput['topic'].'.';
+        })
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::generate(2)->userInput(['topic' => 'tea']))
+        ->resultsTo(Create::records())
+        ->refine($run, null);
+
+    AiGenerator::assertCalledTimes(1);
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => count($rows) === 2 && ! array_key_exists('_input', $rows[0]));
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->agent->instructions(), 'Invent categories about tea.'));
+
+    expect($received)->toBe(['topic' => 'tea']);
+});
+
+it('sends one row per call for a one-call-per-row run, its prompt closure getting the row inputs', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A'], 'draft_comment' => '1'],
+        ['proposed' => ['name' => 'B'], 'draft_comment' => '2'],
+    ]);
+    $received = [];
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    AiGenerator::make()
+        ->prompt(function (array $rows) use (&$received): string {
+            $received[] = $rows;
+
+            return 'Describe it.';
+        })
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([])->onePerCall())
+        ->resultsTo(Create::records())
+        ->refine($run, null);
+
+    AiGenerator::assertCalledTimes(2);
+    expect($received)->toBe([[['name' => 'src-0']], [['name' => 'src-1']]]);
+});

@@ -20,6 +20,18 @@ use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
  */
 class BatchPromptBuilder
 {
+    /** A refine turn's identifier: the staged row id, echoed back by the AI (spec 59). */
+    public const ROW_KEY = '_row';
+
+    /** A refine turn record's review comment. */
+    public const COMMENT_KEY = '_comment';
+
+    /** A refine turn record's input row (what it was generated from). */
+    public const INPUT_KEY = '_input';
+
+    /** A refine turn record's failure reason, for a row that failed. */
+    public const REASON_KEY = '_reason';
+
     /**
      * @param  array<string>  $promptContextColumns  whitelist of columns sent into the ## Records block (default: all attributes minus auto-exclusions)
      */
@@ -161,6 +173,56 @@ TXT;
     }
 
     /**
+     * The standing instructions of a refine turn (spec 59): the run's instruction
+     * as staging resolved it, plus its `## User context` — without the batch
+     * `## Records` / `## Instructions` blocks, which the turn message carries. A
+     * closure gets the turn's context rows and the user input, or only the user
+     * input on a from-scratch run (`$contextRows` null), as at staging.
+     *
+     * @param  array<int, array<string, mixed>>|null  $contextRows
+     * @param  array<string, mixed>  $userInput
+     */
+    public static function refineInstruction(string|View|Closure $instruction, ?array $contextRows, array $userInput): string
+    {
+        if ($instruction instanceof Closure) {
+            $instruction = $contextRows === null ? $instruction($userInput) : $instruction($contextRows, $userInput);
+        }
+
+        if ($instruction instanceof View) {
+            $instruction = $instruction->render();
+        }
+
+        return self::appendUserContext(trim((string) $instruction), $userInput);
+    }
+
+    /**
+     * The message of a refine turn (spec 59): the reviewer's general message,
+     * the commented rows as a `## Records` block keyed by {@see ROW_KEY}, and the
+     * instructions to revise and echo them in the batched `records` / `failed` shape.
+     *
+     * @param  array<int, array<string, mixed>>  $records  each with ROW_KEY, its proposed values and COMMENT_KEY (INPUT_KEY / REASON_KEY when known)
+     */
+    public static function refineTurn(?string $message, array $records): string
+    {
+        $prompt = filled($message) ? "## Reviewer message\n".trim((string) $message) : '';
+        $prompt = self::recordsBlock($prompt, $records);
+
+        $row = self::ROW_KEY;
+        $comment = self::COMMENT_KEY;
+        $input = self::INPUT_KEY;
+        $reason = self::REASON_KEY;
+
+        $boilerplate = <<<TXT
+## Instructions
+You generated the records above earlier; a reviewer commented on each of them in `{$comment}`. `{$input}` is the input a record was generated from, `{$reason}` why an earlier attempt failed.
+Revise each record as its comment and the reviewer's message ask, and return it in `records` echoing the `{$row}` field unchanged, with all of its fields. Leave out `{$comment}`, `{$input}` and `{$reason}`.
+For any record you cannot revise, add an entry to `failed` with the `identifier` set to the `{$row}` value and a short `reason` (max 200 chars).
+TXT;
+
+        return trim($prompt)."\n\n".$boilerplate;
+    }
+
+    /**
      * Append a `## User context` JSON block when the user-input modal yielded any
      * filled values. No-op for empty input. Shared with the single-call path.
      *
@@ -207,9 +269,17 @@ TXT;
      */
     private function appendRecordsBlock(string $instruction, array $rows): string
     {
+        return self::recordsBlock($instruction, $rows);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private static function recordsBlock(string $instruction, array $rows): string
+    {
         $json = json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 
-        return trim($instruction)."\n\n## Records\n```json\n{$json}\n```";
+        return trim(trim($instruction)."\n\n## Records\n```json\n{$json}\n```");
     }
 
     private function appendBatchInstructions(string $instruction): string

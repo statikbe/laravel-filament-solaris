@@ -10,7 +10,8 @@ use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
  * Wraps a model's resolved property map (from {@see ModelSchemaResolver}) in the
  * `records[]` + `failed[]` envelope the records-loop and single-call structured
  * responses share, including the synthetic identifier column the AI echoes back
- * (`_index` for positional matching, or the model's primary key for updates).
+ * (`_index` for positional matching, the model's primary key for updates, or
+ * `_row` — the staged row id — for a refine turn).
  *
  * Filament-free: reused by the inline batch path, forModel single-call, and the
  * queued worker.
@@ -54,9 +55,11 @@ class RecordsSchemaBuilder
      */
     public function buildFromProperties(JsonSchemaTypeFactory $schema, array $properties, string $identifierKey): array
     {
-        $properties[$identifierKey] = $identifierKey === '_index'
-            ? $schema->integer()->description('The _index field from the input record. Echo unchanged.')
-            : $schema->integer()->description('The primary key. Echo unchanged.');
+        $properties[$identifierKey] = match ($identifierKey) {
+            '_index' => $schema->integer()->description('The _index field from the input record. Echo unchanged.'),
+            BatchPromptBuilder::ROW_KEY => $schema->integer()->description('The _row field from the input record. Echo unchanged.'),
+            default => $schema->integer()->description('The primary key. Echo unchanged.'),
+        };
 
         return [
             'records' => $schema->array()->items($schema->object($properties)),

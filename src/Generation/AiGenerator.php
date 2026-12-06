@@ -22,8 +22,11 @@ use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
@@ -40,6 +43,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement;
 use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
@@ -628,6 +632,116 @@ class AiGenerator
         ]);
 
         return $run;
+    }
+
+    /**
+     * A refine turn on a staged run (spec 59): send the reviewer's general
+     * message and every commented, non-excluded row — its input, current
+     * proposed values and comment, as a `## Records` block keyed by its staged
+     * id (`_row`) — and apply the AI's `records` / `failed` answer to those rows
+     * ({@see StagedRowRefinement}). Call it on a generator configured like the
+     * one that staged the run (prompt, schema, provider, sanitizers, tools);
+     * `$options` brings its AI-call retries.
+     *
+     * The rows go in chunks of the staging call size (`perCall()` rows; one with
+     * one call per row; all at once from scratch), each chunk one exchange in the
+     * run's laravel/ai conversation: continued for the signed-in user (or the
+     * run's user), started on the first turn and its id stored on the run. Each
+     * refine() call is one review turn: its number is kept in the run's
+     * `meta.staging.turn` and stamped on the rows it changes (`changed_in_turn`).
+     *
+     * A failing AI call throws (an {@see AiException}, or a
+     * {@see BatchGenerationException} for an answer without the batched shape);
+     * chunks already applied stay applied, the rest keep their draft comments.
+     *
+     * @throws StagedRunException when the run is not Staged, or no row is commented
+     */
+    public function refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): SolarisBatchRun
+    {
+        if ($run->status !== BatchRunStatus::Staged) {
+            throw StagedRunException::notStaged($run);
+        }
+
+        $this->validateRun(queued: false, options: $options);
+
+        $propertiesResolver = $this->resolveSingleCallSchemaResolver()
+            ?? throw new InvalidArgumentException('AiGenerator: ->refine() needs the response schema the run was staged with: ->forModel() or ->schema().');
+
+        $rows = $run->stagedRecords()
+            ->whereNotNull('draft_comment')
+            ->where('draft_comment', '!=', '')
+            ->where('status', '!=', StagedRecordStatus::Excluded)
+            ->orderBy('position')
+            ->get();
+
+        if ($rows->isEmpty()) {
+            throw StagedRunException::nothingToRefine();
+        }
+
+        $this->runOptions = $options;
+
+        $schemaResolver = fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->buildFromProperties(
+            $schema,
+            $propertiesResolver($schema),
+            BatchPromptBuilder::ROW_KEY,
+        );
+
+        $userInput = $this->resolveUserInput() ?: ($run->meta['userInput'] ?? []);
+        $user = $this->hasUser ? $this->user : (auth()->user() ?? $run->getUser());
+        $turn = (int) ($run->meta['staging']['turn'] ?? 0) + 1;
+        $sanitizers = $this->resolveSanitizers();
+
+        foreach ($rows->chunk($this->refineChunkSize()) as $chunk) {
+            $records = $chunk->map(StagedRowRefinement::payload(...))->values()->all();
+            $contextRows = $this->sourceRows() === null
+                ? null
+                : $chunk->map(fn (SolarisStagedRecord $row): array => StagedRowRefinement::input($row) ?? [])->values()->all();
+
+            $instruction = BatchPromptBuilder::refineInstruction($this->prompt, $contextRows, $userInput);
+            $prompt = BatchPromptBuilder::refineTurn($message, $records);
+
+            $response = $this->withAiRetries(function () use ($instruction, $schemaResolver, $prompt, $records, $run, $user): StructuredAgentResponse {
+                $agent = (new ConversationalSolarisAgent)->configure($instruction, [], $schemaResolver);
+
+                if ($user !== null) {
+                    $agent->continueOrStart($run->conversation_id, $user);
+                } elseif ($run->conversation_id !== null) {
+                    $agent->continue($run->conversation_id);
+                }
+
+                if ($this->tools !== null) {
+                    $agent->withTools($this->tools);
+                }
+
+                $this->options->applyTo($agent);
+
+                return $this->callAgent($agent, $prompt, null, $records, refinement: true);
+            })();
+
+            // Kept before the answer is parsed: the conversation moved on even if the answer is unusable.
+            $run->conversation_id = $response->conversationId ?? $run->conversation_id;
+            $run->meta = [...($run->meta ?? []), 'staging' => [...($run->meta['staging'] ?? []), 'turn' => $turn]];
+            $run->save();
+
+            SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
+
+            StagedRowRefinement::apply($chunk->all(), BatchResponse::fromArray($response->toArray()), $turn, $sanitizers, now()->toIso8601String());
+        }
+
+        return $run;
+    }
+
+    /**
+     * Rows per refine call: as many as one staging call had — `perCall()` rows,
+     * one with one call per row, all of them on a from-scratch run.
+     */
+    protected function refineChunkSize(): int
+    {
+        return match (true) {
+            $this->inputRows instanceof SourceRows => $this->inputRows->getPerCall(),
+            $this->inputRows instanceof PerRowSource => 1,
+            default => PHP_INT_MAX,
+        };
     }
 
     /**
@@ -1467,8 +1581,9 @@ class AiGenerator
      *
      * @param  ?array<int, File>  $attachments  the call's files; null = the run-level ->attachments()
      * @param  array<int, array<string, mixed>|Model>  $rows  the rows the call is about (see {@see AiCallDescriptor})
+     * @param  bool  $refinement  a refine turn on a staged run (see {@see refine()})
      */
-    protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null, array $rows = []): StructuredAgentResponse
+    protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null, array $rows = [], bool $refinement = false): StructuredAgentResponse
     {
         $files = $attachments ?? $this->attachments;
         $provider = $this->resolveProvider();
@@ -1493,6 +1608,7 @@ class AiGenerator
                 model: $this->model,
                 timeout: $this->timeout,
                 options: $this->options,
+                refinement: $refinement,
             ),
         );
     }

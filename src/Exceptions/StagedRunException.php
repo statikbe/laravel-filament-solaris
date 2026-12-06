@@ -1,0 +1,24 @@
+<?php
+
+namespace Statikbe\FilamentSolaris\Exceptions;
+
+use RuntimeException;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+
+/**
+ * A review action on a staged run (spec 59) that cannot go ahead. The message
+ * is translated, so the review UI can show it to the user as is.
+ */
+class StagedRunException extends RuntimeException
+{
+    public static function notStaged(SolarisBatchRun $run): self
+    {
+        return new self((string) filament_solaris_trans('review.not_staged', ['status' => $run->status->value]));
+    }
+
+    /** A refine turn with no commented, non-excluded rows to send. */
+    public static function nothingToRefine(): self
+    {
+        return new self((string) filament_solaris_trans('review.nothing_to_refine'));
+    }
+}

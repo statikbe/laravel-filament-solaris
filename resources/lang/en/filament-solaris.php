@@ -66,6 +66,11 @@ return [
         'attach_files' => 'Attach files',
     ],
 
+    'review' => [
+        'nothing_to_refine' => 'Comment on rows, or select rows and comment on them, before submitting the review.',
+        'not_staged' => 'This run is not awaiting review (status: :status).',
+    ],
+
     'dictation' => [
         'modal_heading' => 'Record Audio',
         'submit_label' => 'Transcribe',
