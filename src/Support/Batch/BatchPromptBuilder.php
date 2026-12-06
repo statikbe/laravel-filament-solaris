@@ -180,10 +180,13 @@ TXT;
     }
 
     /**
+     * The attributes of a row the prompt shows the AI: a model without its
+     * auto-excluded columns, narrowed to the context columns when set.
+     *
      * @param  array<string, mixed>|Model  $row
      * @return array<string, mixed>
      */
-    private function contextForRow(array|Model $row): array
+    public function contextForRow(array|Model $row): array
     {
         $attrs = $row instanceof Model ? $row->getAttributes() : $row;
 

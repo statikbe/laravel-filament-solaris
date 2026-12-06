@@ -21,6 +21,7 @@ use RuntimeException;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
@@ -39,6 +40,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
+use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
@@ -580,6 +582,133 @@ class AiGenerator
         }
 
         return $this->runSingleStructuredCall();
+    }
+
+    /**
+     * Run like {@see runInline()}'s batch run — same rows, prompts, retries,
+     * sanitizers and modes — but write nothing (spec 59): every generated row,
+     * and every failed one with its reason, is staged on the returned run for
+     * review. The run is always tracked (the staged rows belong to it and a
+     * later refine / commit finds it by id) and ends `Staged`: no completion
+     * handlers, notification or collected results until it is committed.
+     *
+     * Needs ->resultsTo(); the destination is kept for the commit.
+     */
+    public function stageInline(?Inline $options = null): SolarisBatchRun
+    {
+        $this->validateRun(queued: false, options: $options);
+
+        if ($this->destination === null) {
+            throw new InvalidArgumentException('AiGenerator: ->stageInline() needs ->resultsTo(Create::records() | Update::records() | Handle::…); a single call has no rows to review.');
+        }
+
+        $this->runOptions = $options;
+
+        $rows = $this->sourceRows();
+        $rows = $rows === null ? null : collect($rows)->values()->all();
+
+        $run = $this->createTrackedRun($rows === null ? null : count($rows));
+        $run->update(['meta' => [...($run->meta ?? []), 'staging' => $this->stagingMeta($rows)]]);
+
+        try {
+            $writer = $this->buildStagingWriter($run, $rows);
+            $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer);
+
+            if ($rows === null) {
+                $generateResponse = $this->withAiRetries($this->buildFromScratchResponseGenerator());
+                $writer->record($processor($generateResponse)->writeAll($generateResponse([])));
+            } elseif ($this->inputRows instanceof PerRowSource) {
+                $this->stageEach($processor, $this->inputRows, $rows);
+            } else {
+                $processor($this->withAiRetries($this->buildBatchResponseGenerator()))->process($rows, $this->perCall());
+            }
+        } catch (Throwable $e) {
+            $run->markCompleted(BatchRunStatus::Failed);
+
+            throw $e;
+        }
+
+        $run->update([
+            'status' => BatchRunStatus::Staged,
+            'total' => $run->total ?? $run->stagedRecords()->count(),
+        ]);
+
+        return $run;
+    }
+
+    /**
+     * One call per row into the staging writer, as {@see runEach()} does into the destination.
+     *
+     * @param  Closure(Closure): BatchProcessor  $processor
+     * @param  array<int, array<string, mixed>|Model>  $rows
+     */
+    protected function stageEach(Closure $processor, PerRowSource $source, array $rows): void
+    {
+        $resolver = $source->getAttachmentsResolver();
+        $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
+        $userInput = $this->resolveUserInput();
+
+        // processEach() never calls the batched response closure; it is only required by the constructor.
+        $processor(static fn (): never => throw new LogicException('stageInline() makes no batched AI call in one-call-per-row mode.'))->processEach(
+            $rows,
+            fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
+            $this->withAiRetries($this->buildRowCaller()),
+            renderPrompt: fn (array|Model $row): string => $promptBuilder->buildSingle($this->prompt, $row, $userInput),
+        );
+    }
+
+    /**
+     * The staging terminal for a run. A batched update echoes primary keys, so its
+     * rows are placed through a key => position map; every other mode hands the
+     * writer run-wide positions. From scratch, the AI's `failed[]` identifiers are
+     * free-form, so those failures are placed after the generated rows.
+     *
+     * @param  array<int, array<string, mixed>|Model>|null  $rows
+     */
+    protected function buildStagingWriter(SolarisBatchRun $run, ?array $rows): StagingWriter
+    {
+        $positionsByKey = null;
+        $identifierKey = $this->resolveIdentifierKey();
+
+        if ($rows !== null && $identifierKey !== '_index' && ! $this->inputRows instanceof PerRowSource) {
+            $positionsByKey = [];
+            foreach ($rows as $position => $row) {
+                $key = $row instanceof Model ? $row->getKey() : ($row[$identifierKey] ?? null);
+
+                if ($key !== null) {
+                    $positionsByKey[(string) $key] = $position;
+                }
+            }
+        }
+
+        return new StagingWriter(
+            $run,
+            $this->resolveSanitizers(),
+            $positionsByKey,
+            positionalFailures: $rows !== null,
+            rowCount: $rows === null ? 0 : count($rows),
+            contextColumns: $this->contextColumns(),
+        );
+    }
+
+    /**
+     * What the review needs to render a staged run without this generator:
+     * `columns` — the response schema's field names, in schema order;
+     * `source_model` — the class of model source rows (null for array rows or
+     * from scratch), so a staged `source` (key + context) can be re-fetched.
+     *
+     * @param  array<int, array<string, mixed>|Model>|null  $rows
+     * @return array{columns: array<int, string>, source_model: class-string<Model>|null}
+     */
+    protected function stagingMeta(?array $rows): array
+    {
+        $schemaResolver = $this->resolveSingleCallSchemaResolver();
+        $first = $rows === null ? null : ($rows[0] ?? null);
+
+        return [
+            'columns' => $schemaResolver === null ? [] : array_map('strval', array_keys($schemaResolver(new JsonSchemaTypeFactory))),
+            'source_model' => $first instanceof Model ? $first::class : null,
+        ];
     }
 
     /**
