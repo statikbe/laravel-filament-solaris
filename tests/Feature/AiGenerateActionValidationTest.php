@@ -18,11 +18,15 @@ beforeEach(function () {
 });
 afterEach(fn () => AiGenerateActionFake::reset());
 
-// ── Preview / conversational rejected at configuration (spec 57 item 13) ──
+// ── Conversational rejected at configuration (spec 57 item 13); preview allowed since spec 59 ──
 
-it('rejects ->withPreview() at configuration', function () {
-    expect(fn () => AiGenerateAction::make('preview')->withPreview())
-        ->toThrow(InvalidArgumentException::class, 'AiGenerateAction does not support ->withPreview()');
+it('accepts ->withPreview() and ->previewSlideOver() (spec 59 lifts the spec 57 rejection)', function () {
+    $action = AiGenerateAction::make('preview')->withPreview();
+
+    expect($action->shouldPreview())->toBeTrue()
+        ->and($action->isPreviewSlideOver())->toBeFalse()
+        ->and($action->previewSlideOver()->isPreviewSlideOver())->toBeTrue()
+        ->and($action->previewSlideOver(false)->isPreviewSlideOver())->toBeFalse();
 });
 
 it('rejects ->conversational() at configuration', function (bool|Closure $conversational) {

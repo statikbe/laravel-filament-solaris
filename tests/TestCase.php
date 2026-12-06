@@ -59,12 +59,14 @@ class TestCase extends Orchestra
             FilamentSolarisServiceProvider::class,
             FormsServiceProvider::class,
             AiServiceProvider::class,
-            LivewireServiceProvider::class,
             NotificationsServiceProvider::class,
             SchemasServiceProvider::class,
             SupportServiceProvider::class,
             TablesServiceProvider::class,
             WidgetsServiceProvider::class,
+            // After the Filament providers, as package discovery orders them in an app:
+            // Livewire boots its component hooks (Filament's partial renders) on boot.
+            LivewireServiceProvider::class,
             TestPanelProvider::class,
         ];
     }

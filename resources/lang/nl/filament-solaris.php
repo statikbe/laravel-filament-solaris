@@ -63,6 +63,7 @@ return [
     ],
 
     'review' => [
+        'heading' => 'Gegenereerde rijen nakijken',
         'nothing_to_refine' => 'Geef commentaar op rijen, of selecteer rijen en geef er commentaar op, voor u de review verstuurt.',
         'not_staged' => 'Deze run wacht niet op een review (status: :status).',
         'not_owner' => 'Deze review is van een andere gebruiker.',

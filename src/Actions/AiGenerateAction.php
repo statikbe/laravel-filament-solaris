@@ -3,7 +3,9 @@
 namespace Statikbe\FilamentSolaris\Actions;
 
 use Closure;
+use Filament\Actions\Action;
 use Filament\Notifications\Notification;
+use Filament\Support\Enums\Width;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -26,6 +28,7 @@ use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\ReviewOperation;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
@@ -38,6 +41,7 @@ use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Generation\SourceRows;
 use Statikbe\FilamentSolaris\Generation\Update;
+use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
@@ -136,6 +140,11 @@ class AiGenerateAction extends SolarisAction
     /** @var array<string, Closure|Sanitizer|array<int, Closure|Sanitizer>> */
     protected array $fieldSanitizers = [];
 
+    /** The nested action that shows a ->withPreview() run's review overlay (spec 59). */
+    public const REVIEW_ACTION = 'solarisReview';
+
+    protected bool $previewSlideOver = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -147,6 +156,11 @@ class AiGenerateAction extends SolarisAction
         $this->action(function (AiGenerateAction $action, array $data = []): void {
             $action->execute($data);
         });
+
+        // Registered only with ->withPreview(), so the review action cannot be mounted on another action.
+        $this->registerModalActions([
+            fn (AiGenerateAction $action): array => $action->shouldPreview() ? [$action->makeReviewAction()] : [],
+        ]);
     }
 
     public function prompt(string|View|Closure $instruction): static
@@ -618,6 +632,12 @@ class AiGenerateAction extends SolarisAction
 
         $onePerCall = $this->resolveOnePerCall($userInput);
 
+        if ($this->shouldPreview()) {
+            $this->executeForReview($userInput, $onePerCall);
+
+            return;
+        }
+
         if ($this->source !== null) {
             $this->executeRecordsLoop($userInput, $onePerCall);
 
@@ -1050,18 +1070,59 @@ class AiGenerateAction extends SolarisAction
         if ($queued && $this->writeTerminal === null && $this->source === null) {
             throw new RuntimeException('AiGenerateAction ->queued() requires ->sourceRecords() with a handler, or ->createRecords() / ->updateRecords(); a single-call handler cannot be queued.');
         }
+
+        if ($this->shouldPreview()) {
+            if ($queued) {
+                throw self::previewWithQueuedException();
+            }
+
+            // The custom ->outputSchema() single call returns one raw array: no rows to review.
+            if ($this->source === null && ! $hasModel) {
+                throw new InvalidArgumentException('AiGenerateAction ->withPreview() needs rows to review: ->sourceRecords(), or ->forModel() generating records from scratch; a custom ->outputSchema() single call has none.');
+            }
+        }
+    }
+
+    protected static function previewWithQueuedException(): InvalidArgumentException
+    {
+        return new InvalidArgumentException('AiGenerateAction ->withPreview() cannot be combined with ->queued(): rows are staged for review by an inline run. Drop one of the two.');
     }
 
     /**
-     * The preview modal is not supported: rejected at configuration. Disabling it is a no-op.
+     * Review the generated rows before anything is written (spec 59): the run is
+     * staged inline, then a review overlay opens on the staged rows, where the
+     * user comments, lets the AI refine, and approves (writes) or discards.
+     * Needs rows (->sourceRecords() or a ->forModel() run from scratch) and an
+     * inline run (not ->queued()).
      */
     public function withPreview(bool $preview = true): static
     {
-        if ($preview) {
-            throw new InvalidArgumentException('AiGenerateAction does not support ->withPreview(); the preview modal is only available on AiFormAction.');
-        }
+        // Not parent::withPreview(): that opens the AiFormAction preview modal.
+        $this->preview = $preview;
 
         return $this;
+    }
+
+    /** Show the review overlay as a slide-over instead of a full-screen modal. */
+    public function previewSlideOver(bool $slideOver = true): static
+    {
+        $this->previewSlideOver = $slideOver;
+
+        return $this;
+    }
+
+    public function isPreviewSlideOver(): bool
+    {
+        return $this->previewSlideOver;
+    }
+
+    /**
+     * The AiFormAction preview's loading modal never applies: a staged run
+     * opens its own overlay ({@see self::REVIEW_ACTION}).
+     */
+    protected function isPreviewLoading(): bool
+    {
+        return false;
     }
 
     /**
@@ -1078,7 +1139,9 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Preview/conversational are rejected at configuration — unreachable guards required by SolarisAction.
+     * The AiFormAction preview modal's accept / refine: never reached here — a
+     * ->withPreview() run is reviewed in its own overlay, and conversational is
+     * rejected at configuration. Unreachable guards required by SolarisAction.
      *
      * @param  array<string, mixed>  $data
      */
@@ -1093,6 +1156,167 @@ class AiGenerateAction extends SolarisAction
     public function refine(string $message, array $turnAttachments = []): void
     {
         throw new LogicException('AiGenerateAction does not support conversational refinement.');
+    }
+
+    // ── Review before writing (spec 59) ──────────────────────────
+
+    /**
+     * Stage the run (inline, nothing written) and open the review overlay on it.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function executeForReview(array $userInput, bool $onePerCall): void
+    {
+        // A closure-gated ->queued() is only known now.
+        if ($this->isQueued($userInput)) {
+            throw self::previewWithQueuedException();
+        }
+
+        try {
+            $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageInline($this->reviewRunOptions($userInput));
+        } catch (BatchGenerationException $e) {
+            $this->notifyCallFailure($e);
+
+            return;
+        }
+
+        // Mounted on top of this action: the overlay is this action's nested modal
+        // action, so it is resolved through this action on every later request.
+        $runId = (string) $run->getKey();
+
+        $this->getLivewire()->mountAction(self::REVIEW_ACTION, [
+            'runId' => $runId,
+            'reviewToken' => $this->reviewToken($runId),
+        ]);
+    }
+
+    /**
+     * The generator a review run is staged, refined and committed with: the
+     * records loop or the from-scratch run, built from this action's config.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function makeReviewGenerator(array $userInput, bool $onePerCall): AiGenerator
+    {
+        return $this->source !== null
+            ? $this->makeBatchGenerator($userInput, $onePerCall)
+            : $this->makeFromScratchGenerator($userInput);
+    }
+
+    /**
+     * The `Inline` options of every step of a review (stage, refine, commit) —
+     * the same retries, completion handlers, message and failure report.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function reviewRunOptions(array $userInput): Inline
+    {
+        return $this->inlineRunOptions($userInput, tracked: true);
+    }
+
+    /**
+     * The overlay: a nested action showing the review component for the run
+     * this action staged. Nothing but the run id and its token travels between
+     * requests; each request re-resolves this action (and so the overlay) from
+     * the page, and a review request rebuilds the generator from this action's
+     * config and the run's stored user input.
+     */
+    protected function makeReviewAction(): Action
+    {
+        return Action::make(self::REVIEW_ACTION)
+            ->modalHeading(fn (): string => (string) filament_solaris_trans('review.heading'))
+            ->slideOver($this->previewSlideOver)
+            ->modalWidth($this->previewSlideOver ? Width::SevenExtraLarge : Width::Screen)
+            ->modalContent(fn (array $arguments): View => view('filament-solaris::review.overlay', [
+                'runId' => (string) $arguments['runId'],
+            ]))
+            ->modalSubmitAction(false)
+            ->modalCancelAction(false)
+            // Approve / discard close the overlay and this action under it; so does closing the overlay
+            // (the run then stays Staged until it is pruned).
+            ->cancelParentActions()
+            ->cancelParentActionsOnClose()
+            ->mountUsing(function (Action $action, array $arguments): void {
+                if (! $this->ownsReview($arguments)) {
+                    $action->cancel();
+                }
+            })
+            ->action(function (Action $action, array $arguments): void {
+                $this->handleReviewRequest($action, $arguments);
+            });
+    }
+
+    /**
+     * Relay a request of the review component (refine / commit / discard) for
+     * the run this action staged — any other run or a forged token is ignored —
+     * then answer the component. The overlay stays open after a refine and
+     * after a failure; it closes after an approve or discard.
+     *
+     * @param  array<string, mixed>  $arguments  `runId` + `reviewToken` from the mount, `reviewRunId` + `reviewOperation` + `reviewMessage` from the request
+     */
+    protected function handleReviewRequest(Action $review, array $arguments): void
+    {
+        $operation = ReviewOperation::tryFrom((string) ($arguments['reviewOperation'] ?? ''));
+        $runId = $arguments['runId'] ?? null;
+
+        if ($operation === null || ! $this->ownsReview($arguments) || ($arguments['reviewRunId'] ?? null) !== $runId) {
+            $review->halt();
+
+            return;
+        }
+
+        /** @var string $runId ownsReview() checked it */
+        $message = $arguments['reviewMessage'] ?? null;
+
+        $ok = $operation->handle(
+            $runId,
+            function (SolarisBatchRun $run): AiGenerator {
+                $userInput = $this->stagedUserInput($run);
+
+                return $this->makeReviewGenerator($userInput, $this->resolveOnePerCall($userInput));
+            },
+            is_string($message) ? $message : null,
+            fn (SolarisBatchRun $run): Inline => $this->reviewRunOptions($this->stagedUserInput($run)),
+        );
+
+        $this->getLivewire()->dispatch(ReviewStagedRun::UPDATED, runId: $runId, operation: $operation->value, ok: $ok);
+
+        if (! $ok || $operation === ReviewOperation::Refine) {
+            $review->halt();
+        }
+    }
+
+    /**
+     * The user input the run was staged with (the action's modal form), kept in
+     * the run's meta so later requests rebuild the same generator.
+     *
+     * @return array<string, mixed>
+     */
+    protected function stagedUserInput(SolarisBatchRun $run): array
+    {
+        $userInput = $run->meta['userInput'] ?? [];
+
+        return is_array($userInput) ? $userInput : [];
+    }
+
+    /**
+     * Binds the overlay to the run this action staged for the signed-in user:
+     * an HMAC (app key) over the run id, this action's name and the user id.
+     */
+    protected function reviewToken(string $runId): string
+    {
+        return hash_hmac('sha256', implode('|', ['solaris-review', $runId, $this->getName(), (string) auth()->id()]), (string) config('app.key'));
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     */
+    protected function ownsReview(array $arguments): bool
+    {
+        $runId = $arguments['runId'] ?? null;
+        $token = $arguments['reviewToken'] ?? null;
+
+        return is_string($runId) && is_string($token) && hash_equals($this->reviewToken($runId), $token);
     }
 
     // ── Records loop ─────────────────────────────────────────────
