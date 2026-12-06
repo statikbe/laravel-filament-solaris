@@ -175,6 +175,22 @@ class SolarisBatchRun extends Model
     }
 
     /**
+     * Guard the review UI (spec 59): stricter than {@see self::ensureActingUser()},
+     * a run without a user is refused too — the UI only reviews a run for the
+     * user it was staged for. The headless API keeps the lenient rule.
+     *
+     * @throws StagedRunException
+     */
+    public function ensureReviewer(?Authenticatable $user): void
+    {
+        if ($this->user_id === null) {
+            throw StagedRunException::notReviewable();
+        }
+
+        $this->ensureActingUser($user);
+    }
+
+    /**
      * Resolve the user who triggered this run via the configured auth user model.
      * Not a relationship — the user model is config-driven, not a fixed FK. Returns
      * null when there is no user_id or the configured model isn't an Eloquent model.

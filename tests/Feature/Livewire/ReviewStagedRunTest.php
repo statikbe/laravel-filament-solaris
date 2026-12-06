@@ -1,10 +1,13 @@
 <?php
 
 use Filament\Actions\Testing\TestAction;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
@@ -19,6 +22,8 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
     Sleep::fake();
+    ReviewHostComponent::$forRunOwner = false;
+    ReviewHostComponent::$built = 0;
 
     foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
@@ -464,4 +469,143 @@ it('is registered under its Livewire name', function () {
     $run = stageReviewRun();
 
     Livewire::test('filament-solaris.review-staged-run', ['runId' => $run->id])->assertOk();
+});
+
+// ── Fix round 1: authorisation in the host, error messages, polish ──
+
+it('refuses another user calling the host with the owner\'s run, even when the host builds the generator for the owner', function () {
+    $run = stageReviewRun();
+    ReviewHostComponent::$forRunOwner = true;
+
+    $host = Livewire::test(ReviewHostComponent::class, ['runId' => $run->id]);
+
+    signInReviewer(2);
+
+    $host->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'discard', message: null)
+        ->assertNotified('This review belongs to another user.')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'discard', ok: false);
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(ReviewHostComponent::$built)->toBe(0);
+});
+
+it('ignores a request for a run other than the one the host opened', function () {
+    $run = stageReviewRun();
+    $other = stageReviewRun();
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $other->id, operation: 'discard', message: null)
+        ->assertNotDispatched(ReviewStagedRun::UPDATED);
+
+    expect($other->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(ReviewHostComponent::$built)->toBe(0);
+});
+
+it('does not let the client change the run the host opened', function () {
+    $run = stageReviewRun();
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->set('stagedReviewRunId', 'another-run');
+})->throws(CannotUpdateLockedPropertyException::class);
+
+it('refuses a run without a user in the review UI', function () {
+    $run = stageReviewRun();
+    $run->update(['user_id' => null]);
+
+    reviewComponent($run)->assertForbidden();
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'discard', message: null)
+        ->assertNotified('This run has no owner, so it cannot be reviewed here.');
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(ReviewHostComponent::$built)->toBe(0);
+});
+
+it('shows only the translated failure title for an unexpected error, the message in debug mode only', function (bool $debug) {
+    config()->set('app.debug', $debug);
+    $run = stageReviewRun();
+    reviewRow($run, 0)->addDraftComment('Shorter');
+
+    AiGenerator::fakeError('secret provider detail');
+
+    $expected = Notification::make()->danger()->title('The AI could not revise the rows.');
+    if ($debug) {
+        $expected->body('secret provider detail');
+    }
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine', message: null)
+        ->assertNotified($expected)
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: false);
+})->with(['production' => [false], 'debug' => [true]]);
+
+it('disables the review buttons while the host works on a request, with a timeout', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->assertSeeHtml('x-on:solaris-review-requested.window')
+        ->assertSeeHtml('x-on:solaris-review-updated.window')
+        ->assertSeeHtml('x-bind:inert="pending"')
+        ->assertSeeHtml((string) ReviewStagedRun::PENDING_TIMEOUT_MS);
+});
+
+it('limits the length of comments and of the message', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $tooLong = str_repeat('x', ReviewStagedRun::COMMENT_MAX_LENGTH + 1);
+
+    reviewComponent($run)
+        ->callTableAction('review', $a, data: ['comment' => $tooLong])
+        ->assertHasTableActionErrors(['comment' => 'max']);
+
+    reviewComponent($run)
+        ->callTableBulkAction('comment', [$a], data: ['comment' => $tooLong])
+        ->assertHasTableBulkActionErrors(['comment' => 'max']);
+
+    expect($a->refresh()->draft_comment)->toBeNull();
+
+    $a->addDraftComment('Shorter');
+
+    reviewComponent($run)
+        ->assertSeeHtml('maxlength="'.ReviewStagedRun::MESSAGE_MAX_LENGTH.'"')
+        ->set('message', str_repeat('x', ReviewStagedRun::MESSAGE_MAX_LENGTH + 1))
+        ->callAction('submitReview')
+        ->assertHasErrors(['message' => 'max'])
+        ->assertNotDispatched(ReviewStagedRun::REQUESTED);
+});
+
+it('excludes, includes and clears drafts in bulk with one query each, scoped to the run', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $d = reviewRow($run, 3);
+    $a->addDraftComment('x');
+
+    $component = reviewComponent($run);
+    $this->travel(1)->minute(); // so the run's touch changes updated_at
+
+    DB::enableQueryLog();
+    $component->callTableBulkAction('exclude', [$a, $d]);
+    $updates = collect(DB::getQueryLog())->filter(fn (array $q): bool => str_starts_with(strtolower($q['query']), 'update'))->values();
+    DB::disableQueryLog();
+
+    expect($updates)->toHaveCount(2) // the rows, then the run's touch
+        ->and($updates[0]['query'])->toContain('batch_run_id')
+        ->and($a->refresh()->status)->toBe(StagedRecordStatus::Excluded)
+        ->and($d->refresh()->status)->toBe(StagedRecordStatus::Excluded);
+
+    $component->callTableBulkAction('include', [$a, $d])->callTableBulkAction('clearDraft', [$a]);
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready)
+        ->and($d->refresh()->status)->toBe(StagedRecordStatus::Failed)
+        ->and($a->draft_comment)->toBeNull();
+});
+
+it('translates the run status of a closed review', function () {
+    $run = stageReviewRun();
+    $run->update(['status' => BatchRunStatus::Discarded]);
+
+    app()->setLocale('nl');
+
+    reviewComponent($run)->assertSee('Deze review is afgesloten (status: verworpen).');
 });

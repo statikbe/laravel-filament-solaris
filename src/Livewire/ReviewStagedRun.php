@@ -67,6 +67,23 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     /** Values longer than this are truncated in the table, the full value in a tooltip. */
     public const TRUNCATE_AT = 60;
 
+    /**
+     * Longest row comment. Every commented row goes into the refine prompt with
+     * its comment, so this bounds the prompt per row (a few paragraphs is plenty
+     * for "what to change"); a bulk comment appends to drafts, so a draft built
+     * from several comments can exceed it.
+     */
+    public const COMMENT_MAX_LENGTH = 2000;
+
+    /** Longest general message of a turn — sent once per refine call, so it may be longer than a comment. */
+    public const MESSAGE_MAX_LENGTH = 5000;
+
+    /** The buttons stay disabled while a request awaits its host, at most this long (a missing host can't lock the UI). */
+    public const PENDING_TIMEOUT_MS = 60000;
+
+    /** Selected row keys per bulk update query (stays below every database's bound-parameter limit). */
+    protected const BULK_CHUNK = 500;
+
     #[Locked]
     public string $runId;
 
@@ -229,6 +246,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                             ->label((string) filament_solaris_trans('review.comment_field'))
                             ->helperText((string) filament_solaris_trans('review.bulk_comment_help'))
                             ->required()
+                            ->maxLength(self::COMMENT_MAX_LENGTH)
                             ->rows(3),
                     ])
                     ->action(fn (Collection $records, array $data) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->addDraftComment((string) ($data['comment'] ?? ''))))
@@ -238,21 +256,27 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                     ->label((string) filament_solaris_trans('review.actions.exclude'))
                     ->icon(Heroicon::EyeSlash)
                     ->color('gray')
-                    ->action(fn (Collection $records) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->exclude()))
+                    ->action(fn (Collection $records) => $this->updateSelected($records, fn (Builder $rows) => $rows
+                        ->where('status', '!=', StagedRecordStatus::Excluded)
+                        ->update(['status' => StagedRecordStatus::Excluded])))
                     ->deselectRecordsAfterCompletion()
                     ->visible(fn (): bool => $this->isOpen()),
                 BulkAction::make('include')
                     ->label((string) filament_solaris_trans('review.actions.include'))
                     ->icon(Heroicon::Eye)
                     ->color('gray')
-                    ->action(fn (Collection $records) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->include()))
+                    // Same rule as SolarisStagedRecord::include(): only failed rows carry a reason.
+                    ->action(fn (Collection $records) => $this->updateSelected($records, function (Builder $rows): void {
+                        $rows->clone()->where('status', StagedRecordStatus::Excluded)->whereNull('reason')->update(['status' => StagedRecordStatus::Ready]);
+                        $rows->where('status', StagedRecordStatus::Excluded)->whereNotNull('reason')->update(['status' => StagedRecordStatus::Failed]);
+                    }))
                     ->deselectRecordsAfterCompletion()
                     ->visible(fn (): bool => $this->isOpen()),
                 BulkAction::make('clearDraft')
                     ->label((string) filament_solaris_trans('review.actions.clear_draft'))
                     ->icon(Heroicon::XMark)
                     ->color('gray')
-                    ->action(fn (Collection $records) => $this->eachRow($records, fn (SolarisStagedRecord $r) => $r->clearDraftComment()))
+                    ->action(fn (Collection $records) => $this->updateSelected($records, fn (Builder $rows) => $rows->update(['draft_comment' => null])))
                     ->deselectRecordsAfterCompletion()
                     ->visible(fn (): bool => $this->isOpen()),
             ])
@@ -269,6 +293,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             Textarea::make('message')
                 ->label((string) filament_solaris_trans('review.message_field'))
                 ->placeholder((string) filament_solaris_trans('review.message_placeholder'))
+                ->maxLength(self::MESSAGE_MAX_LENGTH)
                 ->rows(3),
         ]);
     }
@@ -280,6 +305,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->icon(Heroicon::PaperAirplane)
             ->visible(fn (): bool => $this->isOpen())
             ->action(function (): void {
+                $this->getSchema('messageForm')?->getState(); // validates the max length
+
                 if ($this->counts()['drafts'] === 0) {
                     Notification::make()->warning()->title(StagedRunException::nothingToRefine()->getMessage())->send();
 
@@ -349,7 +376,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         abort_if($run === null, 404);
 
         try {
-            $run->ensureActingUser(auth()->user());
+            $run->ensureReviewer(auth()->user());
         } catch (StagedRunException $e) {
             abort(403, $e->getMessage());
         }
@@ -387,6 +414,24 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         $this->whileOpen(function () use ($records, $edit): void {
             Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $records->each($edit));
+
+            $this->run()->touch();
+        });
+    }
+
+    /**
+     * Apply one query-builder update to the selected rows (scoped to this run,
+     * in chunks of keys), then touch the run once. Mass updates skip `$touches`.
+     *
+     * @param  Collection<int, SolarisStagedRecord>  $records
+     * @param  Closure(Builder): mixed  $update
+     */
+    protected function updateSelected(Collection $records, Closure $update): void
+    {
+        $this->whileOpen(function () use ($records, $update): void {
+            foreach (array_chunk($records->modelKeys(), self::BULK_CHUNK) as $keys) {
+                $update($this->rows()->whereKey($keys));
+            }
 
             $this->run()->touch();
         });
@@ -460,6 +505,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 Textarea::make('comment')
                     ->label((string) filament_solaris_trans('review.comment_field'))
                     ->placeholder((string) filament_solaris_trans('review.comment_placeholder'))
+                    ->maxLength(self::COMMENT_MAX_LENGTH)
                     ->rows(3),
             ] : [])
             ->modalSubmitActionLabel((string) filament_solaris_trans('review.actions.add_comment'))

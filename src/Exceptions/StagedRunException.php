@@ -22,6 +22,12 @@ class StagedRunException extends RuntimeException
         return new self((string) filament_solaris_trans('review.not_owner'));
     }
 
+    /** The review UI needs an owner: a run staged without a user is only reviewable headless. */
+    public static function notReviewable(): self
+    {
+        return new self((string) filament_solaris_trans('review.not_reviewable'));
+    }
+
     /** A refine turn with no commented, non-excluded rows to send. */
     public static function nothingToRefine(): self
     {

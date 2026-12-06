@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Enums;
 
+use Closure;
 use Filament\Notifications\Notification;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
@@ -39,13 +40,22 @@ enum ReviewOperation: string
     }
 
     /**
-     * Load the run, perform the operation and tell the user how it went through
-     * Filament notifications: a refusal ({@see StagedRunException}) shows its
-     * translated message; any other error is reported and shown as a failure.
-     * A commit's own completion notification comes from its completion handlers.
-     * Returns whether the operation went through.
+     * Handle a review request from the UI: load the run, authorise the signed-in
+     * user as its reviewer ({@see SolarisBatchRun::ensureReviewer()} — the run's
+     * owner; a run without a user is refused), and only then build the generator
+     * and perform the operation. The check uses `auth()->user()`, never the
+     * generator's `forUser()`, so a host cannot widen it.
+     *
+     * Tells the user how it went through Filament notifications: a refusal
+     * ({@see StagedRunException}) shows its translated message; any other error
+     * is reported and shown as a translated failure title — its message only
+     * with `app.debug` on. A commit's own completion notification comes from its
+     * completion handlers. Returns whether the operation went through.
+     *
+     * @param  Closure(SolarisBatchRun): AiGenerator  $generator  builds the generator for the authorised run
+     * @param  Inline|(Closure(SolarisBatchRun): ?Inline)|null  $options
      */
-    public function handle(AiGenerator $generator, string $runId, ?string $message = null, ?Inline $options = null): bool
+    public function handle(string $runId, Closure $generator, ?string $message = null, Inline|Closure|null $options = null): bool
     {
         $run = SolarisBatchRun::query()->find($runId);
 
@@ -56,7 +66,15 @@ enum ReviewOperation: string
         }
 
         try {
-            $this->perform($generator, $run, $message, $options);
+            $run->ensureReviewer(auth()->user());
+
+            $this->perform(
+                $generator($run),
+                $run,
+                // The event comes from the client: cap the message like the form does.
+                $message === null ? null : mb_substr($message, 0, ReviewStagedRun::MESSAGE_MAX_LENGTH),
+                $options instanceof Closure ? $options($run) : $options,
+            );
         } catch (StagedRunException $e) {
             Notification::make()->warning()->title($e->getMessage())->send();
 
@@ -64,11 +82,17 @@ enum ReviewOperation: string
         } catch (Throwable $e) {
             report($e);
 
-            Notification::make()
+            // Exception messages can carry provider or SQL details: users get the
+            // translated title only, developers the message with app.debug on.
+            $notification = Notification::make()
                 ->danger()
-                ->title((string) filament_solaris_trans('review.notifications.'.$this->value.'_failed'))
-                ->body($e->getMessage())
-                ->send();
+                ->title((string) filament_solaris_trans('review.notifications.'.$this->value.'_failed'));
+
+            if (config('app.debug')) {
+                $notification->body($e->getMessage());
+            }
+
+            $notification->send();
 
             return false;
         }

@@ -19,6 +19,12 @@ class ReviewHostComponent extends Component
 
     public string $runId;
 
+    /** Build the generator with ->forUser(the run's owner). */
+    public static bool $forRunOwner = false;
+
+    /** How many times the host built a generator. */
+    public static int $built = 0;
+
     public static function generator(): AiGenerator
     {
         return AiGenerator::make()
@@ -32,15 +38,23 @@ class ReviewHostComponent extends Component
     public function mount(string $runId): void
     {
         $this->runId = $runId;
+        $this->openStagedReview($runId);
     }
 
     protected function stagedReviewGenerator(SolarisBatchRun $run): AiGenerator
     {
-        return static::generator();
+        static::$built++;
+
+        $generator = static::generator();
+
+        // A careless host acting as the run's owner — must not bypass the host's own owner check.
+        return static::$forRunOwner ? $generator->forUser($run->getUser()) : $generator;
     }
 
     public function render(): string
     {
-        return '<div>@livewire(\'filament-solaris.review-staged-run\', [\'runId\' => $runId])</div>';
+        // The review component itself is tested on its own; embedding it here would
+        // make every host test depend on the child's mount (and its owner check).
+        return '<div></div>';
     }
 }
