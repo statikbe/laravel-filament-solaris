@@ -7,7 +7,11 @@ use Closure;
 use Filament\Contracts\Plugin;
 use Filament\Facades\Filament;
 use Filament\Panel;
+use Filament\Support\Icons\Heroicon;
 use Laravel\Ai\Enums\Lab;
+use Statikbe\FilamentSolaris\Filament\Pages\ReviewRun;
+use Statikbe\FilamentSolaris\Filament\Pages\Reviews;
+use UnitEnum;
 
 /**
  * Per-panel Solaris configuration.
@@ -48,6 +52,19 @@ class FilamentSolarisPlugin implements Plugin
      */
     protected bool|Closure $visibility = true;
 
+    /** Whether the Reviews index and review page are registered on the panel (spec 60). */
+    protected bool $reviews = false;
+
+    protected string|UnitEnum|Closure|null $reviewsNavigationGroup = null;
+
+    protected string|Closure|null $reviewsNavigationLabel = null;
+
+    protected string|BackedEnum|null $reviewsNavigationIcon = Heroicon::OutlinedClipboardDocumentCheck;
+
+    protected ?int $reviewsNavigationSort = null;
+
+    protected bool|Closure $reviewsNavigationVisible = true;
+
     public static function make(): static
     {
         /** @phpstan-ignore-next-line new.static */
@@ -72,7 +89,11 @@ class FilamentSolarisPlugin implements Plugin
 
     public function register(Panel $panel): void
     {
-        // Config-only plugin — nothing to register globally.
+        // Pages are registered with the panel's routes, so ->reviews() must be
+        // called before the plugin is added to the panel.
+        if ($this->reviews) {
+            $panel->pages([Reviews::class, ReviewRun::class]);
+        }
     }
 
     public function boot(Panel $panel): void
@@ -409,6 +430,93 @@ class FilamentSolarisPlugin implements Plugin
         }
 
         return $value === true;
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    //  Review pages (spec 60)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Register the Reviews index (runs the signed-in user may review) and the
+     * review page of a staged run on this panel. Off by default. Call it
+     * before the plugin is added to the panel: the pages are registered with
+     * the panel's routes. The "ready for review" notification then links to
+     * the review page ({@see ReviewRun::urlFor()}).
+     */
+    public function reviews(bool $enabled = true): static
+    {
+        $this->reviews = $enabled;
+
+        return $this;
+    }
+
+    public function hasReviews(): bool
+    {
+        return $this->reviews;
+    }
+
+    public function reviewsNavigationGroup(string|UnitEnum|Closure|null $group): static
+    {
+        $this->reviewsNavigationGroup = $group;
+
+        return $this;
+    }
+
+    public function getReviewsNavigationGroup(): string|UnitEnum|null
+    {
+        return value($this->reviewsNavigationGroup);
+    }
+
+    public function reviewsNavigationLabel(string|Closure|null $label): static
+    {
+        $this->reviewsNavigationLabel = $label;
+
+        return $this;
+    }
+
+    public function getReviewsNavigationLabel(): string
+    {
+        return (string) (value($this->reviewsNavigationLabel) ?? filament_solaris_trans('reviews.navigation_label'));
+    }
+
+    public function reviewsNavigationIcon(string|BackedEnum|null $icon): static
+    {
+        $this->reviewsNavigationIcon = $icon;
+
+        return $this;
+    }
+
+    public function getReviewsNavigationIcon(): string|BackedEnum|null
+    {
+        return $this->reviewsNavigationIcon;
+    }
+
+    public function reviewsNavigationSort(?int $sort): static
+    {
+        $this->reviewsNavigationSort = $sort;
+
+        return $this;
+    }
+
+    public function getReviewsNavigationSort(): ?int
+    {
+        return $this->reviewsNavigationSort;
+    }
+
+    /**
+     * Whether the Reviews index shows in the navigation. Hiding it keeps the
+     * pages reachable (e.g. from the "ready for review" notification).
+     */
+    public function reviewsNavigationVisible(bool|Closure $visible = true): static
+    {
+        $this->reviewsNavigationVisible = $visible;
+
+        return $this;
+    }
+
+    public function isReviewsNavigationVisible(): bool
+    {
+        return value($this->reviewsNavigationVisible) === true;
     }
 
     // ──────────────────────────────────────────────────────────────
