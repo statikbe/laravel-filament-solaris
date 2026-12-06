@@ -651,7 +651,7 @@ These throw an `InvalidArgumentException` when the action runs, before any AI ca
 
 - Only the user who staged the run can review it, refine it, approve it or discard it. Another signed-in user is refused ("This review belongs to another user.").
 - A guest cannot review: without a signed-in user the action throws a `RuntimeException` before staging, so no run is staged that nobody could open.
-- The overlay is bound to the run, the action, the page class and the user that staged it. A request for another run, or from another action or page with the same name, is ignored.
+- The overlay is bound to the run, the action, the page class, the user that staged it and, for a record action (a per-row table action, an action on a record page), the record it was clicked on. A request for another run, or from another action, page or record, is ignored.
 
 ### Closing the overlay
 
@@ -667,11 +667,11 @@ When the run is no longer in review (approved or discarded in another tab, say),
 
 When you click the action and you have `Staged` runs of **this action on this page**, a step comes first, before the action's form (or, for an action without a form, before anything is staged). It lists your unfinished reviews, newest first: when each was started and its rows (total, ready, failed). Five are shown; if there are more, a line says how many.
 
-- **Resume** opens the review overlay on that run, as it was left: rows, comments and conversation. No AI call is made.
+- **Resume** opens the review overlay on that run, as it was left: rows, draft comments and comment history. The next Submit review continues the same laravel/ai conversation, so the AI still has the earlier turns. Resuming makes no AI call. If the action was changed since in a way that rules out a review (now `->queued()`, say), Resume throws like staging would.
 - **Discard** discards that run (after a confirmation) and keeps the list open.
 - **Start a new run anyway** goes on as usual: the action's form, or staging straight away when the action has no form. The unfinished runs stay as they are.
 
-Closing the step closes the action. There is no step when you have no unfinished reviews of this action on this page, and none without `->withPreview()`. Only your own runs are listed, resumed or discarded: a run of another user, another action or another page (even with the same action name) is never shown, and a resumed overlay is bound to its run, action, page and user like a fresh one.
+Closing the step closes the action. For a record action, the step lists only the runs staged on that same record: a run staged on one table row is not offered on another row. There is no step when you have no unfinished reviews of this action on this page, and none without `->withPreview()`. Only your own runs are listed, resumed or discarded: a run of another user, another action, another page (even with the same action name) or another record is never shown, and a resumed overlay is bound to its run, action, page, user and record like a fresh one.
 
 ### Storage and pruning
 
