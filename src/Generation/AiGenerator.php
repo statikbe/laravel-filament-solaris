@@ -898,6 +898,18 @@ class AiGenerator
     }
 
     /**
+     * The row terminal of a plain queued run's job on the generator the worker
+     * rebuilt with its configurator ({@see fromQueuedRunConfig()}): its
+     * destination (closures restored) and sanitizers, keyed on the run.
+     *
+     * @internal for {@see ProcessChunkJob}
+     */
+    public function queuedTerminal(SolarisBatchRun $run): RowTerminal
+    {
+        return $this->buildTerminal($run);
+    }
+
+    /**
      * The tools set with {@see tools()} (or restored by a configurator).
      *
      * @return ?iterable<mixed>
@@ -1483,6 +1495,36 @@ class AiGenerator
 
         self::assertRebuildable($config->restore, $config->blockers, $configurator);
 
+        return static::rebuildFrom($config, $run, $configurator);
+    }
+
+    /**
+     * The generator of a plain queued run with a {@see reviewUsing()}
+     * configurator, rebuilt on the worker from the job's encrypted config
+     * ({@see BatchRunConfig::$rebuildConfig}) with the configurator applied —
+     * for its tools, sanitizers and destination (closures restored). The job
+     * itself carries the prompts, rows and files.
+     *
+     * @internal for {@see ProcessChunkJob}
+     *
+     * @throws InvalidArgumentException when the config cannot be read, belongs to another run, has no (valid) configurator, or the configurator does not restore the destination
+     */
+    public static function fromQueuedRunConfig(SolarisBatchRun $run, string $encrypted): static
+    {
+        $config = self::decryptConfig($encrypted, $run->id);
+
+        if ($config->configurator === null) {
+            throw new InvalidArgumentException("AiGenerator: the rebuild config of queued run {$run->id} has no configurator; refusing to rebuild it.");
+        }
+
+        return static::rebuildFrom($config, $run, self::validateConfigurator($config->configurator));
+    }
+
+    /**
+     * @param  class-string<StagedRunConfigurator>|null  $configurator
+     */
+    protected static function rebuildFrom(StagedRunConfig $config, SolarisBatchRun $run, ?string $configurator): static
+    {
         $generator = new static;
         $generator->applyStagedConfig($config, (array) ($run->meta['userInput'] ?? []));
         $generator->reviewConfigurator = $configurator;
@@ -1862,18 +1904,26 @@ class AiGenerator
             throw new InvalidArgumentException("AiGenerator: run {$run->id} has no stored generator config; only a run staged with ->stageInline() or ->stageQueued() can be rebuilt.");
         }
 
+        return self::decryptConfig($stored, $run->id);
+    }
+
+    /**
+     * An encrypted {@see StagedRunConfig}, refused unless it was stored for `$runId`.
+     */
+    protected static function decryptConfig(string $stored, string $runId): StagedRunConfig
+    {
         try {
             $config = Crypt::decrypt($stored);
         } catch (DecryptException $e) {
-            throw new InvalidArgumentException("AiGenerator: the stored generator config of run {$run->id} cannot be read (was the app key rotated?).", 0, $e);
+            throw new InvalidArgumentException("AiGenerator: the stored generator config of run {$runId} cannot be read (was the app key rotated?).", 0, $e);
         }
 
         if (! $config instanceof StagedRunConfig) {
-            throw new UnexpectedValueException("AiGenerator: the stored generator config of run {$run->id} is not a StagedRunConfig.");
+            throw new UnexpectedValueException("AiGenerator: the stored generator config of run {$runId} is not a StagedRunConfig.");
         }
 
-        if ($config->runId !== $run->id) {
-            throw new InvalidArgumentException("AiGenerator: the stored generator config of run {$run->id} was stored on another run; refusing it.");
+        if ($config->runId !== $runId) {
+            throw new InvalidArgumentException("AiGenerator: the stored generator config of run {$runId} was stored on another run; refusing it.");
         }
 
         return $config;
@@ -1895,6 +1945,13 @@ class AiGenerator
      * persisted {@see SolarisBatchRun} handle — the outcome arrives later via events
      * + completion handlers. Always tracks (the run row aggregates per-chunk
      * outcomes). Records-loop vs from-scratch is inferred from the input rows.
+     *
+     * With a {@see reviewUsing()} configurator (spec 60) every worker rebuilds
+     * this generator from its stored config and applies the configurator's
+     * `configure()`, so the tools and the closures it restores (handler,
+     * retryWhen, sanitizer, write hooks) are used on the worker; those closures
+     * are then accepted here. Without one, tools are not sent on the worker and
+     * a closure is rejected. A closure completion message is always rejected.
      */
     public function runQueued(?Queued $options = null): SolarisBatchRun
     {
@@ -1902,6 +1959,32 @@ class AiGenerator
 
         $this->runOptions = $options;
 
+        if ($this->reviewConfigurator === null) {
+            $this->ensureNoQueuedClosures();
+        } else {
+            $this->ensureNoClosureCompletionMessage();
+            // The workers rebuild this generator from its stored config: it must store.
+            $this->ensureStorableStagedConfig();
+        }
+
+        $rows = $this->sourceRows();
+
+        if ($rows === null) {
+            return $this->dispatchQueuedFromScratch();
+        }
+
+        return $this->inputRows instanceof PerRowSource
+            ? $this->dispatchQueuedEach($this->inputRows, $rows)
+            : $this->dispatchQueuedRecordsLoop($rows);
+    }
+
+    /**
+     * runQueued() without a configurator: a closure cannot reach the worker.
+     *
+     * @throws RuntimeException
+     */
+    protected function ensureNoQueuedClosures(): void
+    {
         if ($this->resolveSanitizers()?->isSerializable() === false) {
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure sanitizer to the worker — use a Sanitizer class (e.g. StripTagsSanitizer) instead of a closure, or run inline.');
         }
@@ -1922,19 +2005,20 @@ class AiGenerator
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure retryWhen to the worker — use a class implementing RetryDecider, or run inline.');
         }
 
-        if ($options?->getCompletionMessage() instanceof Closure) {
+        $this->ensureNoClosureCompletionMessage();
+    }
+
+    /**
+     * A queued run's completion message runs in FinalizeRun from the run's meta,
+     * so only a class can reach it — with or without a configurator.
+     *
+     * @throws RuntimeException
+     */
+    protected function ensureNoClosureCompletionMessage(): void
+    {
+        if ($this->runOptions?->getCompletionMessage() instanceof Closure) {
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure completionMessage to the worker — use a class implementing CompletionMessage, or run inline.');
         }
-
-        $rows = $this->sourceRows();
-
-        if ($rows === null) {
-            return $this->dispatchQueuedFromScratch();
-        }
-
-        return $this->inputRows instanceof PerRowSource
-            ? $this->dispatchQueuedEach($this->inputRows, $rows)
-            : $this->dispatchQueuedRecordsLoop($rows);
     }
 
     /**
@@ -2016,6 +2100,11 @@ class AiGenerator
      */
     protected function buildRunConfig(SolarisBatchRun $run, int $jobCount = 1): BatchRunConfig
     {
+        if ($this->reviewConfigurator !== null) {
+            // The worker rebuilds this generator (configurator applied) and takes its sanitizers from it.
+            return $this->makeRunConfig($run, $jobCount, null, rebuildConfig: Crypt::encrypt($this->stagedRunConfig($run)));
+        }
+
         // runQueued() has already rejected closure hooks, so these are class-strings or null.
         $afterWritten = $this->writeDestination()?->getAfterWritten();
         $afterChunkWritten = $this->writeDestination()?->getAfterChunkWritten();
@@ -2043,7 +2132,7 @@ class AiGenerator
      * rejected them for a queued run; a staged run's snapshot
      * ({@see StagedRunConfig()}) lists them for its configurator instead.
      */
-    protected function makeRunConfig(SolarisBatchRun $run, int $jobCount, ?SanitizerExecutor $sanitizers, bool $staging = false): BatchRunConfig
+    protected function makeRunConfig(SolarisBatchRun $run, int $jobCount, ?SanitizerExecutor $sanitizers, bool $staging = false, ?string $rebuildConfig = null): BatchRunConfig
     {
         $afterWritten = self::withoutClosure($this->writeDestination()?->getAfterWritten());
         $afterChunkWritten = self::withoutClosure($this->writeDestination()?->getAfterChunkWritten());
@@ -2093,6 +2182,7 @@ class AiGenerator
             handlerRetryWhen: $retryWhen,
             collectResults: $this->collectsResults(),
             staging: $staging,
+            rebuildConfig: $rebuildConfig,
         );
     }
 

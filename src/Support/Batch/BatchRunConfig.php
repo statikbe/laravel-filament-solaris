@@ -50,6 +50,14 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * `staging` (spec 60) marks a queued staging run: the worker stages its rows
  * through a {@see StagingWriter} instead of the destination, with the generator
  * rebuilt from the run ({@see AiGenerator::fromStagedRun()}).
+ *
+ * `rebuildConfig` (spec 60) is set on a plain queued run with a
+ * ->reviewUsing() configurator: the generator's {@see StagedRunConfig},
+ * encrypted with the app key (so the configurator class in it cannot be
+ * swapped). The worker rebuilds the generator from it and applies the
+ * configurator ({@see AiGenerator::fromQueuedRunConfig()}), so the tools and
+ * the closures it restores (handler, sanitizer, write hooks) are used;
+ * `sanitizers` is then null — the worker takes them from that generator.
  */
 final readonly class BatchRunConfig
 {
@@ -107,5 +115,6 @@ final readonly class BatchRunConfig
         public ?string $handlerRetryWhen = null,
         public bool $collectResults = false,
         public bool $staging = false,
+        public ?string $rebuildConfig = null,
     ) {}
 }

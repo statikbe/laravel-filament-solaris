@@ -96,7 +96,7 @@ class ProcessChunkJob implements ShouldQueue
     /** The run's user for the usage events; false = not looked up yet (see runUser()). */
     private Authenticatable|false|null $runUser = false;
 
-    /** Staging only: the tools of the generator rebuilt from the run (set in handle(), never serialised with the job). */
+    /** Staging, or a run with a configurator: the tools of the generator rebuilt from the run (set in handle(), never serialised with the job). */
     private ?iterable $tools = null;
 
     /**
@@ -229,7 +229,28 @@ class ProcessChunkJob implements ShouldQueue
             return;
         }
 
-        $this->processWith($this->terminal(), new CompositeBatchSink([$collector, new DatabaseBatchSink($this->config->runId)]));
+        $terminal = $this->config->rebuildConfig === null ? $this->terminal() : $this->configuredTerminal();
+
+        $this->processWith($terminal, new CompositeBatchSink([$collector, new DatabaseBatchSink($this->config->runId)]));
+    }
+
+    /**
+     * A plain queued run with a ->reviewUsing() configurator (spec 60): rebuild
+     * the generator from the job's encrypted config and apply the configurator,
+     * then send its tools and write through its destination and sanitizers (the
+     * closures it restores included). Once per job, before any AI call.
+     */
+    private function configuredTerminal(): RowTerminal
+    {
+        $run = SolarisBatchRun::find($this->config->runId)
+            ?? throw new \RuntimeException("ProcessChunkJob: run {$this->config->runId} no longer exists.");
+
+        /** @var string $encrypted */
+        $encrypted = $this->config->rebuildConfig;
+        $generator = AiGenerator::fromQueuedRunConfig($run, $encrypted);
+        $this->tools = $generator->getTools();
+
+        return $generator->queuedTerminal($run);
     }
 
     /**
@@ -315,7 +336,8 @@ class ProcessChunkJob implements ShouldQueue
     /** @return array<int, FailedRecord> */
     private function failedRows(string $reason): array
     {
-        $runWide = $this->config->onePerCall || $this->config->handler !== null;
+        // A Handle run (no write terminal) keys failures run-wide, its handler class or restored closure alike.
+        $runWide = $this->config->onePerCall || $this->config->handler !== null || $this->config->writeTerminal === null;
         $failures = [];
 
         foreach (array_values($this->rowDescriptors) as $position => $descriptor) {
