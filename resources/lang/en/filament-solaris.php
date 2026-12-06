@@ -31,6 +31,7 @@ return [
         'download_failures_xlsx' => 'Download failures (XLSX)',
         'staged_ready' => 'Your review is ready: :count rows to review.',
         'staged_ready_partial' => 'Your review is ready: :count rows to review, :failed failed.',
+        'staging_queued' => 'Preparing your review in the background. You will be notified when it is ready.',
         'staging_failed' => 'Preparing the review failed — :failed of :count rows could not be prepared.',
         'open_review' => 'Open the review',
     ],

@@ -27,6 +27,7 @@ return [
         'download_failures_xlsx' => 'Fouten downloaden (XLSX)',
         'staged_ready' => 'Je review is klaar: :count rijen om na te kijken.',
         'staged_ready_partial' => 'Je review is klaar: :count rijen om na te kijken, :failed mislukt.',
+        'staging_queued' => 'Je review wordt op de achtergrond voorbereid. Je krijgt een melding zodra ze klaar is.',
         'staging_failed' => 'Het voorbereiden van de review is mislukt — :failed van :count rijen konden niet voorbereid worden.',
         'open_review' => 'Review openen',
     ],

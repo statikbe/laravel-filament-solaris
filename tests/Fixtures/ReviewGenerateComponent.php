@@ -69,16 +69,6 @@ class ReviewGenerateComponent extends FormsComponent
         return $this->reviewSeedAction()->name('reviewSlideOver')->previewSlideOver();
     }
 
-    public function reviewQueuedAction(): AiGenerateAction
-    {
-        return $this->reviewSeedAction()->name('reviewQueued')->queued();
-    }
-
-    public function reviewQueuedClosureAction(): AiGenerateAction
-    {
-        return $this->reviewSeedAction()->name('reviewQueuedClosure')->queued(fn (): bool => true);
-    }
-
     public function reviewSingleCallAction(): AiGenerateAction
     {
         return AiGenerateAction::make('reviewSingleCall')

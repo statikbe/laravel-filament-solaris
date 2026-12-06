@@ -42,6 +42,15 @@ class ReviewRowGenerateComponent extends Component implements HasActions, HasSch
                         static::$handled[] = $result;
                     })
                     ->withPreview(),
+                // Spec 60: the same review staged on the queue.
+                AiGenerateAction::make('queuedRow')
+                    ->forModel(SeedCategory::class)
+                    ->only(['name', 'description'])
+                    ->sourceRecords(fn (SeedCategory $record): array => [['name' => $record->name.' child']])
+                    ->prompt('Describe.')
+                    ->createRecords()
+                    ->withPreview()
+                    ->queued(),
             ]);
     }
 

@@ -27,6 +27,7 @@ return [
         'download_failures_xlsx' => 'Télécharger les échecs (XLSX)',
         'staged_ready' => 'Votre revue est prête : :count lignes à revoir.',
         'staged_ready_partial' => 'Votre revue est prête : :count lignes à revoir, :failed en échec.',
+        'staging_queued' => 'Votre revue est en préparation en arrière-plan. Vous serez averti quand elle sera prête.',
         'staging_failed' => 'La préparation de la revue a échoué — :failed lignes sur :count n\'ont pas pu être préparées.',
         'open_review' => 'Ouvrir la revue',
     ],

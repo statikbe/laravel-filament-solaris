@@ -445,16 +445,7 @@ it('has no review action without ->withPreview()', function () {
 
 // ── Rejected combinations ────────────────────────────────────────
 
-it('rejects ->withPreview() with ->queued()', function (string $action) {
-    actAsReviewer();
-    AiGenerateAction::fakeEach([stagedImportResponse()]);
-
-    expect(fn () => Livewire::test(ReviewGenerateComponent::class)->callAction($action))
-        ->toThrow(InvalidArgumentException::class, '->withPreview() cannot be combined with ->queued()');
-
-    expect(SolarisBatchRun::count())->toBe(0);
-    AiGenerateAction::assertNotCalled();
-})->with(['queued' => 'reviewQueued', 'closure-gated queued' => 'reviewQueuedClosure']);
+// ->withPreview() with ->queued() stages on the queue since spec 60: AiGenerateActionQueuedReviewTest.
 
 it('rejects ->withPreview() on the single-call path', function () {
     actAsReviewer();
@@ -901,8 +892,6 @@ it('does not reopen a run when the action was reconfigured since', function (str
 
     expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
 })->with([
-    'queued' => ['reviewQueued', '->withPreview() cannot be combined with ->queued()'],
-    'closure-gated queued' => ['reviewQueuedClosure', '->withPreview() cannot be combined with ->queued()'],
     'single call' => ['reviewSingleCall', '->withPreview() needs rows to review'],
 ]);
 

@@ -31,6 +31,7 @@ use Statikbe\FilamentSolaris\Contracts\AfterWritten;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
+use Statikbe\FilamentSolaris\Contracts\StagedRunConfigurator;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\ReviewOperation;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
@@ -54,6 +55,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
 use Statikbe\FilamentSolaris\Support\HandlerInvocations;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
@@ -169,6 +171,9 @@ class AiGenerateAction extends SolarisAction
     protected const RESUME_STEP_ARGUMENT = 'solarisResumeStep';
 
     protected bool $previewSlideOver = false;
+
+    /** @var class-string<StagedRunConfigurator>|null */
+    protected ?string $reviewConfigurator = null;
 
     protected function setUp(): void
     {
@@ -884,6 +889,10 @@ class AiGenerateAction extends SolarisAction
             $generator->schema($this->schemaResolver);
         }
 
+        if ($this->reviewConfigurator !== null) {
+            $generator->reviewUsing($this->reviewConfigurator);
+        }
+
         return $generator;
     }
 
@@ -1131,10 +1140,6 @@ class AiGenerateAction extends SolarisAction
         }
 
         if ($this->shouldPreview()) {
-            if ($queued) {
-                throw self::previewWithQueuedException();
-            }
-
             // The custom ->outputSchema() single call returns one raw array: no rows to review.
             if ($this->source === null && ! $hasModel) {
                 throw new InvalidArgumentException('AiGenerateAction ->withPreview() needs rows to review: ->sourceRecords(), or ->forModel() generating records from scratch; a custom ->outputSchema() single call has none.');
@@ -1142,17 +1147,16 @@ class AiGenerateAction extends SolarisAction
         }
     }
 
-    protected static function previewWithQueuedException(): InvalidArgumentException
-    {
-        return new InvalidArgumentException('AiGenerateAction ->withPreview() cannot be combined with ->queued(): rows are staged for review by an inline run. Drop one of the two.');
-    }
-
     /**
      * Review the generated rows before anything is written (spec 59): the run is
      * staged inline, then a review overlay opens on the staged rows, where the
      * user comments, lets the AI refine, and approves (writes) or discards.
-     * Needs rows (->sourceRecords() or a ->forModel() run from scratch) and an
-     * inline run (not ->queued()).
+     * Needs rows (->sourceRecords() or a ->forModel() run from scratch).
+     *
+     * With ->queued() (spec 60) the run is staged on the queue instead: the user
+     * is told the review is being prepared and gets a "ready for review"
+     * notification linking to the review page. Its config must then be storable
+     * on the run — closures need a {@see reviewUsing()} configurator.
      */
     public function withPreview(bool $preview = true): static
     {
@@ -1160,6 +1164,30 @@ class AiGenerateAction extends SolarisAction
         $this->preview = $preview;
 
         return $this;
+    }
+
+    /**
+     * The configurator that restores what a run's stored config cannot carry
+     * (closures, tools) when the queue or the review page rebuilds the
+     * generator, and decides who may review the run (spec 60). Passed on to
+     * the generator of every run of this action.
+     *
+     * @param  class-string<StagedRunConfigurator>  $class
+     */
+    public function reviewUsing(string $class): static
+    {
+        // Validated now, so a wrong class fails where it is configured.
+        AiGenerator::make()->reviewUsing($class);
+
+        $this->reviewConfigurator = $class;
+
+        return $this;
+    }
+
+    /** @return class-string<StagedRunConfigurator>|null */
+    public function getReviewConfigurator(): ?string
+    {
+        return $this->reviewConfigurator;
     }
 
     /** Show the review overlay as a slide-over instead of a full-screen modal. */
@@ -1226,12 +1254,16 @@ class AiGenerateAction extends SolarisAction
      */
     protected function executeForReview(array $userInput, bool $onePerCall): void
     {
-        // A closure-gated ->queued() is only known now.
-        if ($this->isQueued($userInput)) {
-            throw self::previewWithQueuedException();
-        }
-
         $this->ensureReviewable();
+
+        // A closure-gated ->queued() is only known now. As without a review, a
+        // from-scratch handler run never queues (a static flag is rejected in
+        // validateConfiguration(), a closure-gated one is ignored).
+        if (($this->source !== null || $this->writeTerminal !== null) && $this->isQueued($userInput)) {
+            $this->stageForReviewOnQueue($userInput, $onePerCall);
+
+            return;
+        }
 
         try {
             $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageInline($this->reviewRunOptions($userInput));
@@ -1247,6 +1279,34 @@ class AiGenerateAction extends SolarisAction
         }
 
         $this->openReview((string) $run->getKey());
+    }
+
+    /**
+     * Stage the run on the queue (spec 60) and close: the user is told the
+     * review is being prepared, and is notified with a link to the review page
+     * once it is ready. A config the queue cannot rebuild (closures without a
+     * {@see reviewUsing()} configurator) is rejected by the generator before
+     * any run row or AI call.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function stageForReviewOnQueue(array $userInput, bool $onePerCall): void
+    {
+        $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageQueued($this->queuedRunOptions($userInput));
+
+        // Bind the run to the record the action is mounted on. A single JSON key
+        // update: a worker may already be writing to the run.
+        if (($record = $this->reviewRecordIdentity()) !== null) {
+            SolarisBatchRun::query()->whereKey($run->getKey())->update(['meta->review_record' => $record]);
+        }
+
+        // A run that failed on the spot (sync queue) has sent its failure notification.
+        if ($run->refresh()->status !== BatchRunStatus::Failed) {
+            Notification::make()
+                ->title((string) filament_solaris_trans('notifications.staging_queued'))
+                ->info()
+                ->send();
+        }
     }
 
     /**
@@ -1408,6 +1468,11 @@ class AiGenerateAction extends SolarisAction
 
         $this->getLivewire()->dispatch(ReviewStagedRun::UPDATED, runId: $runId, operation: $operation->value, ok: $ok);
 
+        // A queued-staged run is approved on the queue (spec 60): the overlay closes while it is written.
+        if ($ok && $operation === ReviewOperation::Commit && $run?->refresh()->status === BatchRunStatus::Processing) {
+            Notification::make()->info()->title((string) filament_solaris_trans('reviews.page.writing_started'))->send();
+        }
+
         return $ok;
     }
 
@@ -1484,16 +1549,27 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * The signed-in user's Staged runs of this action on this page (and on
-     * the record it is mounted on), newest first — the only runs the unfinished reviews step lists, resumes or discards.
+     * the record it is mounted on), newest first — the only runs the unfinished
+     * reviews step resumes or discards. `$inProgress` adds the runs still being
+     * prepared (`Staging`) or written after an approve on the queue, which the
+     * step lists without Resume or Discard (spec 60).
      *
      * @return Builder<SolarisBatchRun>
      */
-    protected function unfinishedReviews(): Builder
+    protected function unfinishedReviews(bool $inProgress = false): Builder
     {
         $userId = auth()->id();
 
         return SolarisBatchRun::query()
-            ->where('status', BatchRunStatus::Staged)
+            ->when(
+                $inProgress,
+                fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                    ->whereIn('status', [BatchRunStatus::Staging, BatchRunStatus::Staged])
+                    ->orWhere(fn (Builder $query) => $query
+                        ->where('status', BatchRunStatus::Processing)
+                        ->where('meta->staging->committing', true))),
+                fn (Builder $query) => $query->where('status', BatchRunStatus::Staged),
+            )
             ->where('action_name', $this->getName())
             ->where('page', $this->getLivewire()::class)
             ->when(
@@ -1511,7 +1587,8 @@ class AiGenerateAction extends SolarisAction
      * The unfinished reviews the signed-in user may still review
      * ({@see SolarisBatchRun::canReview()}): a run whose configurator shuts its
      * stager out is not listed, so Resume never leads to a refusal; neither is
-     * a run staged in another Filament tenant.
+     * a run staged in another Filament tenant. Includes the runs still being
+     * prepared or written ({@see unfinishedReviews()}).
      *
      * @return EloquentCollection<int, SolarisBatchRun>
      */
@@ -1519,7 +1596,7 @@ class AiGenerateAction extends SolarisAction
     {
         $user = auth()->user();
 
-        return $this->unfinishedReviews()->get()
+        return $this->unfinishedReviews(inProgress: true)->get()
             ->filter(fn (SolarisBatchRun $run): bool => $run->belongsToCurrentTenant() && $run->canReview($user))
             ->values();
     }
@@ -1551,6 +1628,12 @@ class AiGenerateAction extends SolarisAction
                 return view('filament-solaris::review.unfinished', [
                     'runs' => $runs,
                     'counts' => $runs->mapWithKeys(fn (SolarisBatchRun $run): array => [$run->id => $run->stagedRowCounts()])->all(),
+                    // Runs still being prepared or written: listed, without Resume or Discard.
+                    'inProgress' => $runs->mapWithKeys(fn (SolarisBatchRun $run): array => [$run->id => match ($run->status) {
+                        BatchRunStatus::Staged => null,
+                        BatchRunStatus::Staging => (string) filament_solaris_trans('reviews.state.preparing'),
+                        default => (string) filament_solaris_trans('reviews.state.writing'),
+                    }])->all(),
                     'more' => max(0, $reviewable->count() - $runs->count()),
                     'resumeAction' => $action->getModalAction(self::RESUME_RUN_ACTION),
                     'discardAction' => $action->getModalAction(self::DISCARD_RUN_ACTION),
@@ -1598,9 +1681,11 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Resume: swap the step (and this button) for the overlay of that run —
-     * only one of the signed-in user's Staged runs of this action on this page;
-     * the overlay is bound like a fresh run's.
+     * Resume one of the signed-in user's Staged runs of this action on this
+     * page: on the review page when one can host it (spec 60 — a panel with
+     * the plugin's review pages, or the app's own review URL), else in the
+     * overlay, swapped in for the step (and this button) and bound like a
+     * fresh run's.
      */
     protected function resumeUnfinishedReview(mixed $runId): void
     {
@@ -1616,8 +1701,11 @@ class AiGenerateAction extends SolarisAction
         // only if this action could stage it now.
         $this->validateConfiguration();
 
-        if ($this->isQueued($this->stagedUserInput($run))) {
-            throw self::previewWithQueuedException();
+        // The page does its own access checks and rebuilds the generator from the run.
+        if (($url = StagedRunReviewUrl::for($run)) !== null) {
+            $this->getLivewire()->redirect($url);
+
+            return;
         }
 
         $this->ensureReviewable();
