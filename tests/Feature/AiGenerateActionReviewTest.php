@@ -403,21 +403,21 @@ it('ignores a request for another run', function () {
     expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
 });
 
-it('refuses to mount the overlay for a run it did not stage', function (Closure $arguments) {
+it('refuses to mount the overlay for a run it did not stage', function (?string $token) {
     [, $run] = openImportReview();
 
+    // The action is set on the stack by hand: mounting it would show the resume step for the staged run.
     $page = Livewire::test(ReviewGenerateComponent::class)
-        ->mountAction([
-            TestAction::make('reviewImport'),
-            TestAction::make(AiGenerateAction::REVIEW_ACTION)->arguments($arguments($run)),
-        ]);
+        ->set('mountedActions', [['name' => 'reviewImport', 'arguments' => [], 'context' => [], 'data' => []]])
+        ->call('mountAction', AiGenerateAction::REVIEW_ACTION, array_filter(['runId' => $run->id, 'reviewToken' => $token]));
 
-    $page->assertActionNotMounted(overlayMounted());
+    $page->assertActionNotMounted(overlayMounted())
+        ->assertActionMounted([TestAction::make('reviewImport')]);
 
     expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
 })->with([
-    'no token' => [fn () => fn (SolarisBatchRun $run) => ['runId' => $run->id]],
-    'forged token' => [fn () => fn (SolarisBatchRun $run) => ['runId' => $run->id, 'reviewToken' => str_repeat('0', 64)]],
+    'no token' => [null],
+    'forged token' => [str_repeat('0', 64)],
 ]);
 
 it('has no review action without ->withPreview()', function () {
@@ -450,4 +450,370 @@ it('rejects ->withPreview() on the single-call path', function () {
         ->toThrow(InvalidArgumentException::class, '->withPreview() needs rows to review');
 
     AiGenerateAction::assertNotCalled();
+});
+
+// ── Closing the overlay: confirm an unfinished review ───────────
+
+/** The overlay with its close confirmation mounted on top. */
+function closeConfirmationMounted(): array
+{
+    return [...overlayMounted(), TestAction::make(AiGenerateAction::CLOSE_REVIEW_ACTION)];
+}
+
+it('replaces the overlay close button with its own close action', function () {
+    [$page] = openImportReview();
+
+    $overlay = $page->instance()->getMountedAction();
+
+    expect($overlay->hasModalCloseButton())->toBeFalse()
+        ->and(array_keys($overlay->getVisibleModalFooterActions()))->toContain(AiGenerateAction::CLOSE_REVIEW_ACTION);
+
+    $page->assertMountedActionModalSeeHtml("mountAction('".AiGenerateAction::CLOSE_REVIEW_ACTION."')");
+});
+
+it('asks before closing a staged review, with its counts', function () {
+    [$page, $run] = openImportReview();
+    stagedRow($run, 0)->addDraftComment('Shorter');
+    stagedRow($run, 1)->update(['status' => 'failed', 'reason' => 'nope']);
+
+    $page->call('mountAction', AiGenerateAction::CLOSE_REVIEW_ACTION)
+        ->assertActionMounted(closeConfirmationMounted())
+        ->assertMountedActionModalSee([
+            (string) filament_solaris_trans('review.close.heading'),
+            (string) filament_solaris_trans('review.close.description', ['ready' => 1, 'failed' => 1, 'drafts' => 1]),
+            (string) filament_solaris_trans('review.close.keep'),
+            (string) filament_solaris_trans('review.close.discard'),
+            (string) filament_solaris_trans('review.close.back'),
+        ]);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('keeps the review for later: closes everything, the run stays staged', function () {
+    [$page, $run] = openImportReview();
+
+    $page->call('mountAction', AiGenerateAction::CLOSE_REVIEW_ACTION)
+        ->callMountedAction()
+        ->assertSet('mountedActions', []);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and($run->stagedRecords()->count())->toBe(2)
+        ->and(SeedCategory::count())->toBe(0);
+});
+
+it('discards the review from the close confirmation: nothing is written', function () {
+    [$page, $run] = openImportReview();
+
+    $page->call('mountAction', AiGenerateAction::CLOSE_REVIEW_ACTION)
+        ->call('mountAction', AiGenerateAction::DISCARD_ON_CLOSE_ACTION)
+        ->assertNotified((string) filament_solaris_trans('review.notifications.discarded'))
+        ->assertSet('mountedActions', []);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Discarded)
+        ->and($run->stagedRecords()->count())->toBe(0)
+        ->and(SeedCategory::count())->toBe(0);
+});
+
+it('goes back to the review from the close confirmation', function () {
+    [$page, $run] = openImportReview();
+
+    $page->call('mountAction', AiGenerateAction::CLOSE_REVIEW_ACTION);
+
+    // Back to review is the modal's cancel button: closing the modal closes the confirmation only.
+    expect($page->instance()->getMountedAction()->getParentActionsToCancelOnClose())->toBeFalse();
+
+    $page->call('unmountAction', false)
+        ->assertActionMounted(overlayMounted());
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('closes without asking once the run is no longer staged', function () {
+    [$page, $run] = openImportReview();
+
+    // Approved in another tab, say.
+    $run->update(['status' => BatchRunStatus::Completed]);
+
+    $page->call('mountAction', AiGenerateAction::CLOSE_REVIEW_ACTION)
+        ->assertSet('mountedActions', []);
+});
+
+it('refuses to discard from the close confirmation through a forged binding', function () {
+    [$page, $run] = openImportReview();
+
+    $page->set('mountedActions.1.arguments.reviewToken', str_repeat('0', 64));
+
+    $page->call('mountAction', AiGenerateAction::CLOSE_REVIEW_ACTION)
+        ->call('mountAction', AiGenerateAction::DISCARD_ON_CLOSE_ACTION);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and($run->stagedRecords()->count())->toBe(2);
+});
+
+// ── Resuming an unfinished review before a new run ──────────────
+
+/**
+ * A Staged run as an earlier request left it: `$ready` ready and `$failed` failed rows.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function unfinishedRun(array $attributes = [], int $ready = 2, int $failed = 0): SolarisBatchRun
+{
+    $run = SolarisBatchRun::query()->create([
+        'action_name' => 'reviewImport',
+        'user_id' => '1',
+        'page' => ReviewGenerateComponent::class,
+        'status' => BatchRunStatus::Staged,
+        'total' => $ready + $failed,
+        'meta' => ['userInput' => ['tone' => 'formal'], 'staging' => ['columns' => ['name', 'description'], 'turn' => 0]],
+        ...$attributes,
+    ]);
+
+    foreach (range(0, $ready + $failed - 1) as $position) {
+        $run->stagedRecords()->create([
+            'position' => $position,
+            'source' => ['name' => 'Row '.$position],
+            'proposed' => ['name' => 'Row '.$position, 'description' => 'Proposed '.$position],
+            'status' => $position < $ready ? 'ready' : 'failed',
+            'reason' => $position < $ready ? null : 'incomplete',
+        ]);
+    }
+
+    return $run;
+}
+
+function resumeStepMounted(string $action = 'reviewImport'): array
+{
+    return [TestAction::make($action), TestAction::make(AiGenerateAction::RESUME_ACTION)];
+}
+
+it('shows the unfinished reviews before the form', function () {
+    actAsReviewer();
+    $run = unfinishedRun(ready: 3, failed: 1);
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->assertActionMounted(resumeStepMounted())
+        ->assertMountedActionModalSee([
+            (string) filament_solaris_trans('review.unfinished.heading'),
+            (string) filament_solaris_trans('review.unfinished.summary', ['total' => 4, 'ready' => 3, 'failed' => 1]),
+            (string) filament_solaris_trans('review.unfinished.resume'),
+            (string) filament_solaris_trans('review.unfinished.start_new'),
+        ])
+        // Resume and Discard mount as nested actions of the step, with the run id as argument.
+        ->assertMountedActionModalSeeHtml([
+            "mountAction('".AiGenerateAction::RESUME_RUN_ACTION."'",
+            "mountAction('".AiGenerateAction::DISCARD_RUN_ACTION."'",
+            $run->id,
+        ]);
+});
+
+it('lists only the signed-in user\'s staged runs of this action on this page', function (array $attributes) {
+    actAsReviewer();
+    unfinishedRun($attributes);
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->assertActionMounted([TestAction::make('reviewImport')])
+        ->assertActionNotMounted(resumeStepMounted());
+})->with([
+    'another user' => [['user_id' => '2']],
+    'another action' => [['action_name' => 'reviewImportCopy']],
+    'another page' => [['page' => OtherReviewGenerateComponent::class]],
+    'approved' => [['status' => BatchRunStatus::Completed]],
+    'discarded' => [['status' => BatchRunStatus::Discarded]],
+]);
+
+it('lists the newest five runs and how many more there are', function () {
+    actAsReviewer();
+
+    $runs = collect(range(1, 7))->map(function (int $i): SolarisBatchRun {
+        $run = unfinishedRun(ready: 1);
+        $run->forceFill(['created_at' => now()->subHours(10 - $i)])->saveQuietly();
+
+        return $run;
+    });
+
+    $page = Livewire::test(ReviewGenerateComponent::class)->mountAction('reviewImport');
+
+    $page->assertMountedActionModalSee((string) filament_solaris_trans('review.unfinished.more', ['count' => 2]));
+
+    foreach ($runs->slice(2) as $shown) {
+        $page->assertMountedActionModalSeeHtml($shown->id);
+    }
+
+    foreach ($runs->take(2) as $hidden) {
+        $page->assertMountedActionModalDontSeeHtml($hidden->id);
+    }
+});
+
+it('shows no step without unfinished runs', function () {
+    actAsReviewer();
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->assertActionMounted([TestAction::make('reviewImport')])
+        ->assertActionNotMounted(resumeStepMounted());
+});
+
+it('shows no step without ->withPreview()', function () {
+    actAsReviewer();
+    unfinishedRun(['action_name' => 'plainImport']);
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'Acme', 'description' => 'A']], 'failed' => []]]);
+
+    $page = Livewire::test(ReviewGenerateComponent::class);
+
+    expect($page->instance()->getAction('plainImport')->getModalAction(AiGenerateAction::RESUME_ACTION))->toBeNull();
+
+    $page->callAction('plainImport')->assertSet('mountedActions', []);
+
+    expect(SeedCategory::count())->toBe(1);
+});
+
+it('resumes a run: opens its review, bound like a fresh one, and approves it', function () {
+    actAsReviewer();
+    $run = unfinishedRun();
+
+    $page = Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertActionMounted(overlayMounted())
+        ->assertSet('mountedActions.1.arguments.runId', $run->id)
+        ->assertMountedActionModalSee(['Proposed 0', 'Proposed 1']);
+
+    AiGenerateAction::assertNotCalled();
+
+    relayReview($page, $run->id, 'commit')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'commit', ok: true)
+        ->assertSet('mountedActions', []);
+
+    expect(SeedCategory::query()->orderBy('name')->pluck('description', 'name')->all())->toBe(['Row 0' => 'Proposed 0', 'Row 1' => 'Proposed 1'])
+        ->and($run->refresh()->status)->toBe(BatchRunStatus::Completed);
+});
+
+it('resumes from an action without a form', function () {
+    actAsReviewer();
+    $run = unfinishedRun(['action_name' => 'reviewSeed']);
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewSeed')
+        ->assertActionMounted(resumeStepMounted('reviewSeed'))
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertActionMounted([TestAction::make('reviewSeed'), TestAction::make(AiGenerateAction::REVIEW_ACTION)])
+        ->assertSet('mountedActions.1.arguments.runId', $run->id);
+
+    AiGenerateAction::assertNotCalled();
+});
+
+it('refuses to resume a run id crafted by the client', function (array $attributes) {
+    actAsReviewer();
+    unfinishedRun();
+    $foreign = unfinishedRun($attributes);
+
+    $page = Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $foreign->id])
+        ->assertActionMounted(resumeStepMounted())
+        ->assertActionNotMounted(overlayMounted());
+
+    expect(collect($page->get('mountedActions'))->pluck('arguments.reviewToken')->filter()->all())->toBe([])
+        ->and($foreign->refresh()->status)->toBe($attributes['status'] ?? BatchRunStatus::Staged);
+})->with([
+    'another user' => [['user_id' => '2']],
+    'another action' => [['action_name' => 'reviewImportCopy']],
+    'another page' => [['page' => OtherReviewGenerateComponent::class]],
+    'not staged' => [['status' => BatchRunStatus::Completed]],
+]);
+
+it('discards a run from the list and keeps the step open', function () {
+    actAsReviewer();
+    $kept = unfinishedRun();
+    $discarded = unfinishedRun();
+
+    $page = Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->call('mountAction', AiGenerateAction::DISCARD_RUN_ACTION, ['runId' => $discarded->id])
+        ->callMountedAction()
+        ->assertNotified((string) filament_solaris_trans('review.notifications.discarded'))
+        ->assertActionMounted(resumeStepMounted())
+        ->assertMountedActionModalDontSeeHtml($discarded->id)
+        ->assertMountedActionModalSeeHtml($kept->id);
+
+    expect($discarded->refresh()->status)->toBe(BatchRunStatus::Discarded)
+        ->and($discarded->stagedRecords()->count())->toBe(0)
+        ->and($kept->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(SeedCategory::count())->toBe(0);
+});
+
+it('refuses to discard a run id crafted by the client', function () {
+    actAsReviewer();
+    unfinishedRun();
+    $foreign = unfinishedRun(['user_id' => '2']);
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->call('mountAction', AiGenerateAction::DISCARD_RUN_ACTION, ['runId' => $foreign->id])
+        ->callMountedAction();
+
+    expect($foreign->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and($foreign->stagedRecords()->count())->toBe(2);
+});
+
+it('starts a new run anyway: the form, then normal staging', function () {
+    actAsReviewer();
+    $old = unfinishedRun();
+    AiGenerateAction::fakeEach([stagedImportResponse()]);
+
+    $page = Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->callMountedAction()
+        ->assertActionMounted([TestAction::make('reviewImport')])
+        ->assertActionNotMounted(resumeStepMounted());
+
+    AiGenerateAction::assertNotCalled();
+
+    $page->fillForm(['tone' => 'formal'])->callMountedAction();
+
+    $new = SolarisBatchRun::query()->whereKeyNot($old->id)->sole();
+
+    $page->assertActionMounted(overlayMounted())
+        ->assertSet('mountedActions.1.arguments.runId', $new->id);
+
+    expect($new->status)->toBe(BatchRunStatus::Staged)
+        ->and($new->meta['userInput'])->toBe(['tone' => 'formal'])
+        ->and($old->refresh()->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('starts a new run anyway from an action without a form', function () {
+    actAsReviewer();
+    $old = unfinishedRun(['action_name' => 'reviewSeed']);
+    AiGenerateAction::fakeEach([[
+        'records' => [['_index' => 0, 'name' => 'Acme', 'description' => 'A'], ['_index' => 1, 'name' => 'Bolt', 'description' => 'B']],
+        'failed' => [],
+    ]]);
+
+    $page = Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewSeed')
+        ->assertActionMounted(resumeStepMounted('reviewSeed'))
+        ->callMountedAction();
+
+    $new = SolarisBatchRun::query()->whereKeyNot($old->id)->sole();
+
+    $page->assertActionMounted([TestAction::make('reviewSeed'), TestAction::make(AiGenerateAction::REVIEW_ACTION)])
+        ->assertSet('mountedActions.1.arguments.runId', $new->id);
+
+    relayReview($page, $new->id, 'commit')->assertSet('mountedActions', []);
+
+    expect(SeedCategory::query()->orderBy('name')->pluck('name')->all())->toBe(['Acme', 'Bolt']);
+});
+
+it('closes the action when the step is closed', function () {
+    actAsReviewer();
+    unfinishedRun();
+
+    $page = Livewire::test(ReviewGenerateComponent::class)->mountAction('reviewImport');
+
+    expect($page->instance()->getMountedAction()->getParentActionsToCancelOnClose())->toBeTrue();
+
+    $page->call('unmountAction', true)->assertSet('mountedActions', []);
 });

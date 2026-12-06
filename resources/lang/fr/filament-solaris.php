@@ -155,6 +155,25 @@ return [
             'commit_failed' => 'L\'écriture des lignes a échoué.',
             'discard_failed' => 'L\'abandon de la revue a échoué.',
         ],
+        'close' => [
+            'label' => 'Fermer',
+            'heading' => 'Cette revue n\'est pas terminée',
+            'description' => 'Lignes prêtes : :ready · Lignes en échec : :failed · Commentaires en brouillon non envoyés : :drafts. Gardez-la pour plus tard afin de la reprendre depuis cette action, ou abandonnez-la.',
+            'keep' => 'Garder pour plus tard',
+            'discard' => 'Abandonner la revue',
+            'back' => 'Retour à la revue',
+        ],
+        'unfinished' => [
+            'heading' => 'Revues non terminées',
+            'description' => 'Vous avez des revues de cette action qui ne sont pas encore terminées. Reprenez-en une, ou lancez une nouvelle exécution.',
+            'started' => 'Commencée :time',
+            'summary' => ':total lignes · :ready prêtes · :failed en échec',
+            'resume' => 'Reprendre',
+            'discard' => 'Abandonner',
+            'start_new' => 'Lancer quand même une nouvelle exécution',
+            'more' => '+:count de plus',
+            'none' => 'Plus aucune revue non terminée.',
+        ],
     ],
 
     'dictation' => [

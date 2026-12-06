@@ -155,6 +155,25 @@ return [
             'commit_failed' => 'Het wegschrijven van de rijen is mislukt.',
             'discard_failed' => 'Het verwerpen van de review is mislukt.',
         ],
+        'close' => [
+            'label' => 'Sluiten',
+            'heading' => 'Deze review is niet afgerond',
+            'description' => 'Klare rijen: :ready · Mislukte rijen: :failed · Niet-verstuurde conceptopmerkingen: :drafts. Bewaar ze voor later om ze vanuit deze actie te hervatten, of verwerp ze.',
+            'keep' => 'Bewaren voor later',
+            'discard' => 'Review verwerpen',
+            'back' => 'Terug naar de review',
+        ],
+        'unfinished' => [
+            'heading' => 'Onafgeronde reviews',
+            'description' => 'Je hebt reviews van deze actie die nog niet afgerond zijn. Hervat er een, of start een nieuwe run.',
+            'started' => 'Gestart :time',
+            'summary' => ':total rijen · :ready klaar · :failed mislukt',
+            'resume' => 'Hervatten',
+            'discard' => 'Verwerpen',
+            'start_new' => 'Toch een nieuwe run starten',
+            'more' => '+:count meer',
+            'none' => 'Geen onafgeronde reviews meer.',
+        ],
     ],
 
     'dictation' => [

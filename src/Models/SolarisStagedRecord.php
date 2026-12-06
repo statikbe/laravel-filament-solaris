@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
@@ -102,6 +103,19 @@ class SolarisStagedRecord extends Model
     public function clearDraftComment(): void
     {
         $this->update(['draft_comment' => null]);
+    }
+
+    /** Constrain a query to rows with a draft comment. */
+    public static function whereHasDraft(Builder $query): Builder
+    {
+        return $query->whereNotNull('draft_comment')->where('draft_comment', '!=', '');
+    }
+
+    /** Constrain a query to rows with a draft comment or a comment sent in an earlier turn. */
+    public static function whereCommented(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => static::whereHasDraft($q))
+            ->orWhereJsonLength('comments', '>', 0);
     }
 
     public function hasDraftComment(): bool

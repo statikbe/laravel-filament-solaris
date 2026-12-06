@@ -5,7 +5,10 @@ namespace Statikbe\FilamentSolaris\Actions;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
+use Filament\Support\Enums\Alignment;
+use Filament\Support\Enums\Size;
 use Filament\Support\Enums\Width;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -143,6 +146,27 @@ class AiGenerateAction extends SolarisAction
     /** The nested action that shows a ->withPreview() run's review overlay (spec 59). */
     public const REVIEW_ACTION = 'solarisReview';
 
+    /** The overlay's close button (nested in the overlay): asks first while the run is still Staged. */
+    public const CLOSE_REVIEW_ACTION = 'solarisCloseReview';
+
+    /** "Discard review" in the close confirmation (nested in the close action). */
+    public const DISCARD_ON_CLOSE_ACTION = 'solarisDiscardReview';
+
+    /** The step before a new run that lists the user's unfinished reviews of this action on this page. */
+    public const RESUME_ACTION = 'solarisUnfinishedReviews';
+
+    /** "Resume" on one run of the unfinished reviews step (nested in it, `runId` argument). */
+    public const RESUME_RUN_ACTION = 'solarisResumeReview';
+
+    /** "Discard" on one run of the unfinished reviews step (nested in it, `runId` argument). */
+    public const DISCARD_RUN_ACTION = 'solarisDiscardUnfinished';
+
+    /** Unfinished reviews listed in the step; the rest are counted. */
+    public const UNFINISHED_REVIEWS_SHOWN = 5;
+
+    /** Set on this action's arguments while the step is shown, so the action keeps its place under it. */
+    protected const RESUME_STEP_ARGUMENT = 'solarisResumeStep';
+
     protected bool $previewSlideOver = false;
 
     protected function setUp(): void
@@ -157,10 +181,43 @@ class AiGenerateAction extends SolarisAction
             $action->execute($data);
         });
 
-        // Registered only with ->withPreview(), so the review action cannot be mounted on another action.
+        // Registered only with ->withPreview(), so the review actions cannot be mounted on another action.
         $this->registerModalActions([
-            fn (AiGenerateAction $action): array => $action->shouldPreview() ? [$action->makeReviewAction()] : [],
+            fn (AiGenerateAction $action): array => $action->shouldPreview()
+                ? [$action->makeReviewAction(), $action->makeUnfinishedReviewsAction()]
+                : [],
         ]);
+    }
+
+    /**
+     * With ->withPreview(), a user who has unfinished reviews of this action on
+     * this page first gets the unfinished reviews step, mounted on top of this
+     * action before its form is shown (or before it stages, without a form).
+     *
+     * @param  array<string, mixed>  $parameters
+     */
+    public function mount(array $parameters): mixed
+    {
+        $result = parent::mount($parameters);
+
+        if ($this->shouldPreview() && $this->unfinishedReviews()->exists()) {
+            $livewire = $this->getLivewire();
+
+            // Keeps this action on the stack under the step, also when it has no form.
+            $livewire->mergeMountedActionArguments([self::RESUME_STEP_ARGUMENT => true]);
+            $livewire->mountAction(self::RESUME_ACTION);
+        }
+
+        return $result;
+    }
+
+    /**
+     * An action without a form has no modal and would run as soon as it is
+     * mounted: while the unfinished reviews step is shown, it waits under it.
+     */
+    public function hasModal(): ?bool
+    {
+        return ($this->getArguments()[self::RESUME_STEP_ARGUMENT] ?? false) === true ? true : parent::hasModal();
     }
 
     public function prompt(string|View|Closure $instruction): static
@@ -1173,16 +1230,7 @@ class AiGenerateAction extends SolarisAction
             throw self::previewWithQueuedException();
         }
 
-        // The overlay is bound to the run by an HMAC: without a key it could not be.
-        if (blank(config('app.key'))) {
-            throw new RuntimeException('AiGenerateAction ->withPreview() needs an application key (app.key) to bind the review overlay to its run.');
-        }
-
-        // Only the run's owner may review it: a run staged without a user could
-        // never be opened, refined, approved or discarded from the overlay.
-        if (auth()->user() === null) {
-            throw new RuntimeException('AiGenerateAction ->withPreview() needs a signed-in user: the review overlay only acts for the user the run is staged for.');
-        }
+        $this->ensureReviewable();
 
         try {
             $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageInline($this->reviewRunOptions($userInput));
@@ -1192,10 +1240,33 @@ class AiGenerateAction extends SolarisAction
             return;
         }
 
-        // Mounted on top of this action: the overlay is this action's nested modal
-        // action, so it is resolved through this action on every later request.
-        $runId = (string) $run->getKey();
+        $this->openReview((string) $run->getKey());
+    }
 
+    /**
+     * The overlay is bound to its run by an HMAC over the run, this action, the
+     * page and the user: without an app key or a signed-in user it could not be.
+     */
+    protected function ensureReviewable(): void
+    {
+        if (blank(config('app.key'))) {
+            throw new RuntimeException('AiGenerateAction ->withPreview() needs an application key (app.key) to bind the review overlay to its run.');
+        }
+
+        // Only the run's owner may review it: a run staged without a user could
+        // never be opened, refined, approved or discarded from the overlay.
+        if (auth()->user() === null) {
+            throw new RuntimeException('AiGenerateAction ->withPreview() needs a signed-in user: the review overlay only acts for the user the run is staged for.');
+        }
+    }
+
+    /**
+     * Mount the overlay for a run staged by this action on this page, on top of
+     * this action: it is this action's nested modal action, so it is resolved
+     * through this action on every later request.
+     */
+    protected function openReview(string $runId): void
+    {
         $this->getLivewire()->mountAction(self::REVIEW_ACTION, [
             'runId' => $runId,
             'reviewToken' => $this->reviewToken($runId),
@@ -1246,8 +1317,13 @@ class AiGenerateAction extends SolarisAction
             ->modalSubmitAction(false)
             ->modalCancelAction(false)
             // Only an explicit close (or approve / discard) ends the review, never a stray click or Escape.
+            // The close button is our own: it asks first while the run is still Staged.
+            ->modalCloseButton(false)
             ->closeModalByClickingAway(false)
             ->closeModalByEscaping(false)
+            ->extraModalFooterActions(fn (Action $action): array => [$this->makeCloseReviewAction($action)])
+            ->modalFooterActionsAlignment(Alignment::End)
+            ->stickyModalFooter()
             // Approve / discard close the overlay and this action under it; so does closing the overlay
             // (the run then stays Staged until it is pruned).
             ->cancelParentActions()
@@ -1273,26 +1349,40 @@ class AiGenerateAction extends SolarisAction
     protected function handleReviewRequest(Action $review, array $arguments): void
     {
         $operation = ReviewOperation::tryFrom((string) ($arguments['reviewOperation'] ?? ''));
-        $runId = $arguments['runId'] ?? null;
+        $message = $arguments['reviewMessage'] ?? null;
 
-        if ($operation === null || ! $this->ownsReview($arguments) || ($arguments['reviewRunId'] ?? null) !== $runId) {
+        if (
+            $operation === null
+            || ($arguments['reviewRunId'] ?? null) !== ($arguments['runId'] ?? null)
+            || ! $this->performReviewOperation($operation, $arguments, is_string($message) ? $message : null)
+            || $operation === ReviewOperation::Refine
+        ) {
             $review->halt();
+        }
+    }
 
-            return;
+    /**
+     * Perform a review operation on the overlay's run — only with a valid token
+     * for it, and only for a run this action staged on this page — then answer
+     * the review component. Returns whether the operation went through.
+     *
+     * @param  array<string, mixed>  $arguments  the overlay's `runId` + `reviewToken`
+     */
+    protected function performReviewOperation(ReviewOperation $operation, array $arguments, ?string $message = null): bool
+    {
+        if (! $this->ownsReview($arguments)) {
+            return false;
         }
 
         /** @var string $runId ownsReview() checked it */
+        $runId = $arguments['runId'];
         $run = SolarisBatchRun::query()->find($runId);
 
         // The run must have been staged by this action on this page: an action of the
         // same name elsewhere would write it through its own destination.
-        if ($run !== null && ($run->action_name !== $this->getName() || $run->page !== $this->getLivewire()::class)) {
-            $review->halt();
-
-            return;
+        if ($run !== null && ! $this->stagedHere($run)) {
+            return false;
         }
-
-        $message = $arguments['reviewMessage'] ?? null;
 
         $ok = $operation->handle(
             $runId,
@@ -1306,15 +1396,205 @@ class AiGenerateAction extends SolarisAction
 
                 return $this->makeReviewGenerator($userInput, $this->resolveOnePerCall($userInput), forStagedRun: true);
             },
-            is_string($message) ? $message : null,
+            $message,
             fn (SolarisBatchRun $run): Inline => $this->reviewRunOptions($this->stagedUserInput($run)),
         );
 
         $this->getLivewire()->dispatch(ReviewStagedRun::UPDATED, runId: $runId, operation: $operation->value, ok: $ok);
 
-        if (! $ok || $operation === ReviewOperation::Refine) {
-            $review->halt();
+        return $ok;
+    }
+
+    /** Whether the run was staged by this action on this page. */
+    protected function stagedHere(SolarisBatchRun $run): bool
+    {
+        return $run->action_name === $this->getName() && $run->page === $this->getLivewire()::class;
+    }
+
+    /**
+     * The overlay's run while it is still in review, or null — also for a
+     * forged token or a run staged elsewhere.
+     *
+     * @param  array<string, mixed>  $arguments  the overlay's `runId` + `reviewToken`
+     */
+    protected function stagedReviewRun(array $arguments): ?SolarisBatchRun
+    {
+        if (! $this->ownsReview($arguments)) {
+            return null;
         }
+
+        $run = SolarisBatchRun::query()->find($arguments['runId']);
+
+        return $run !== null && $run->status === BatchRunStatus::Staged && $this->stagedHere($run) ? $run : null;
+    }
+
+    /**
+     * The overlay's close button. While the run is Staged it asks first, with
+     * the run's counts: Keep for later (close; the run stays Staged), Discard
+     * review (as the Discard button) or Back to review (the modal's cancel).
+     * Once the run has left review it just closes.
+     */
+    protected function makeCloseReviewAction(Action $review): Action
+    {
+        return Action::make(self::CLOSE_REVIEW_ACTION)
+            ->label((string) filament_solaris_trans('review.close.label'))
+            ->color('gray')
+            ->modal(fn (): bool => $this->stagedReviewRun($review->getArguments()) !== null)
+            ->requiresConfirmation()
+            ->modalIcon(Heroicon::OutlinedExclamationTriangle)
+            ->modalIconColor('warning')
+            ->modalHeading((string) filament_solaris_trans('review.close.heading'))
+            ->modalDescription(function () use ($review): ?string {
+                $counts = $this->stagedReviewRun($review->getArguments())?->stagedRowCounts();
+
+                return $counts === null ? null : (string) filament_solaris_trans('review.close.description', [
+                    'ready' => $counts['ready'],
+                    'failed' => $counts['failed'],
+                    'drafts' => $counts['drafts'],
+                ]);
+            })
+            ->modalSubmitActionLabel((string) filament_solaris_trans('review.close.keep'))
+            ->modalCancelActionLabel((string) filament_solaris_trans('review.close.back'))
+            ->extraModalFooterActions([
+                Action::make(self::DISCARD_ON_CLOSE_ACTION)
+                    ->label((string) filament_solaris_trans('review.close.discard'))
+                    ->color('danger')
+                    ->cancelParentActions()
+                    ->action(function (Action $action) use ($review): void {
+                        if (! $this->performReviewOperation(ReviewOperation::Discard, $review->getArguments())) {
+                            $action->halt();
+                        }
+                    }),
+            ])
+            ->overlayParentActions()
+            // Keep for later (and closing a run no longer in review) closes the overlay and this action.
+            ->cancelParentActions()
+            ->action(fn () => null);
+    }
+
+    // ── Unfinished reviews (spec 59) ─────────────────────────────
+
+    /**
+     * The signed-in user's Staged runs of this action on this page, newest
+     * first — the only runs the unfinished reviews step lists, resumes or discards.
+     *
+     * @return Builder<SolarisBatchRun>
+     */
+    protected function unfinishedReviews(): Builder
+    {
+        $userId = auth()->id();
+
+        return SolarisBatchRun::query()
+            ->where('status', BatchRunStatus::Staged)
+            ->where('action_name', $this->getName())
+            ->where('page', $this->getLivewire()::class)
+            ->when($userId === null, fn (Builder $query) => $query->whereRaw('1 = 0'))
+            ->where('user_id', (string) $userId)
+            ->latest()
+            ->latest('id');
+    }
+
+    /** One unfinished review by a client-sent id, or null when it is not one of them. */
+    protected function findUnfinishedReview(mixed $runId): ?SolarisBatchRun
+    {
+        return is_string($runId) ? $this->unfinishedReviews()->whereKey($runId)->first() : null;
+    }
+
+    /**
+     * The step before a new run: the unfinished reviews with Resume and
+     * Discard, and Start a new run anyway (its submit). Closing it closes this
+     * action too.
+     */
+    protected function makeUnfinishedReviewsAction(): Action
+    {
+        return Action::make(self::RESUME_ACTION)
+            ->modalHeading((string) filament_solaris_trans('review.unfinished.heading'))
+            ->modalDescription((string) filament_solaris_trans('review.unfinished.description'))
+            ->modalIcon(Heroicon::OutlinedClock)
+            ->modalWidth(Width::TwoExtraLarge)
+            ->modalContent(function (Action $action): View {
+                $runs = $this->unfinishedReviews()->limit(self::UNFINISHED_REVIEWS_SHOWN)->get();
+
+                return view('filament-solaris::review.unfinished', [
+                    'runs' => $runs,
+                    'counts' => $runs->mapWithKeys(fn (SolarisBatchRun $run): array => [$run->id => $run->stagedRowCounts()])->all(),
+                    'more' => max(0, $this->unfinishedReviews()->count() - $runs->count()),
+                    'resumeAction' => $action->getModalAction(self::RESUME_RUN_ACTION),
+                    'discardAction' => $action->getModalAction(self::DISCARD_RUN_ACTION),
+                ]);
+            })
+            ->modalSubmitActionLabel((string) filament_solaris_trans('review.unfinished.start_new'))
+            ->cancelParentActionsOnClose()
+            ->registerModalActions([
+                Action::make(self::RESUME_RUN_ACTION)
+                    ->label((string) filament_solaris_trans('review.unfinished.resume'))
+                    ->icon(Heroicon::ArrowUturnRight)
+                    ->size(Size::Small)
+                    ->action(fn (array $arguments) => $this->resumeUnfinishedReview($arguments['runId'] ?? null)),
+                Action::make(self::DISCARD_RUN_ACTION)
+                    ->label((string) filament_solaris_trans('review.unfinished.discard'))
+                    ->icon(Heroicon::Trash)
+                    ->color('danger')
+                    ->size(Size::Small)
+                    ->requiresConfirmation()
+                    ->modalHeading((string) filament_solaris_trans('review.confirm.discard_heading'))
+                    ->modalDescription((string) filament_solaris_trans('review.confirm.discard_description'))
+                    ->action(fn (array $arguments) => $this->discardUnfinishedReview($arguments['runId'] ?? null)),
+            ])
+            ->action(fn () => $this->startNewRunAfterResumeStep());
+    }
+
+    /**
+     * Start a new run anyway: close the step; this action's form shows, or —
+     * without a form — this action runs (and stages) right away.
+     */
+    protected function startNewRunAfterResumeStep(): void
+    {
+        $livewire = $this->getLivewire();
+
+        $livewire->unmountAction(cancelParentActions: false);
+
+        if (! $livewire->mountedActionHasSchema()) {
+            $livewire->callMountedAction();
+        }
+    }
+
+    /**
+     * Resume: swap the step (and this button) for the overlay of that run —
+     * only one of the signed-in user's Staged runs of this action on this page;
+     * the overlay is bound like a fresh run's.
+     */
+    protected function resumeUnfinishedReview(mixed $runId): void
+    {
+        $run = $this->findUnfinishedReview($runId);
+
+        if ($run === null) {
+            Notification::make()->warning()->title((string) filament_solaris_trans('review.notifications.not_found'))->send();
+
+            return;
+        }
+
+        $this->ensureReviewable();
+
+        $livewire = $this->getLivewire();
+        $livewire->unmountAction(cancelParentActions: false); // this button
+        $livewire->unmountAction(cancelParentActions: false); // the step
+
+        $this->openReview((string) $run->getKey());
+    }
+
+    /** Discard one of the listed runs, as the overlay's Discard does; the step stays open. */
+    protected function discardUnfinishedReview(mixed $runId): void
+    {
+        $run = $this->findUnfinishedReview($runId);
+
+        if ($run === null) {
+            Notification::make()->warning()->title((string) filament_solaris_trans('review.notifications.not_found'))->send();
+
+            return;
+        }
+
+        ReviewOperation::Discard->handle((string) $run->getKey(), fn (): AiGenerator => AiGenerator::make());
     }
 
     /**

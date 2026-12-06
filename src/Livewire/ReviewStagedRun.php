@@ -145,27 +145,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     #[Unexposed]
     public function counts(): array
     {
-        return $this->loadedCounts ??= $this->countRows();
-    }
-
-    /** @return array{ready: int, failed: int, excluded: int, commented: int, drafts: int} */
-    protected function countRows(): array
-    {
-        $byStatus = $this->rows()->toBase()
-            ->selectRaw('status, count(*) as aggregate')
-            ->groupBy('status')
-            ->pluck('aggregate', 'status');
-
-        return [
-            'ready' => (int) ($byStatus[StagedRecordStatus::Ready->value] ?? 0),
-            'failed' => (int) ($byStatus[StagedRecordStatus::Failed->value] ?? 0),
-            'excluded' => (int) ($byStatus[StagedRecordStatus::Excluded->value] ?? 0),
-            'commented' => $this->rows()->where(fn (Builder $q) => $this->whereCommented($q))->count(),
-            'drafts' => $this->rows()
-                ->where('status', '!=', StagedRecordStatus::Excluded)
-                ->where(fn (Builder $q) => $this->whereHasDraft($q))
-                ->count(),
-        ];
+        return $this->loadedCounts ??= $this->run()->stagedRowCounts();
     }
 
     /** @return list<string> */
@@ -226,7 +206,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                         'ready' => $query->where('status', StagedRecordStatus::Ready),
                         'failed' => $query->where('status', StagedRecordStatus::Failed),
                         'excluded' => $query->where('status', StagedRecordStatus::Excluded),
-                        'commented' => $query->where(fn (Builder $q) => $this->whereCommented($q)),
+                        'commented' => $query->where(fn (Builder $q) => SolarisStagedRecord::whereCommented($q)),
                         default => $query,
                     }),
             ])
@@ -475,18 +455,6 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $term = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($search)).'%';
 
         return $query->whereRaw("lower({$path}) like ? escape '!'", [$term]);
-    }
-
-    protected function whereHasDraft(Builder $query): Builder
-    {
-        return $query->whereNotNull('draft_comment')->where('draft_comment', '!=', '');
-    }
-
-    /** A draft comment or a comment sent in an earlier turn. */
-    protected function whereCommented(Builder $query): Builder
-    {
-        return $query->where(fn (Builder $q) => $this->whereHasDraft($q))
-            ->orWhereJsonLength('comments', '>', 0);
     }
 
     protected function reviewRowAction(): Action

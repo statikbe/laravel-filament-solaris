@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -112,6 +113,31 @@ class SolarisBatchRun extends Model
     public function stagedRecords(): HasMany
     {
         return $this->hasMany(SolarisStagedRecord::class, 'batch_run_id');
+    }
+
+    /**
+     * Staged rows per status, rows with a comment (draft or sent), and rows
+     * whose draft the next refine turn sends (excluded rows are not sent).
+     *
+     * @return array{ready: int, failed: int, excluded: int, commented: int, drafts: int}
+     */
+    public function stagedRowCounts(): array
+    {
+        $byStatus = $this->stagedRecords()->toBase()
+            ->selectRaw('status, count(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        return [
+            'ready' => (int) ($byStatus[StagedRecordStatus::Ready->value] ?? 0),
+            'failed' => (int) ($byStatus[StagedRecordStatus::Failed->value] ?? 0),
+            'excluded' => (int) ($byStatus[StagedRecordStatus::Excluded->value] ?? 0),
+            'commented' => $this->stagedRecords()->where(fn ($q) => SolarisStagedRecord::whereCommented($q))->count(),
+            'drafts' => $this->stagedRecords()
+                ->where('status', '!=', StagedRecordStatus::Excluded)
+                ->where(fn ($q) => SolarisStagedRecord::whereHasDraft($q))
+                ->count(),
+        ];
     }
 
     /** @return HasMany<SolarisBatchProblem, $this> */

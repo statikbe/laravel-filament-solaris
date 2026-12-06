@@ -159,6 +159,25 @@ return [
             'commit_failed' => 'Writing the rows failed.',
             'discard_failed' => 'Discarding the review failed.',
         ],
+        'close' => [
+            'label' => 'Close',
+            'heading' => 'This review isn\'t finished',
+            'description' => 'Ready rows: :ready · Failed rows: :failed · Unsent draft comments: :drafts. Keep it for later to resume it from this action, or discard it.',
+            'keep' => 'Keep for later',
+            'discard' => 'Discard review',
+            'back' => 'Back to review',
+        ],
+        'unfinished' => [
+            'heading' => 'Unfinished reviews',
+            'description' => 'You have reviews from this action that are not finished yet. Resume one, or start a new run.',
+            'started' => 'Started :time',
+            'summary' => ':total rows · :ready ready · :failed failed',
+            'resume' => 'Resume',
+            'discard' => 'Discard',
+            'start_new' => 'Start a new run anyway',
+            'more' => '+:count more',
+            'none' => 'No unfinished reviews left.',
+        ],
     ],
 
     'dictation' => [
