@@ -661,11 +661,7 @@ class AiGenerator
      */
     public function refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): SolarisBatchRun
     {
-        $run->ensureActingUser($this->hasUser ? $this->user : auth()->user());
-
-        if ($run->status !== BatchRunStatus::Staged) {
-            throw StagedRunException::notStaged($run);
-        }
+        $this->ensureStagedFor($run);
 
         $this->validateRun(queued: false, options: $options);
 
@@ -691,7 +687,7 @@ class AiGenerator
             BatchPromptBuilder::ROW_KEY,
         );
 
-        $columns = array_map('strval', array_keys($propertiesResolver(new JsonSchemaTypeFactory)));
+        $columns = $this->schemaColumns($propertiesResolver);
         $required = $this->requiredColumns($propertiesResolver);
         $userInput = $this->resolveUserInput() ?: ($run->meta['userInput'] ?? []);
         // The run's owner (the acting user, checked above); none for a run staged without a user.
@@ -703,7 +699,7 @@ class AiGenerator
             $records = $chunk->map(StagedRowRefinement::payload(...))->values()->all();
             $contextRows = $this->sourceRows() === null
                 ? null
-                : $chunk->map(fn (SolarisStagedRecord $row): array => StagedRowRefinement::input($row) ?? [])->values()->all();
+                : $chunk->map(fn (SolarisStagedRecord $row): array => $row->source ?? [])->values()->all();
 
             $instruction = BatchPromptBuilder::refineInstruction($this->prompt, $contextRows, $userInput);
             $prompt = BatchPromptBuilder::refineTurn($message, $records);
@@ -771,11 +767,7 @@ class AiGenerator
      */
     public function commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary
     {
-        $run->ensureActingUser($this->hasUser ? $this->user : auth()->user());
-
-        if ($run->status !== BatchRunStatus::Staged) {
-            throw StagedRunException::notStaged($run);
-        }
+        $this->ensureStagedFor($run);
 
         if ($this->destination === null) {
             throw new InvalidArgumentException('AiGenerator: ->commit() needs the ->resultsTo(…) destination the run was staged with.');
@@ -840,15 +832,23 @@ class AiGenerator
      */
     public function discard(SolarisBatchRun $run): void
     {
+        $this->ensureStagedFor($run);
+
+        $this->claimStagedRun($run, ['status' => BatchRunStatus::Discarded, 'finished_at' => now()]);
+
+        $run->stagedRecords()->delete();
+    }
+
+    /**
+     * @throws StagedRunException when the acting user is not the run's user, or the run is not Staged
+     */
+    protected function ensureStagedFor(SolarisBatchRun $run): void
+    {
         $run->ensureActingUser($this->hasUser ? $this->user : auth()->user());
 
         if ($run->status !== BatchRunStatus::Staged) {
             throw StagedRunException::notStaged($run);
         }
-
-        $this->claimStagedRun($run, ['status' => BatchRunStatus::Discarded, 'finished_at' => now()]);
-
-        $run->stagedRecords()->delete();
     }
 
     /**
@@ -1013,6 +1013,15 @@ class AiGenerator
     }
 
     /**
+     * @param  Closure(JsonSchemaTypeFactory): array<string, Type>  $propertiesResolver
+     * @return array<int, string>
+     */
+    protected function schemaColumns(Closure $propertiesResolver): array
+    {
+        return array_map('strval', array_keys($propertiesResolver(new JsonSchemaTypeFactory)));
+    }
+
+    /**
      * The response schema's required fields (non-nullable model columns, or what
      * a ->schema() closure marks required).
      *
@@ -1139,7 +1148,7 @@ class AiGenerator
         }
 
         return [
-            'columns' => $schemaResolver === null ? [] : array_map('strval', array_keys($schemaResolver(new JsonSchemaTypeFactory))),
+            'columns' => $schemaResolver === null ? [] : $this->schemaColumns($schemaResolver),
             'source_types' => array_map('strval', array_keys($types)),
         ];
     }

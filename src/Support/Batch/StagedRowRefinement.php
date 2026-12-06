@@ -51,10 +51,8 @@ final class StagedRowRefinement
     {
         $payload = [BatchPromptBuilder::ROW_KEY => $row->id];
 
-        $input = self::input($row);
-
-        if ($input !== null && $input !== []) {
-            $payload[BatchPromptBuilder::INPUT_KEY] = $input;
+        if ($row->source !== null && $row->source !== []) {
+            $payload[BatchPromptBuilder::INPUT_KEY] = $row->source;
         }
 
         $payload = [...$payload, ...($row->proposed ?? [])];
@@ -66,17 +64,6 @@ final class StagedRowRefinement
         $payload[BatchPromptBuilder::COMMENT_KEY] = $row->draft_comment;
 
         return $payload;
-    }
-
-    /**
-     * The row's input as the prompt showed it (a model row's identity lives in
-     * its own columns, never in `source`); null on a from-scratch row.
-     *
-     * @return array<string, mixed>|null
-     */
-    public static function input(SolarisStagedRecord $row): ?array
-    {
-        return $row->source;
     }
 
     /**
