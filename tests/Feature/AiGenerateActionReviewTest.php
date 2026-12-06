@@ -15,6 +15,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\OtherReviewGenerateComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\OwnedReviewGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewRowGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -978,4 +979,71 @@ it('keeps a header action\'s runs unbound to any record', function () {
         ->mountAction('reviewImport')
         ->assertActionMounted(resumeStepMounted())
         ->assertMountedActionModalSeeHtml($run->id);
+});
+
+it('binds a header action\'s review to the owner record of a relation-manager-like page', function () {
+    OwnedReviewGenerateComponent::$handled = [];
+    actAsReviewer();
+    $alpha = SeedCategory::query()->create(['name' => 'Alpha']);
+    $beta = SeedCategory::query()->create(['name' => 'Beta']);
+    $owned = [TestAction::make('reviewOwned'), TestAction::make(AiGenerateAction::REVIEW_ACTION)];
+
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'Alpha child', 'description' => 'A']], 'failed' => []]]);
+    $staged = Livewire::test(OwnedReviewGenerateComponent::class, ['ownerId' => $alpha->id])
+        ->callAction('reviewOwned')
+        ->assertActionMounted($owned);
+    $run = SolarisBatchRun::sole();
+    $alphaArguments = $staged->get('mountedActions.1.arguments');
+
+    // Under Beta: no step — the form-less action stages its own run straight away.
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'Beta child', 'description' => 'B']], 'failed' => []]]);
+    $onBeta = Livewire::test(OwnedReviewGenerateComponent::class, ['ownerId' => $beta->id])
+        ->callAction('reviewOwned')
+        ->assertActionNotMounted([TestAction::make('reviewOwned'), TestAction::make(AiGenerateAction::RESUME_ACTION)]);
+    $betaRun = SolarisBatchRun::query()->whereKeyNot($run->id)->sole();
+    $onBeta->assertSet('mountedActions.1.arguments.runId', $betaRun->id);
+
+    // A crafted resume of Alpha's run under Beta is refused…
+    $crafted = Livewire::test(OwnedReviewGenerateComponent::class, ['ownerId' => $beta->id])
+        ->set('mountedActions', [
+            ['name' => 'reviewOwned', 'arguments' => ['solarisResumeStep' => true], 'context' => [], 'data' => []],
+            ['name' => AiGenerateAction::RESUME_ACTION, 'arguments' => [], 'context' => []],
+        ])
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertSet('mountedActions.1.name', AiGenerateAction::RESUME_ACTION);
+
+    expect(collect($crafted->get('mountedActions'))->pluck('arguments.reviewToken')->filter()->all())->toBe([]);
+
+    // …Alpha's token does not mount under Beta, and cannot approve through a hand-set stack.
+    Livewire::test(OwnedReviewGenerateComponent::class, ['ownerId' => $beta->id])
+        ->set('mountedActions', [['name' => 'reviewOwned', 'arguments' => [], 'context' => [], 'data' => []]])
+        ->call('mountAction', AiGenerateAction::REVIEW_ACTION, $alphaArguments)
+        ->assertActionNotMounted($owned);
+
+    $forged = Livewire::test(OwnedReviewGenerateComponent::class, ['ownerId' => $beta->id])
+        ->set('mountedActions', [
+            ['name' => 'reviewOwned', 'arguments' => [], 'context' => [], 'data' => []],
+            ['name' => AiGenerateAction::REVIEW_ACTION, 'arguments' => $alphaArguments, 'context' => []],
+        ]);
+
+    relayReview($forged, $run->id, 'commit')->assertNotDispatched(ReviewStagedRun::UPDATED);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(OwnedReviewGenerateComponent::$handled)->toBe([]);
+
+    // Under Alpha it is listed (Beta's is not), resumed and approved.
+    $onAlpha = Livewire::test(OwnedReviewGenerateComponent::class, ['ownerId' => $alpha->id])
+        ->mountAction('reviewOwned')
+        ->assertActionMounted([TestAction::make('reviewOwned'), TestAction::make(AiGenerateAction::RESUME_ACTION)])
+        ->assertMountedActionModalSeeHtml($run->id)
+        ->assertMountedActionModalDontSeeHtml($betaRun->id)
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertActionMounted($owned);
+
+    relayReview($onAlpha, $run->id, 'commit')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'commit', ok: true);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Completed)
+        ->and(OwnedReviewGenerateComponent::$handled)->toHaveCount(1)
+        ->and(OwnedReviewGenerateComponent::$handled[0]->output['name'])->toBe('Alpha child');
 });

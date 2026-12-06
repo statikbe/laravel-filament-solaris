@@ -1654,20 +1654,33 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * The record this action is mounted on (a per-row table action, a record
-     * page), as `morph class|key`, or null for an action without a record. A
-     * review is bound to it: a run staged on one row's record is never listed,
-     * resumed or acted on from another row.
+     * The page's owner record (a relation manager's `getOwnerRecord()`) and the
+     * record this action is mounted on (a per-row table action, a record page),
+     * each as `morph class|key`, or null when there is neither. A review is
+     * bound to them: a run staged under one owner or on one row's record is
+     * never listed, resumed or acted on under another.
      */
     protected function reviewRecordIdentity(): ?string
     {
-        $record = $this->getRecord();
+        $livewire = $this->getLivewire();
 
-        return match (true) {
-            $record instanceof Model => $record->getMorphClass().'|'.$record->getKey(),
-            is_array($record) => 'array|'.hash('sha256', (string) json_encode($record)),
-            default => null,
-        };
+        // A relation manager (or any page mounted per owner record) shares its class across owners.
+        $owner = method_exists($livewire, 'getOwnerRecord') ? $livewire->getOwnerRecord() : null;
+
+        $parts = array_filter([
+            $owner === null ? null : 'owner:'.self::recordIdentity($owner),
+            ($record = $this->getRecord()) === null ? null : 'record:'.self::recordIdentity($record),
+        ]);
+
+        return $parts === [] ? null : implode('/', $parts);
+    }
+
+    /** `morph class|key` for a model, a hash of its content for an array record. */
+    protected static function recordIdentity(mixed $record): string
+    {
+        return $record instanceof Model
+            ? $record->getMorphClass().'|'.$record->getKey()
+            : 'array|'.hash('sha256', (string) json_encode($record));
     }
 
     /**
