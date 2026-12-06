@@ -132,6 +132,39 @@ final class InlineRunner
     }
 
     /**
+     * Commit a staged run (spec 59): write its already generated chunks through
+     * the terminal ({@see BatchProcessor::writeReconciled()}) into the same sinks
+     * and lifecycle as {@see run()} — counters, problems, collected results,
+     * completion, failure manifest, completion message and handlers. No AI call.
+     *
+     * @param  iterable<int, array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4?: array<int, File>}>, 1: array<int, FailedRecord>}>  $chunks  per chunk: [rows to write, rows already failed]
+     * @param  array<int, class-string>  $completionHandlers
+     * @param  array<string, mixed>  $userInput
+     * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
+     */
+    public function runStaged(
+        string $actionName,
+        iterable $chunks,
+        RowTerminal $terminal,
+        SolarisBatchRun $run,
+        array $completionHandlers,
+        array $userInput,
+        string|Closure|null $completionMessage = null,
+    ): BatchSummary {
+        [$collector, $sink] = $this->sinks($run);
+
+        // writeReconciled() never calls the response closure; it is only required by the constructor.
+        $unused = static fn (): never => throw new LogicException('InlineRunner::runStaged() makes no AI call.');
+        $processor = new BatchProcessor('_index', $unused, $terminal, $sink);
+
+        foreach ($chunks as [$rows, $failures]) {
+            $sink->record($processor->writeReconciled($rows, $failures));
+        }
+
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
+    }
+
+    /**
      * The in-memory collector the summary is read from, and the sink outcomes are
      * recorded into (the collector, plus a DatabaseBatchSink for a tracked run).
      *

@@ -129,6 +129,21 @@ final class StagingWriter implements BatchSink, RowTerminal
     }
 
     /**
+     * The model a stored `source` stands for — [morph class, key] — or null for
+     * an array or from-scratch row ({@see describeSource()}).
+     *
+     * @param  array<string, mixed>|null  $source
+     * @return array{0: string, 1: int|string}|null
+     */
+    public static function sourceIdentity(?array $source): ?array
+    {
+        $class = $source['_model'] ?? null;
+        $key = $source['_key'] ?? null;
+
+        return is_string($class) && (is_int($key) || is_string($key)) ? [$class, $key] : null;
+    }
+
+    /**
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>|null  $proposed
      */

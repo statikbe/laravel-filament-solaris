@@ -3,10 +3,12 @@
 namespace Statikbe\FilamentSolaris\Generation;
 
 use Closure;
+use Generator;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Str;
@@ -37,6 +39,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
@@ -737,6 +740,215 @@ class AiGenerator
     }
 
     /**
+     * Approve a staged run (spec 59): write every `ready`, non-excluded staged row
+     * through this generator's destination — {@see RecordWriter} for Create /
+     * Update, {@see HandlerTerminal} for Handle (per row or bulk) — inline, as a
+     * normal inline run would: write hooks, handler retries, collected results,
+     * counters, problems, completion message, completion handlers and the
+     * notification. Rows still `failed` are reported as failures with their
+     * stored reason; excluded rows are skipped and are not failures. No AI call
+     * is made and the staged values are written as stored (they were sanitized
+     * when staged or refined). The staged rows are deleted afterwards and the
+     * run ends `Completed` (`Failed` when the commit throws).
+     *
+     * Call it on a generator configured like the one that staged the run. A
+     * model source row is re-fetched by its stored class and key (a row whose
+     * model is gone fails); a one-call-per-row Handle run resolves its per-row
+     * files again. Rows go in chunks of the staging call size, so a bulk
+     * handler gets the chunks it would have got; each row keeps its staged
+     * position as its run-wide index (a handler's RowResult index / key, a
+     * collected result's index). `$options` brings the completion handlers,
+     * failure report and completion message; without it the run's stored
+     * completion handlers apply.
+     *
+     * @throws StagedRunException when the acting user is not the run's user, or the run is not (or no longer) Staged
+     */
+    public function commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary
+    {
+        $run->ensureActingUser($this->hasUser ? $this->user : auth()->user());
+
+        if ($run->status !== BatchRunStatus::Staged) {
+            throw StagedRunException::notStaged($run);
+        }
+
+        if ($this->destination === null) {
+            throw new InvalidArgumentException('AiGenerator: ->commit() needs the ->resultsTo(…) destination the run was staged with.');
+        }
+
+        $this->validateRun(queued: false, options: $options);
+
+        $staged = $run->stagedRecords()
+            ->where('status', '!=', StagedRecordStatus::Excluded)
+            ->orderBy('position')
+            ->get();
+
+        $meta = $run->meta ?? [];
+        if ($options !== null) {
+            $meta['completionHandlers'] = $options->getCompletionHandlers();
+            $meta['attach_failure_report'] = $options->attachesFailureReport();
+        }
+
+        $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'total' => $staged->count(), 'meta' => $meta]);
+
+        $this->runOptions = $options;
+
+        try {
+            $summary = (new InlineRunner)->runStaged(
+                actionName: $this->sourceName,
+                chunks: (function () use ($staged): Generator {
+                    foreach ($staged->chunk($this->refineChunkSize()) as $chunk) {
+                        yield $this->stagedChunk($chunk->values()->all());
+                    }
+                })(),
+                terminal: $this->buildTerminal($run, sanitize: false),
+                run: $run,
+                completionHandlers: $options?->getCompletionHandlers() ?? ($meta['completionHandlers'] ?? []),
+                userInput: $this->resolveUserInput() ?: ($meta['userInput'] ?? []),
+                completionMessage: $options?->getCompletionMessage(),
+            );
+        } catch (Throwable $e) {
+            $run->markCompleted(BatchRunStatus::Failed);
+
+            throw $e;
+        }
+
+        $run->stagedRecords()->delete();
+
+        return $summary;
+    }
+
+    /**
+     * Discard a staged run (spec 59): nothing is written, the staged rows are
+     * deleted and the run ends `Discarded` with `finished_at` set (so it is
+     * pruned with the other finished runs).
+     *
+     * @throws StagedRunException when the acting user is not the run's user, or the run is not (or no longer) Staged
+     */
+    public function discard(SolarisBatchRun $run): void
+    {
+        $run->ensureActingUser($this->hasUser ? $this->user : auth()->user());
+
+        if ($run->status !== BatchRunStatus::Staged) {
+            throw StagedRunException::notStaged($run);
+        }
+
+        $this->claimStagedRun($run, ['status' => BatchRunStatus::Discarded, 'finished_at' => now()]);
+
+        $run->stagedRecords()->delete();
+    }
+
+    /**
+     * Move a run out of `Staged` only if it still is — one conditional update,
+     * so a second approve / discard (another tab, a double click) is refused
+     * instead of writing the rows twice.
+     *
+     * @param  array<string, mixed>  $attributes
+     *
+     * @throws StagedRunException
+     */
+    protected function claimStagedRun(SolarisBatchRun $run, array $attributes): void
+    {
+        $run->fill($attributes);
+        $claimed = SolarisBatchRun::query()
+            ->whereKey($run->getKey())
+            ->where('status', BatchRunStatus::Staged)
+            ->update([...$run->getDirty(), 'updated_at' => now()]);
+
+        $run->refresh();
+
+        if ($claimed === 0) {
+            throw StagedRunException::notStaged($run);
+        }
+    }
+
+    /**
+     * One commit chunk: the rows to write — [identifier, input, staged values,
+     * position, row files] — and the rows that fail (still `failed` when staged,
+     * a source model that no longer exists, per-row files that fail to resolve).
+     * The identifier is the model key on an Update run (as a live update run
+     * has it), the staged position otherwise.
+     *
+     * @param  array<int, SolarisStagedRecord>  $chunk
+     * @return array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4: array<int, File>}>, 1: array<int, FailedRecord>}
+     */
+    protected function stagedChunk(array $chunk): array
+    {
+        $models = $this->refetchStagedSources($chunk);
+        $resolver = $this->destination instanceof Handle && $this->inputRows instanceof PerRowSource
+            ? $this->inputRows->getAttachmentsResolver()
+            : null;
+
+        $rows = [];
+        $failures = [];
+
+        foreach ($chunk as $staged) {
+            $source = $staged->source;
+            $identity = StagingWriter::sourceIdentity($source);
+            $input = $identity === null ? $source : ($models[$identity[0]][(string) $identity[1]] ?? null);
+            $identifier = $this->destination instanceof Update ? ($identity[1] ?? $staged->position) : $staged->position;
+
+            if ($staged->status === StagedRecordStatus::Failed) {
+                $failures[] = new FailedRecord($identifier, (string) $staged->reason, $input ?? $source);
+
+                continue;
+            }
+
+            if ($identity !== null && $input === null) {
+                $failures[] = new FailedRecord($identifier, 'source record no longer exists: '.$identity[0].' '.json_encode($identity[1]), $source);
+
+                continue;
+            }
+
+            try {
+                $files = $resolver === null || $input === null ? [] : $this->normalizeRowFiles($resolver($input));
+            } catch (Throwable $e) {
+                $failures[] = new FailedRecord($identifier, 'attachments error: '.$e->getMessage(), $input);
+
+                continue;
+            }
+
+            $rows[] = [$identifier, $input, $staged->proposed ?? [], $staged->position, $files];
+        }
+
+        return [$rows, $failures];
+    }
+
+    /**
+     * The chunk's model source rows, fresh from the database — one query per
+     * class, each row by the class it was staged with (a morph alias resolved
+     * through the morph map) — as [stored class => [key => model]].
+     *
+     * @param  array<int, SolarisStagedRecord>  $chunk
+     * @return array<string, array<string, Model>>
+     */
+    protected function refetchStagedSources(array $chunk): array
+    {
+        $keysByClass = [];
+        foreach ($chunk as $staged) {
+            $identity = StagingWriter::sourceIdentity($staged->source);
+
+            if ($identity !== null) {
+                $keysByClass[$identity[0]][] = $identity[1];
+            }
+        }
+
+        $models = [];
+        foreach ($keysByClass as $alias => $keys) {
+            $class = Relation::getMorphedModel($alias) ?? $alias;
+
+            if (! is_subclass_of($class, Model::class)) {
+                continue;
+            }
+
+            foreach ((new $class)->newQuery()->whereKey($keys)->get() as $model) {
+                $models[$alias][(string) $model->getKey()] = $model;
+            }
+        }
+
+        return $models;
+    }
+
+    /**
      * The response schema's required fields (non-nullable model columns, or what
      * a ->schema() closure marks required).
      *
@@ -1281,9 +1493,10 @@ class AiGenerator
      * collected result's key — use its id; an untracked run keys rows on one
      * UUID per run.
      */
-    protected function buildTerminal(?SolarisBatchRun $run): RowTerminal
+    protected function buildTerminal(?SolarisBatchRun $run, bool $sanitize = true): RowTerminal
     {
         $keyPrefix = $run->id ?? (string) Str::uuid();
+        $sanitizers = $sanitize ? $this->resolveSanitizers() : null;
 
         if ($this->destination instanceof Handle) {
             return new HandlerTerminal(
@@ -1291,11 +1504,11 @@ class AiGenerator
                 $keyPrefix,
                 $run?->id,
                 $this->resolveUserInput(),
-                $this->resolveSanitizers(),
+                $sanitizers,
             );
         }
 
-        return $this->buildRecordWriter($keyPrefix);
+        return $this->buildRecordWriter($keyPrefix, $sanitizers);
     }
 
     /**
@@ -1304,12 +1517,12 @@ class AiGenerator
      *
      * @param  string  $resultKeyPrefix  prefix of a collected result's key: the run id, or a per-run UUID
      */
-    protected function buildRecordWriter(string $resultKeyPrefix = ''): RecordWriter
+    protected function buildRecordWriter(string $resultKeyPrefix = '', ?SanitizerExecutor $sanitizers = null): RecordWriter
     {
         return new RecordWriter(
             $this->modelClass,
             $this->writeTerminal(),
-            $this->resolveSanitizers(),
+            $sanitizers,
             $this->writeDestination()?->getAfterWritten(),
             $this->writeDestination()?->getAfterChunkWritten(),
             $this->writeDestination()?->collectsResults() ?? false,

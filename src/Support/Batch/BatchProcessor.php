@@ -216,6 +216,26 @@ final class BatchProcessor
     }
 
     /**
+     * Write rows that were reconciled earlier — a committed staged run (spec 59)
+     * — through the terminal as one chunk, with the same hooks, commit, result
+     * collection and failure capture as a live chunk. Each row carries its
+     * identifier and run-wide position as decided by the caller; `$failures`
+     * (rows that failed before this write) are carried into the outcome.
+     *
+     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4?: array<int, File>}>  $rows  [identifier, input, attrs, run-wide position, row files]
+     * @param  array<int, FailedRecord>  $failures
+     */
+    public function writeReconciled(array $rows, array $failures = []): BatchOutcome
+    {
+        [$succeeded, $writeFailures, $hookErrors, $results] = $this->writeRows(array_map(
+            static fn (array $row): array => [$row[0], $row[1], $row[2], $row[1], $row[3], $row[4] ?? []],
+            $rows,
+        ));
+
+        return new BatchOutcome($succeeded, [...$failures, ...$writeFailures], [], $hookErrors, $results);
+    }
+
+    /**
      * Write each row through the terminal, collect what it produced, and run the
      * follow-ups: afterRow() after each successful write, then — when at least
      * one row was written — commitChunk() and afterChunk() once with every
