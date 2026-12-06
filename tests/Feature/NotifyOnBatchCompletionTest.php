@@ -12,7 +12,7 @@ use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnBatchCompletion;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
 
 beforeEach(function () {
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $m = include $file;
         $m->down();
         $m->up();
@@ -35,7 +35,7 @@ beforeEach(function () {
 afterEach(function () {
     Schema::dropIfExists('notifications');
     Schema::dropIfExists('users');
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

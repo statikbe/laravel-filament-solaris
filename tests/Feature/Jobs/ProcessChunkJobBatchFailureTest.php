@@ -16,7 +16,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 beforeEach(function () {
     AiGeneratorFake::reset();
     RecordingHandler::$received = [];
-    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -41,7 +41,7 @@ beforeEach(function () {
 afterEach(function () {
     AiGeneratorFake::reset();
     Schema::dropIfExists('seed_categories');
-    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

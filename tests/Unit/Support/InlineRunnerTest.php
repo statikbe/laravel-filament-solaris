@@ -107,7 +107,7 @@ it('runs the completion handlers with the summary', function () {
 });
 
 it('marks a tracked run completed and fires SolarisBatchCompleted', function () {
-    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -126,7 +126,7 @@ it('marks a tracked run completed and fires SolarisBatchCompleted', function () 
         ->and($summary->runId)->toBe($run->id);
     Event::assertDispatched(SolarisBatchCompleted::class);
 
-    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

@@ -31,7 +31,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\ProbeGenerateAction;
 // (spec 58), captured here from inside laravel/ai's own fakes.
 
 beforeEach(function () {
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -47,7 +47,7 @@ beforeEach(function () {
 
 afterEach(function () {
     Schema::dropIfExists('seed_categories');
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

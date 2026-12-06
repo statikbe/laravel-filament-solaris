@@ -24,7 +24,7 @@ afterEach(function () {
     AiGenerateActionFake::reset();
     GenerateFormComponent::$handled = [];
     Schema::dropIfExists('seed_categories');
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });
@@ -70,7 +70,7 @@ it('injects output, source, attachments and userInput', function () {
 
 it('runs a class handler queued', function () {
     // A queued run is always tracked and dispatched as a Bus batch.
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();

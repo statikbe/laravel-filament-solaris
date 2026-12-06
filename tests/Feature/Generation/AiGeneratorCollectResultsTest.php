@@ -26,7 +26,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\UuidSubject;
 
 beforeEach(function () {
-    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -54,7 +54,7 @@ beforeEach(function () {
 afterEach(function () {
     Schema::dropIfExists('seed_categories');
     Schema::dropIfExists('uuid_subjects');
-    foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

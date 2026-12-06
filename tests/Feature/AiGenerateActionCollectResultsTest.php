@@ -20,7 +20,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\ValueRowHandler;
 beforeEach(function () {
     AiGenerateActionFake::reset();
     RecordingHandler::$received = [];
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -47,7 +47,7 @@ afterEach(function () {
     RecordingHandler::$received = [];
     CollectResultsFormComponent::$configure = null;
     Schema::dropIfExists('seed_categories');
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

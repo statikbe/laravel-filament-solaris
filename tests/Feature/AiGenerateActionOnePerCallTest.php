@@ -30,7 +30,7 @@ afterEach(function () {
     AiGenerateActionFake::reset();
     GenerateFormComponent::$handled = [];
     Schema::dropIfExists('seed_categories');
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });
@@ -64,7 +64,7 @@ it('runs the invoice scenario inline with a closure handler', function () {
 });
 
 it('runs the invoice scenario queued with a class handler', function () {
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -183,7 +183,7 @@ it('propagates a prompt that throws on the fake per-row path', function () {
 
 describe('queued notifications', function () {
     beforeEach(function () {
-        foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+        foreach (solarisMigrationFiles() as $file) {
             $migration = include $file;
             $migration->down();
             $migration->up();

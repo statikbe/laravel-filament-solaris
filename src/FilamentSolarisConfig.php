@@ -257,6 +257,11 @@ class FilamentSolarisConfig
         return (string) $this->resolveConfig('batch_tracking.database.tables.results', 'solaris_batch_results');
     }
 
+    public function getBatchStagedRecordsTable(): string
+    {
+        return (string) $this->resolveConfig('batch_tracking.database.tables.staged_records', 'solaris_staged_records');
+    }
+
     public function getResultsSummaryLimit(): int
     {
         return (int) $this->resolveConfig('batch_tracking.results.summary_limit', 100);
@@ -285,6 +290,14 @@ class FilamentSolarisConfig
     public function getBatchPruneAfterDays(): ?int
     {
         $days = $this->resolveConfig('batch_tracking.database.pruning.after_days');
+
+        return $days === null ? null : (int) $days;
+    }
+
+    /** Idle days after which an abandoned Staged run is pruned; null = never. */
+    public function getBatchPruneStagedAfterDays(): ?int
+    {
+        $days = $this->resolveConfig('batch_tracking.database.pruning.staged_after_days');
 
         return $days === null ? null : (int) $days;
     }

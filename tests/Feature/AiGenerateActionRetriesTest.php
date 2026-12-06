@@ -28,7 +28,7 @@ beforeEach(function () {
     Sleep::fake();
     Filament::setCurrentPanel(Filament::getPanel('admin'));
     AiGenerateActionFake::reset();
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -52,7 +52,7 @@ afterEach(function () {
     AiGenerateActionFake::reset();
     QueueOptionsFormComponent::$configure = null;
     Schema::dropIfExists('seed_categories');
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

@@ -20,6 +20,7 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
  * @property int $failed
  * @property int $discarded
  * @property ?array $meta
+ * @property ?string $conversation_id laravel/ai conversation of a Staged run's refine turns (spec 59)
  */
 class SolarisBatchRun extends Model
 {
@@ -103,6 +104,12 @@ class SolarisBatchRun extends Model
     public function results(): HasMany
     {
         return $this->hasMany(SolarisBatchResult::class, 'batch_run_id');
+    }
+
+    /** @return HasMany<SolarisStagedRecord, $this> */
+    public function stagedRecords(): HasMany
+    {
+        return $this->hasMany(SolarisStagedRecord::class, 'batch_run_id');
     }
 
     /** @return HasMany<SolarisBatchProblem, $this> */

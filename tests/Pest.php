@@ -13,6 +13,23 @@ use Statikbe\FilamentSolaris\Tests\TestCase;
 uses(TestCase::class)->in(__DIR__);
 
 /**
+ * The package migration files in the order an app runs them: the `create_*`
+ * tables first, then the migrations that alter them (e.g. the add-column ones).
+ * A plain glob would sort `add_*` before the table it alters.
+ *
+ * @return array<int, string>
+ */
+function solarisMigrationFiles(): array
+{
+    $files = glob(dirname(__DIR__).'/database/migrations/*.php') ?: [];
+
+    usort($files, fn (string $a, string $b): int => [! str_starts_with(basename($a), 'create_'), $a]
+        <=> [! str_starts_with(basename($b), 'create_'), $b]);
+
+    return $files;
+}
+
+/**
  * Build a serializable BatchRunConfig for the queued-runner tests. Shared so
  * both QueuedRunnerTest and QueuedSingleCallTest can use it in isolation.
  */

@@ -218,9 +218,11 @@ return [
                 'runs' => 'solaris_batch_runs',
                 'problems' => 'solaris_batch_problems',
                 'results' => 'solaris_batch_results',
+                'staged_records' => 'solaris_staged_records', // rows awaiting review (withPreview)
             ],
             'pruning' => [
                 'after_days' => null, // solaris:prune-batches retention; null = must pass --days
+                'staged_after_days' => null, // prune Staged runs idle this long; null = never (or pass --staged-days)
                 'chunk' => 500,
             ],
         ],

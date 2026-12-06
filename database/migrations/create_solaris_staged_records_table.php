@@ -1,0 +1,36 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create(FilamentSolaris::config()->getBatchStagedRecordsTable(), function (Blueprint $table) {
+            $table->bigIncrements('id');
+            $table->foreignUuid('batch_run_id')
+                ->constrained(FilamentSolaris::config()->getBatchRunsTable())
+                ->cascadeOnDelete();
+            $table->unsignedInteger('position');
+            $table->json('source')->nullable();
+            $table->json('proposed')->nullable();
+            $table->string('status')->default('ready');
+            $table->text('reason')->nullable();
+            $table->text('draft_comment')->nullable();
+            $table->json('comments')->nullable();
+            $table->unsignedInteger('changed_in_turn')->nullable();
+            $table->timestamps();
+
+            $table->index(['batch_run_id', 'position']);
+            $table->index(['batch_run_id', 'status']);
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists(FilamentSolaris::config()->getBatchStagedRecordsTable());
+    }
+};

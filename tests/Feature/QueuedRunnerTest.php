@@ -19,7 +19,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
     AiGenerateActionFake::reset();
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();   // drop any table leaked by an earlier test (idempotent)
         $migration->up();
@@ -48,7 +48,7 @@ beforeEach(function () {
 afterEach(function () {
     AiGenerateActionFake::reset();
     Schema::dropIfExists('seed_categories');
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });

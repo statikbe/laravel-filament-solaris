@@ -1,0 +1,110 @@
+<?php
+
+namespace Statikbe\FilamentSolaris\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+
+/**
+ * One generated row of a Staged run, waiting for review before it is written
+ * (spec 59). The id doubles as the `_row` key the refine turn sends to the AI.
+ * The review UI and the headless API both edit it through the helpers below.
+ *
+ * @property int $id
+ * @property string $batch_run_id
+ * @property int $position
+ * @property ?array $source
+ * @property ?array $proposed
+ * @property StagedRecordStatus $status
+ * @property ?string $reason
+ * @property ?string $draft_comment
+ * @property array<int, array<string, mixed>> $comments history: text, sent at, changed fields
+ * @property ?int $changed_in_turn
+ */
+class SolarisStagedRecord extends Model
+{
+    protected $guarded = [];
+
+    protected $attributes = [
+        'status' => 'ready',
+        'comments' => '[]',
+    ];
+
+    protected $casts = [
+        'position' => 'integer',
+        'source' => 'array',
+        'proposed' => 'array',
+        'status' => StagedRecordStatus::class,
+        'comments' => 'array',
+        'changed_in_turn' => 'integer',
+    ];
+
+    public function getTable(): string
+    {
+        return FilamentSolaris::config()->getBatchStagedRecordsTable();
+    }
+
+    /** @return BelongsTo<SolarisBatchRun, $this> */
+    public function run(): BelongsTo
+    {
+        return $this->belongsTo(SolarisBatchRun::class, 'batch_run_id');
+    }
+
+    /**
+     * Add text to the draft comment — on a new line when a draft already exists,
+     * so a bulk comment on many rows extends each row's own draft. Blank text is ignored.
+     */
+    public function addDraftComment(string $text): void
+    {
+        $text = trim($text);
+
+        if ($text === '') {
+            return;
+        }
+
+        $draft = $this->draft_comment;
+
+        $this->update([
+            'draft_comment' => $draft === null || $draft === '' ? $text : $draft."\n".$text,
+        ]);
+    }
+
+    public function clearDraftComment(): void
+    {
+        $this->update(['draft_comment' => null]);
+    }
+
+    public function hasDraftComment(): bool
+    {
+        return $this->draft_comment !== null && $this->draft_comment !== '';
+    }
+
+    public function isExcluded(): bool
+    {
+        return $this->status === StagedRecordStatus::Excluded;
+    }
+
+    /** Leave the row out of refine turns and of the write on approve. */
+    public function exclude(): void
+    {
+        if (! $this->isExcluded()) {
+            $this->update(['status' => StagedRecordStatus::Excluded]);
+        }
+    }
+
+    /**
+     * Bring an excluded row back. The pre-exclusion status is derived, not stored:
+     * a failed row keeps its `reason` while excluded (and only failed rows have one),
+     * so a reason restores `Failed`, no reason restores `Ready`.
+     */
+    public function include(): void
+    {
+        if ($this->isExcluded()) {
+            $this->update([
+                'status' => $this->reason === null ? StagedRecordStatus::Ready : StagedRecordStatus::Failed,
+            ]);
+        }
+    }
+}

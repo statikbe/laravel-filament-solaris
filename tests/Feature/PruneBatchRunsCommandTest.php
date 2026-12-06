@@ -3,9 +3,10 @@
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 
 beforeEach(function () {
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         $migration = include $file;
         $migration->down();
         $migration->up();
@@ -13,7 +14,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') as $file) {
+    foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
     }
 });
@@ -69,4 +70,68 @@ it('prunes across multiple chunks', function () {
     $this->artisan('solaris:prune-batches', ['--days' => 30, '--force' => true])->assertSuccessful();
 
     expect(SolarisBatchRun::count())->toBe(0);
+});
+
+function makeStagedRun(int $idleDays): SolarisBatchRun
+{
+    $run = makeRun(BatchRunStatus::Staged, null);
+    $run->stagedRecords()->create(['position' => 0, 'proposed' => ['name' => 'x']]);
+    SolarisBatchRun::whereKey($run->id)->toBase()->update(['updated_at' => now()->subDays($idleDays)]);
+
+    return $run;
+}
+
+it('prunes discarded runs like completed and failed ones', function () {
+    $old = makeRun(BatchRunStatus::Discarded, now()->subDays(40)->toDateTimeString());
+    $recent = makeRun(BatchRunStatus::Discarded, now()->subDays(5)->toDateTimeString());
+
+    $this->artisan('solaris:prune-batches', ['--days' => 30, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::whereKey($old->id)->exists())->toBeFalse()
+        ->and(SolarisBatchRun::whereKey($recent->id)->exists())->toBeTrue();
+});
+
+it('never prunes staged runs without a staged window', function () {
+    $staged = makeStagedRun(400);
+
+    $this->artisan('solaris:prune-batches', ['--days' => 30, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::whereKey($staged->id)->exists())->toBeTrue()
+        ->and(SolarisStagedRecord::count())->toBe(1);
+});
+
+it('prunes staged runs idle longer than --staged-days and cascades their rows', function () {
+    $abandoned = makeStagedRun(10);
+    $active = makeStagedRun(2);
+    $completed = makeRun(BatchRunStatus::Completed, now()->subDays(40)->toDateTimeString());
+
+    $this->artisan('solaris:prune-batches', ['--staged-days' => 7, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::whereKey($abandoned->id)->exists())->toBeFalse()
+        ->and(SolarisBatchRun::whereKey($active->id)->exists())->toBeTrue()
+        ->and(SolarisStagedRecord::pluck('batch_run_id')->all())->toBe([$active->id])
+        // only the staged window was given: terminal runs are left alone
+        ->and(SolarisBatchRun::whereKey($completed->id)->exists())->toBeTrue();
+});
+
+it('uses the configured staged_after_days next to after_days', function () {
+    config()->set('filament-solaris.batch_tracking.database.pruning.after_days', 30);
+    config()->set('filament-solaris.batch_tracking.database.pruning.staged_after_days', 7);
+    makeStagedRun(10);
+    makeRun(BatchRunStatus::Completed, now()->subDays(40)->toDateTimeString());
+    $processing = makeRun(BatchRunStatus::Processing, null);
+    SolarisBatchRun::whereKey($processing->id)->toBase()->update(['updated_at' => now()->subDays(400)]);
+
+    $this->artisan('solaris:prune-batches', ['--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::pluck('id')->all())->toBe([$processing->id]);
+});
+
+it('ignores pending runs in both windows', function () {
+    $pending = makeRun(BatchRunStatus::Pending, now()->subDays(40)->toDateTimeString());
+    SolarisBatchRun::whereKey($pending->id)->toBase()->update(['updated_at' => now()->subDays(40)]);
+
+    $this->artisan('solaris:prune-batches', ['--days' => 30, '--staged-days' => 7, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::whereKey($pending->id)->exists())->toBeTrue();
 });

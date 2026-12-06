@@ -1,0 +1,136 @@
+<?php
+
+use Illuminate\Support\Facades\Schema;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+
+beforeEach(function () {
+    foreach (solarisMigrationFiles() as $file) {
+        $migration = include $file;
+        $migration->down();
+        $migration->up();
+    }
+});
+
+afterEach(function () {
+    foreach (solarisMigrationFiles() as $file) {
+        (include $file)->down();
+    }
+});
+
+function stagedRun(): SolarisBatchRun
+{
+    return SolarisBatchRun::create(['action_name' => 'x', 'status' => BatchRunStatus::Staged]);
+}
+
+function stageRow(SolarisBatchRun $run, array $attributes = []): SolarisStagedRecord
+{
+    return $run->stagedRecords()->create([
+        'position' => 0,
+        'source' => ['id' => 7, 'name' => 'old'],
+        'proposed' => ['name' => 'new'],
+        ...$attributes,
+    ])->refresh();
+}
+
+it('relates staged rows to their run both ways', function () {
+    $run = stagedRun();
+    $row = stageRow($run);
+
+    expect($run->stagedRecords()->pluck('id')->all())->toBe([$row->id])
+        ->and($row->run->is($run))->toBeTrue();
+});
+
+it('casts json columns, status and defaults', function () {
+    $row = stageRow(stagedRun(), ['position' => 3, 'changed_in_turn' => 2]);
+
+    expect($row->source)->toBe(['id' => 7, 'name' => 'old'])
+        ->and($row->proposed)->toBe(['name' => 'new'])
+        ->and($row->status)->toBe(StagedRecordStatus::Ready)
+        ->and($row->comments)->toBe([])
+        ->and($row->position)->toBe(3)
+        ->and($row->changed_in_turn)->toBe(2)
+        ->and($row->reason)->toBeNull()
+        ->and($row->draft_comment)->toBeNull();
+
+    $row->update(['comments' => [['text' => 'shorter', 'sent_at' => '2026-12-06', 'changed' => ['name']]]]);
+
+    expect($row->fresh()->comments)->toBe([['text' => 'shorter', 'sent_at' => '2026-12-06', 'changed' => ['name']]]);
+});
+
+it('deletes staged rows with their run', function () {
+    $run = stagedRun();
+    stageRow($run);
+    stageRow($run, ['position' => 1]);
+    $other = stageRow(stagedRun());
+
+    $run->delete();
+
+    expect(SolarisStagedRecord::pluck('id')->all())->toBe([$other->id]);
+});
+
+it('stores the run conversation id', function () {
+    $run = stagedRun();
+    $run->update(['conversation_id' => 'conv-123']);
+
+    expect($run->fresh()->conversation_id)->toBe('conv-123');
+});
+
+it('appends draft comments on a new line and clears them', function () {
+    $row = stageRow(stagedRun());
+
+    $row->addDraftComment('make it shorter');
+    expect($row->fresh()->draft_comment)->toBe('make it shorter')
+        ->and($row->hasDraftComment())->toBeTrue();
+
+    $row->addDraftComment('  and friendlier  ');
+    $row->addDraftComment('   ');
+    expect($row->fresh()->draft_comment)->toBe("make it shorter\nand friendlier");
+
+    $row->clearDraftComment();
+    expect($row->fresh()->draft_comment)->toBeNull()
+        ->and($row->hasDraftComment())->toBeFalse();
+});
+
+it('excludes and includes a ready row', function () {
+    $row = stageRow(stagedRun());
+
+    $row->exclude();
+    expect($row->fresh()->status)->toBe(StagedRecordStatus::Excluded)
+        ->and($row->isExcluded())->toBeTrue();
+
+    $row->include();
+    expect($row->fresh()->status)->toBe(StagedRecordStatus::Ready);
+});
+
+it('restores a failed row to failed on include', function () {
+    $row = stageRow(stagedRun(), ['status' => StagedRecordStatus::Failed, 'reason' => 'no category matched']);
+
+    $row->exclude();
+    expect($row->fresh()->status)->toBe(StagedRecordStatus::Excluded)
+        ->and($row->fresh()->reason)->toBe('no category matched');
+
+    $row->include();
+    expect($row->fresh()->status)->toBe(StagedRecordStatus::Failed);
+});
+
+it('leaves a non-excluded row alone on include', function () {
+    $row = stageRow(stagedRun(), ['status' => StagedRecordStatus::Failed, 'reason' => 'x']);
+
+    $row->include();
+
+    expect($row->fresh()->status)->toBe(StagedRecordStatus::Failed);
+});
+
+it('resolves the staged records table from config', function () {
+    expect(FilamentSolaris::config()->getBatchStagedRecordsTable())->toBe('solaris_staged_records')
+        ->and(Schema::hasTable('solaris_staged_records'))->toBeTrue()
+        ->and(Schema::hasColumn(FilamentSolaris::config()->getBatchRunsTable(), 'conversation_id'))->toBeTrue();
+
+    config()->set('filament-solaris.batch_tracking.database.tables.staged_records', 'custom_staged');
+
+    expect((new SolarisStagedRecord)->getTable())->toBe('custom_staged');
+});
