@@ -42,17 +42,19 @@ final class StagedRowRefinement
 
     /**
      * The row as the refine turn sends it: its id, the input it was generated
-     * from, its current proposed values, why it failed (a failed row) and the
-     * draft comment.
+     * from (narrowed to the prompt's context columns, as the staging prompt
+     * showed it), its current proposed values, why it failed (a failed row) and
+     * the draft comment.
      *
      * @return array<string, mixed>
      */
-    public static function payload(SolarisStagedRecord $row): array
+    public static function payload(SolarisStagedRecord $row, BatchPromptBuilder $context): array
     {
         $payload = [BatchPromptBuilder::ROW_KEY => $row->id];
+        $input = $context->contextForRow($row->source ?? []);
 
-        if ($row->source !== null && $row->source !== []) {
-            $payload[BatchPromptBuilder::INPUT_KEY] = $row->source;
+        if ($input !== []) {
+            $payload[BatchPromptBuilder::INPUT_KEY] = $input;
         }
 
         $payload = [...$payload, ...($row->proposed ?? [])];

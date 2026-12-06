@@ -694,12 +694,15 @@ class AiGenerator
         $user = $run->getUser();
         $turn = (int) ($run->meta['staging']['turn'] ?? 0) + 1;
         $sanitizers = $this->resolveSanitizers();
+        // `source` keeps the full input row (commit writes by it); the AI and the
+        // prompt closure only see what the staging prompt showed: the context columns.
+        $context = new BatchPromptBuilder(BatchPromptBuilder::ROW_KEY, $this->contextColumns());
 
         foreach ($rows->chunk($this->refineChunkSize()) as $chunk) {
-            $records = $chunk->map(StagedRowRefinement::payload(...))->values()->all();
+            $records = $chunk->map(fn (SolarisStagedRecord $row): array => StagedRowRefinement::payload($row, $context))->values()->all();
             $contextRows = $this->sourceRows() === null
                 ? null
-                : $chunk->map(fn (SolarisStagedRecord $row): array => $row->source ?? [])->values()->all();
+                : $chunk->map(fn (SolarisStagedRecord $row): array => $context->contextForRow($row->source ?? []))->values()->all();
 
             $instruction = BatchPromptBuilder::refineInstruction($this->prompt, $contextRows, $userInput);
             $prompt = BatchPromptBuilder::refineTurn($message, $records);

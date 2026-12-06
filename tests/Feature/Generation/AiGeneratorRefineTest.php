@@ -14,6 +14,7 @@ use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
@@ -564,4 +565,39 @@ it('refuses to apply a refine answer once the run was taken out of review meanwh
         ->and($row->draft_comment)->toBe('Longer please')
         ->and($run->fresh()->status)->toBe(BatchRunStatus::Processing)
         ->and($run->fresh()->meta['staging'])->not->toHaveKey('turn');
+});
+
+it('sends only the context columns of an array row, while commit still writes by the full row', function () {
+    $a = SeedCategory::create(['name' => 'a']);
+    $received = [];
+
+    $generator = AiGenerator::make()
+        ->prompt(function (array $rows) use (&$received): string {
+            $received[] = $rows;
+
+            return 'Describe it.';
+        })
+        ->forModel(SeedCategory::class)
+        ->only(['description'])
+        ->inputRows(Rows::from([['id' => $a->id, 'name' => 'a', 'secret' => 'hunter2']])->onePerCall()->context(['name']))
+        ->resultsTo(Update::records());
+
+    AiGenerator::fakeEach([['description' => 'first']]);
+    $run = $generator->stageInline();
+    $row = $run->stagedRecords()->sole();
+    $row->addDraftComment('Longer please');
+    $received = [];
+
+    AiGenerator::fake(['records' => [['_row' => $row->id, 'description' => 'second']], 'failed' => []]);
+    $generator->refine($run);
+
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => $rows[0]['_input'] === ['name' => 'a']);
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, 'hunter2')
+        && ! str_contains($prompt->agent->instructions(), 'hunter2'));
+    expect($received)->toBe([[['name' => 'a']]])
+        ->and($row->fresh()->source)->toBe(['id' => $a->id, 'name' => 'a', 'secret' => 'hunter2']);
+
+    $generator->commit($run);
+
+    expect($a->fresh()->description)->toBe('second');
 });
