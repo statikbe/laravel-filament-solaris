@@ -6,6 +6,7 @@ use Closure;
 use Illuminate\Bus\Batch;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Bus;
+use Statikbe\FilamentSolaris\Jobs\CommitStagedChunkJob;
 use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
@@ -134,6 +135,26 @@ final class QueuedRunner
     }
 
     /**
+     * The queued approve of a queued-staged run (spec 60): its commit jobs in one
+     * batch on the run's queue and connection, never throttled (they make no AI
+     * call), with FinalizeRun as the ->finally hook. With no job (every row
+     * excluded) the run is finalised right away and `$run` refreshed.
+     *
+     * @param  array<int, CommitStagedChunkJob>  $jobs
+     */
+    public function dispatchCommit(SolarisBatchRun $run, BatchRunConfig $config, array $jobs): void
+    {
+        if ($jobs === []) {
+            (new FinalizeRun($run->id, $config->actionName))->handle();
+            $run->refresh();
+
+            return;
+        }
+
+        $this->batch($run->id, $config->actionName, $config->queue, $config->connection, $jobs);
+    }
+
+    /**
      * Longest initial delay given to a throttled job. Amazon SQS rejects a
      * DelaySeconds above 900, so the spread stops at 15 minutes; the RateLimited
      * middleware paces the rest of a large run.
@@ -150,28 +171,36 @@ final class QueuedRunner
      */
     private function dispatchBatch(SolarisBatchRun $run, BatchRunConfig $config, array $jobs): void
     {
-        $runId = $run->id;
-        $actionName = $config->actionName;
-
-        $queue = $config->queue;
-        $connection = $config->connection;
         $perMinute = $config->throttlePerMinute;
 
         foreach (array_values($jobs) as $position => $job) {
-            if ($queue !== null) {
-                $job->onQueue($queue);
-            }
-
-            if ($connection !== null) {
-                $job->onConnection($connection);
-            }
-
             $minutes = $perMinute === null
                 ? 0
                 : min(intdiv($position, $perMinute), self::MAX_INITIAL_DELAY_MINUTES);
 
             if ($minutes > 0) {
                 $job->delay(now()->addMinutes($minutes));
+            }
+        }
+
+        $this->batch($run->id, $config->actionName, $config->queue, $config->connection, $jobs);
+    }
+
+    /**
+     * Dispatch the jobs as one Bus batch named after the run, each on the given
+     * queue and connection, with FinalizeRun as the ->finally hook.
+     *
+     * @param  array<int, ProcessChunkJob|CommitStagedChunkJob>  $jobs
+     */
+    private function batch(string $runId, string $actionName, ?string $queue, ?string $connection, array $jobs): void
+    {
+        foreach ($jobs as $job) {
+            if ($queue !== null) {
+                $job->onQueue($queue);
+            }
+
+            if ($connection !== null) {
+                $job->onConnection($connection);
             }
         }
 

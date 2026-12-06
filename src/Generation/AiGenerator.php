@@ -30,6 +30,8 @@ use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Jobs\CommitStagedChunkJob;
+use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
@@ -38,10 +40,12 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
+use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
@@ -76,6 +80,12 @@ use UnexpectedValueException;
  */
 class AiGenerator
 {
+    /** `meta.staging.mode` of a run staged with {@see stageQueued()}: it is approved on the queue too. */
+    public const STAGING_MODE_QUEUED = 'queued';
+
+    /** Staged rows per queued commit job (a multiple of the write chunk size, at least one chunk). */
+    public const COMMIT_ROWS_PER_JOB = 100;
+
     protected string|View|Closure $prompt = '';
 
     /** @var ?Closure(JsonSchemaTypeFactory): array<string, Type> */
@@ -728,7 +738,8 @@ class AiGenerator
 
             $run->update([
                 'status' => BatchRunStatus::Staging,
-                'meta' => [...($run->meta ?? []), 'staging' => $staging, 'review' => $review],
+                // How it was staged decides how it is approved (spec 60): on the queue.
+                'meta' => [...($run->meta ?? []), 'staging' => [...$staging, 'mode' => self::STAGING_MODE_QUEUED], 'review' => $review],
             ]);
 
             $dispatch($run);
@@ -1051,9 +1062,18 @@ class AiGenerator
      * failure report and completion message; without it the run's stored
      * completion handlers apply.
      *
-     * @throws StagedRunException when the acting user is not the run's user, or the run is not (or no longer) Staged
+     * A run staged on the queue ({@see stageQueued()}) is approved on the queue
+     * (spec 60): the same claim, then chunked commit jobs write the staged rows
+     * through the destination of the generator each worker rebuilds from the run
+     * ({@see fromStagedRun()}, configurator applied), and the run finishes like
+     * a queued run — completion handlers, notification, failure report — with
+     * its staged rows deleted ({@see FinalizeRun}). It returns the run right
+     * away, `Processing` until the last job is done. A closure completion
+     * message cannot run there and is refused before the claim.
+     *
+     * @throws StagedRunException when the acting user may not review the run, or the run is not (or no longer) Staged
      */
-    public function commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary
+    public function commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary|SolarisBatchRun
     {
         $this->ensureStagedFor($run);
 
@@ -1062,6 +1082,10 @@ class AiGenerator
         }
 
         $this->validateRun(queued: false, options: $options);
+
+        if (($run->meta['staging']['mode'] ?? null) === self::STAGING_MODE_QUEUED) {
+            return $this->commitQueued($run, $options);
+        }
 
         $this->runOptions = $options;
 
@@ -1114,6 +1138,124 @@ class AiGenerator
         $run->stagedRecords()->delete();
 
         return $summary;
+    }
+
+    /**
+     * Approve a queued-staged run on the queue ({@see commit()}). Everything that
+     * can fail on configuration — a closure completion message, a run the
+     * workers cannot rebuild — fails before the claim, leaving the run Staged.
+     * The rows to write are fixed at the claim (excluded ones left out); `total`
+     * becomes their count, the staged count goes to `meta.staged_total`, and
+     * `meta.staging.committing` marks the run for its commit jobs. A dispatch
+     * that throws fails the run (staged rows kept, spec 59).
+     *
+     * @throws InvalidArgumentException|StagedRunException
+     */
+    protected function commitQueued(SolarisBatchRun $run, ?Inline $options): SolarisBatchRun
+    {
+        $message = $options?->getCompletionMessage();
+
+        if ($message instanceof Closure) {
+            throw new InvalidArgumentException('AiGenerator: a review staged on the queue is approved on the queue, where a closure completion message cannot run; use a class implementing '.CompletionMessage::class.'.');
+        }
+
+        // The workers rebuild the generator from the run: a run they could not rebuild is not claimed.
+        $config = self::decryptStagedConfig($run);
+        AiGenerator::fromStagedRun($run);
+
+        $meta = $run->meta ?? [];
+
+        if ($options !== null) {
+            $meta['completionHandlers'] = $options->getCompletionHandlers();
+            $meta['attach_failure_report'] = $options->attachesFailureReport();
+        }
+
+        if ($message !== null) {
+            $meta['completionMessage'] = $message;
+        }
+
+        $meta['staged_total'] = $run->total;
+        $meta['staging'] = [...($meta['staging'] ?? []), 'committing' => true];
+
+        $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'meta' => $meta]);
+
+        try {
+            // Fixed once the run is claimed: no exclude can be saved after it (the run is no longer Staged).
+            $ids = $run->stagedRecords()
+                ->where('status', '!=', StagedRecordStatus::Excluded)
+                ->orderBy('position')
+                ->orderBy('id')
+                ->pluck('id')
+                ->map(fn (mixed $id): int => (int) $id)
+                ->all();
+
+            $run->update(['total' => count($ids)]);
+
+            $chunkSize = $this->refineChunkSize();
+            $perJob = $chunkSize >= self::COMMIT_ROWS_PER_JOB ? $chunkSize : $chunkSize * intdiv(self::COMMIT_ROWS_PER_JOB, $chunkSize);
+
+            $jobs = array_map(
+                fn (array $slice): CommitStagedChunkJob => new CommitStagedChunkJob($run->id, $slice),
+                array_chunk($ids, max(1, $perJob)),
+            );
+
+            (new QueuedRunner)->dispatchCommit($run, $config->run, $jobs);
+        } catch (Throwable $e) {
+            $run->markCompleted(BatchRunStatus::Failed);
+
+            throw $e;
+        }
+
+        return $run->refresh();
+    }
+
+    /**
+     * One queued commit job's slice (spec 60), on the generator the worker
+     * rebuilt from the run: the given staged rows of this run (excluded ones
+     * left out), in chunks of the staging call size, written as stored through
+     * the destination — the same rows, failures and identifiers as the inline
+     * {@see commit()}. When a chunk throws, the rows not yet recorded are
+     * recorded as failed (`job failed: …`) and the throw is passed on.
+     *
+     * @internal for {@see CommitStagedChunkJob}
+     *
+     * @param  array<int, int>  $stagedIds
+     */
+    public function commitStagedSlice(SolarisBatchRun $run, array $stagedIds, BatchSink $sink): void
+    {
+        $staged = $run->stagedRecords()
+            ->whereKey($stagedIds)
+            ->where('status', '!=', StagedRecordStatus::Excluded)
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get();
+
+        $recorded = 0;
+
+        try {
+            $terminal = $this->buildTerminal($run, sanitize: false);
+            $allowedTypes = $this->allowedSourceTypes($run->meta['staging']['source_types'] ?? []);
+
+            // writeReconciled() never calls the response closure; it is only required by the constructor.
+            $processor = new BatchProcessor('_index', static fn (): never => throw new LogicException('A queued commit makes no AI call.'), $terminal, $sink);
+
+            foreach ($staged->chunk($this->refineChunkSize()) as $chunk) {
+                [$rows, $failures] = $this->stagedChunk($chunk->values()->all(), $allowedTypes);
+                $sink->record($processor->writeReconciled($rows, $failures));
+                $recorded += $chunk->count();
+            }
+        } catch (Throwable $e) {
+            $sink->record(new BatchOutcome(0, $staged->slice($recorded)->values()->map(
+                fn (SolarisStagedRecord $row): FailedRecord => new FailedRecord(
+                    // Not re-fetched: an update row keeps the key it was staged with.
+                    $this->destination instanceof Update && $row->sourceIdentity() !== null ? $row->sourceIdentity()[1] : $this->stagedIdentifier($row, null),
+                    'job failed: '.$e->getMessage(),
+                    $row->source,
+                ),
+            )->all()));
+
+            throw $e;
+        }
     }
 
     /**

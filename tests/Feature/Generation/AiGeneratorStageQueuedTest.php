@@ -161,7 +161,7 @@ it('stages a batched create run on the queue instead of writing it, and tells th
             ['position' => 1, 'status' => 'ready', 'source' => ['name' => 'b'], 'proposed' => ['name' => 'B'], 'reason' => null],
             ['position' => 2, 'status' => 'ready', 'source' => ['name' => 'c'], 'proposed' => ['name' => 'C'], 'reason' => null],
         ])
-        ->and($fresh->meta['staging'])->toBe(['columns' => ['name'], 'source_types' => []])
+        ->and($fresh->meta['staging'])->toBe(['columns' => ['name'], 'source_types' => [], 'mode' => 'queued'])
         ->and($fresh->meta['review']['config'])->toBeString()
         ->and($fresh->meta['completionHandlers'])->toBe([RecordingHandler::class])
         // The completion handlers wait for the approve.

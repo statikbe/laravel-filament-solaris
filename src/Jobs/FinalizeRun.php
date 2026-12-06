@@ -33,6 +33,10 @@ use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
  * rows wait for review, so no completion event or handlers yet (they run when it
  * is approved) — or `Failed` (cancelled, or a job failed), which fires the
  * completion event; either way its user is told ({@see NotifyOnStagedRun}).
+ *
+ * A queued approve of a staged run (spec 60) finishes like any queued run, then
+ * deletes its staged rows when it completed; a failed approve keeps them, as a
+ * failed inline commit does (spec 59).
  */
 class FinalizeRun implements ShouldQueue
 {
@@ -60,7 +64,13 @@ class FinalizeRun implements ShouldQueue
         }
 
         $status = ($this->cancelled || $this->hasFailures) ? BatchRunStatus::Failed : BatchRunStatus::Completed;
+        $approved = CommitStagedChunkJob::isCommitting($run);
         $run->markCompleted($status);
+
+        // A queued approve (spec 60) drops its staged rows once written; a failed one keeps them (spec 59).
+        if ($approved && $status === BatchRunStatus::Completed) {
+            $run->stagedRecords()->delete();
+        }
 
         SolarisBatchCompleted::dispatch($run->id, $run->action_name, $run->succeeded, $run->failed, $run->discarded, $status);
 
