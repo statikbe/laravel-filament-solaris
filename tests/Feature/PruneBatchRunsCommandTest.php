@@ -135,3 +135,12 @@ it('ignores pending runs in both windows', function () {
 
     expect(SolarisBatchRun::whereKey($pending->id)->exists())->toBeTrue();
 });
+
+it('never prunes a run that is still staging on the queue', function () {
+    $staging = makeRun(BatchRunStatus::Staging, null);
+    SolarisBatchRun::whereKey($staging->id)->update(['updated_at' => now()->subDays(40)->toDateTimeString()]);
+
+    $this->artisan('solaris:prune-batches', ['--days' => 30, '--staged-days' => 7, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::whereKey($staging->id)->exists())->toBeTrue();
+});

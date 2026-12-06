@@ -26,6 +26,7 @@ use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
@@ -35,6 +36,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\JobInterruptedException;
@@ -44,6 +46,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
+use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Throwable;
@@ -90,6 +93,9 @@ class ProcessChunkJob implements ShouldQueue
 
     /** The run's user for the usage events; false = not looked up yet (see runUser()). */
     private Authenticatable|false|null $runUser = false;
+
+    /** Staging only: the tools of the generator rebuilt from the run (set in handle(), never serialised with the job). */
+    private ?iterable $tools = null;
 
     /**
      * @param  array<int, array<string, mixed>>  $rowDescriptors
@@ -188,12 +194,40 @@ class ProcessChunkJob implements ShouldQueue
             throw self::interruptedAfterWriting();
         }
 
-        $sink = new CompositeBatchSink([$collector, new DatabaseBatchSink($this->config->runId)]);
+        if ($this->config->staging) {
+            $this->processStaging($collector);
 
+            return;
+        }
+
+        $this->processWith($this->terminal(), new CompositeBatchSink([$collector, new DatabaseBatchSink($this->config->runId)]));
+    }
+
+    /**
+     * A queued staging job (spec 60): rebuild the generator from the run (its
+     * configurator restores tools and closure sanitizers) and stage the rows
+     * through its StagingWriter, which is both terminal and sink — nothing is
+     * written and the run's counts and problems are left alone (a commit
+     * records them). Staged rows do not touch the run.
+     */
+    private function processStaging(InMemoryBatchSink $collector): void
+    {
+        $run = SolarisBatchRun::find($this->config->runId)
+            ?? throw new \RuntimeException("ProcessChunkJob: staging run {$this->config->runId} no longer exists.");
+
+        $generator = AiGenerator::fromStagedRun($run);
+        $this->tools = $generator->getTools();
+        $writer = $generator->queuedStagingWriter($run, $this->rowDescriptors, $this->chunkOffset);
+
+        Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->processWith($writer, new CompositeBatchSink([$collector, $writer])));
+    }
+
+    private function processWith(RowTerminal $terminal, BatchSink $sink): void
+    {
         $processor = new BatchProcessor(
             $this->config->identifierKey,
             fn (array $batch): BatchResponse => $this->generate(),
-            $this->terminal(),
+            $terminal,
             $sink,
         );
 
@@ -262,7 +296,7 @@ class ProcessChunkJob implements ShouldQueue
                 default => $descriptor[$this->config->identifierKey] ?? null,
             };
 
-            $failures[] = new FailedRecord($identifier, $reason, $descriptor);
+            $failures[] = new FailedRecord($identifier, $reason, $this->describedRow($descriptor));
         }
 
         return $failures;
@@ -273,7 +307,7 @@ class ProcessChunkJob implements ShouldQueue
      * returned record (with the destination's hooks) through the shared
      * BatchProcessor, recording the outcome to the sink instead of notifying.
      */
-    private function processFromScratch(BatchProcessor $processor, CompositeBatchSink $sink): void
+    private function processFromScratch(BatchProcessor $processor, BatchSink $sink): void
     {
         try {
             $response = $this->generate();
@@ -339,7 +373,26 @@ class ProcessChunkJob implements ShouldQueue
             ->withMaxSteps($this->config->maxSteps)
             ->withTopP($this->config->topP);
 
+        if ($this->tools !== null) {
+            $agent->withTools($this->tools);
+        }
+
         return $agent;
+    }
+
+    /**
+     * A row descriptor as the usage events and the failure report show it: a
+     * staging descriptor's described row ({@see StagingWriter::stagedSource()}),
+     * any other descriptor as is.
+     *
+     * @param  array<string, mixed>  $descriptor
+     * @return array<string, mixed>
+     */
+    private function describedRow(array $descriptor): array
+    {
+        $described = $descriptor[StagingWriter::SOURCE] ?? null;
+
+        return is_array($described) && is_array($described['source'] ?? null) ? $described['source'] : $descriptor;
     }
 
     /** The run's AI-call retries (spec 55). */
@@ -375,7 +428,7 @@ class ProcessChunkJob implements ShouldQueue
             null,
             new AiCallDescriptor(
                 name: $config->actionName,
-                rows: $rows,
+                rows: array_map($this->describedRow(...), $rows),
                 prompt: $this->prompt,
                 provider: $config->provider,
                 model: $config->model,

@@ -25,6 +25,10 @@ return [
         'batch_queued' => 'Je batch wordt op de achtergrond verwerkt…',
         'download_failures_csv' => 'Fouten downloaden (CSV)',
         'download_failures_xlsx' => 'Fouten downloaden (XLSX)',
+        'staged_ready' => 'Je review is klaar: :count rijen om na te kijken.',
+        'staged_ready_partial' => 'Je review is klaar: :count rijen om na te kijken, :failed mislukt.',
+        'staging_failed' => 'Het voorbereiden van de review is mislukt — :failed van :count rijen konden niet voorbereid worden.',
+        'open_review' => 'Review openen',
     ],
 
     'actions' => [
@@ -75,6 +79,7 @@ return [
             'completed' => 'voltooid',
             'failed' => 'mislukt',
             'staged' => 'wacht op review',
+            'staging' => 'review wordt voorbereid',
             'discarded' => 'verworpen',
         ],
         'empty' => 'Geen rijen om te tonen.',

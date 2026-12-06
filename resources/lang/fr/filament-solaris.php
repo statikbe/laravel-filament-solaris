@@ -25,6 +25,10 @@ return [
         'batch_queued' => 'Votre lot est en cours de traitement en arrière-plan…',
         'download_failures_csv' => 'Télécharger les échecs (CSV)',
         'download_failures_xlsx' => 'Télécharger les échecs (XLSX)',
+        'staged_ready' => 'Votre revue est prête : :count lignes à revoir.',
+        'staged_ready_partial' => 'Votre revue est prête : :count lignes à revoir, :failed en échec.',
+        'staging_failed' => 'La préparation de la revue a échoué — :failed lignes sur :count n\'ont pas pu être préparées.',
+        'open_review' => 'Ouvrir la revue',
     ],
 
     'actions' => [
@@ -75,6 +79,7 @@ return [
             'completed' => 'terminée',
             'failed' => 'en échec',
             'staged' => 'en attente de revue',
+            'staging' => 'revue en préparation',
             'discarded' => 'abandonnée',
         ],
         'empty' => 'Aucune ligne à afficher.',

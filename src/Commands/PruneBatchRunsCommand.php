@@ -18,6 +18,9 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
  *  - --staged-days / batch_tracking.database.pruning.staged_after_days: abandoned
  *    Staged runs whose last activity (updated_at) is before the cutoff. Without
  *    this window Staged runs are never pruned.
+ *
+ * Runs still in progress — Processing, or Staging (a queued staging run, spec
+ * 60) — are never pruned by either window.
  */
 class PruneBatchRunsCommand extends Command
 {

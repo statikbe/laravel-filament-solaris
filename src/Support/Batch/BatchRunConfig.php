@@ -9,6 +9,7 @@ use Statikbe\FilamentSolaris\Contracts\AfterWritten;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 
 /**
@@ -45,6 +46,10 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *
  * `collectResults` (spec 56) turns result collection on for the worker's
  * terminal (write or Handle).
+ *
+ * `staging` (spec 60) marks a queued staging run: the worker stages its rows
+ * through a {@see StagingWriter} instead of the destination, with the generator
+ * rebuilt from the run ({@see AiGenerator::fromStagedRun()}).
  */
 final readonly class BatchRunConfig
 {
@@ -101,5 +106,6 @@ final readonly class BatchRunConfig
         public int|array $handlerBackoff = [5, 30, 120],
         public ?string $handlerRetryWhen = null,
         public bool $collectResults = false,
+        public bool $staging = false,
     ) {}
 }

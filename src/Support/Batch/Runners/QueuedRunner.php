@@ -11,6 +11,7 @@ use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 
@@ -72,6 +73,7 @@ final class QueuedRunner
      * @param  array<int, array{0: array<string, mixed>|Model, 1: string, 2: array<string, mixed>}>  $rows  [row, prompt, descriptor] in source order
      * @param  Closure(array<string, mixed>|Model): array<int, array<string, mixed>>  $serializeRowFiles  may throw
      * @param  array<int, array<string, mixed>>  $attachments  run-level files, sent with every call
+     * @param  BatchSink|null  $failureSink  where such a row's failure goes: the run's counts and problems by default; a queued staging run stages it
      */
     public function dispatchEach(
         SolarisBatchRun $run,
@@ -79,8 +81,9 @@ final class QueuedRunner
         array $rows,
         Closure $serializeRowFiles,
         array $attachments = [],
+        ?BatchSink $failureSink = null,
     ): void {
-        $sink = new DatabaseBatchSink($run->id);
+        $sink = $failureSink ?? new DatabaseBatchSink($run->id);
         $jobs = [];
 
         foreach (array_values($rows) as $offset => [$row, $prompt, $descriptor]) {

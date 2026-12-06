@@ -14,6 +14,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionMessageResolver;
+use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnStagedRun;
 use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
 
 /**
@@ -22,6 +23,11 @@ use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
  * handlers (resolved from run.meta) against a queued BatchSummary. The summary
  * carries the run's collected results (spec 56) when run.meta says it collected,
  * and the message of the run's CompletionMessage class (run.meta) when set.
+ *
+ * A queued staging run (spec 60, status `Staging`) ends `Staged` instead — its
+ * rows wait for review, so no completion event or handlers yet (they run when it
+ * is approved) — or `Failed` (cancelled, or a job failed), which fires the
+ * completion event; either way its user is told ({@see NotifyOnStagedRun}).
  */
 class FinalizeRun implements ShouldQueue
 {
@@ -39,6 +45,12 @@ class FinalizeRun implements ShouldQueue
         $run = $this->run();
 
         if ($run === null) {
+            return;
+        }
+
+        if ($run->status === BatchRunStatus::Staging) {
+            $this->finishStaging($run);
+
             return;
         }
 
@@ -72,6 +84,23 @@ class FinalizeRun implements ShouldQueue
         $handlers = CompletionHandlerRunner::resolve($run->meta['completionHandlers']);
 
         (new CompletionHandlerRunner)->run($handlers, $summary);
+    }
+
+    private function finishStaging(SolarisBatchRun $run): void
+    {
+        if ($this->cancelled || $this->hasFailures) {
+            $run->markCompleted(BatchRunStatus::Failed);
+
+            SolarisBatchCompleted::dispatch($run->id, $run->action_name, $run->succeeded, $run->failed, $run->discarded, BatchRunStatus::Failed);
+        } else {
+            // A from-scratch run learns its total from the staged rows.
+            $run->update([
+                'status' => BatchRunStatus::Staged,
+                'total' => $run->total ?? $run->stagedRecords()->count(),
+            ]);
+        }
+
+        app(NotifyOnStagedRun::class)->handle($run);
     }
 
     /**

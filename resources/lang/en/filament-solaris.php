@@ -29,6 +29,10 @@ return [
         'batch_queued' => 'Your batch is processing in the background…',
         'download_failures_csv' => 'Download failures (CSV)',
         'download_failures_xlsx' => 'Download failures (XLSX)',
+        'staged_ready' => 'Your review is ready: :count rows to review.',
+        'staged_ready_partial' => 'Your review is ready: :count rows to review, :failed failed.',
+        'staging_failed' => 'Preparing the review failed — :failed of :count rows could not be prepared.',
+        'open_review' => 'Open the review',
     ],
 
     'actions' => [
@@ -79,6 +83,7 @@ return [
             'completed' => 'completed',
             'failed' => 'failed',
             'staged' => 'awaiting review',
+            'staging' => 'preparing the review',
             'discarded' => 'discarded',
         ],
         'empty' => 'No rows to show.',

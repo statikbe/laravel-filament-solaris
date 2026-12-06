@@ -34,10 +34,20 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * row's own `_model` / `_key` keys are dropped). `proposed` is the
  * sanitized output, narrowed to the response schema's fields — what an approve writes.
  *
+ * On the queue (spec 60) a worker sees row descriptors, not the rows: the
+ * dispatcher describes each row up front ({@see stagedSource()}) and the job
+ * hands this writer those descriptions by run-wide position
+ * (`$stagedSources`). A row staged at such a position takes its source and
+ * identity from there — never from the input it arrives with, which may be
+ * an AI record — and any other row is described from its input as above.
+ *
  * @internal
  */
 final class StagingWriter implements BatchSink, RowTerminal
 {
+    /** The key a queued staging row descriptor carries its {@see stagedSource()} under. */
+    public const SOURCE = '_staged';
+
     private BatchPromptBuilder $context;
 
     private int $nextFreePosition;
@@ -47,6 +57,7 @@ final class StagingWriter implements BatchSink, RowTerminal
      * @param  int  $rowCount  number of source rows; failures without a position are placed from here on
      * @param  array<int, string>  $contextColumns  the run's prompt context columns
      * @param  array<int, string>|null  $columns  the response schema's fields: anything else the AI returns is dropped; null keeps every field
+     * @param  array<int, array{source: array<string, mixed>|null, type: string|null, key: string|null}>  $stagedSources  queued staging: run-wide position => the row as described at dispatch
      */
     public function __construct(
         private SolarisBatchRun $run,
@@ -55,6 +66,7 @@ final class StagingWriter implements BatchSink, RowTerminal
         int $rowCount = 0,
         array $contextColumns = [],
         private ?array $columns = null,
+        private array $stagedSources = [],
     ) {
         $this->context = new BatchPromptBuilder('_index', $contextColumns);
         $this->nextFreePosition = $rowCount;
@@ -116,8 +128,9 @@ final class StagingWriter implements BatchSink, RowTerminal
 
     /**
      * The input row as stored in `source`: an array as given (without any
-     * `_model` / `_key` keys, which once carried model identity), a model as
-     * the attributes the prompt showed, null on the from-scratch path.
+     * `_model` / `_key` keys, which once carried model identity, nor a
+     * descriptor's {@see SOURCE}), a model as the attributes the prompt
+     * showed, null on the from-scratch path.
      *
      * @param  array<string, mixed>|Model|null  $input
      * @return array<string, mixed>|null
@@ -128,7 +141,27 @@ final class StagingWriter implements BatchSink, RowTerminal
             return $this->context->contextForRow($input);
         }
 
-        return $input === null ? null : array_diff_key($input, array_flip(['_model', '_key']));
+        return $input === null ? null : array_diff_key($input, array_flip(['_model', '_key', self::SOURCE]));
+    }
+
+    /**
+     * A source row described for a queued staging job (spec 60), at dispatch:
+     * its `source` as {@see describeSource()} stores it, and — only for a
+     * model — its morph class and key.
+     *
+     * @param  array<string, mixed>|Model  $row
+     * @param  array<int, string>  $contextColumns  the run's prompt context columns
+     * @return array{source: array<string, mixed>|null, type: string|null, key: string|null}
+     */
+    public static function stagedSource(array|Model $row, array $contextColumns): array
+    {
+        return [
+            'source' => $row instanceof Model
+                ? (new BatchPromptBuilder('_index', $contextColumns))->contextForRow($row)
+                : array_diff_key($row, array_flip(['_model', '_key', self::SOURCE])),
+            'type' => $row instanceof Model ? $row->getMorphClass() : null,
+            'key' => $row instanceof Model ? (string) $row->getKey() : null,
+        ];
     }
 
     /**
@@ -139,11 +172,13 @@ final class StagingWriter implements BatchSink, RowTerminal
     {
         $this->nextFreePosition = max($this->nextFreePosition, $position + 1);
 
+        $described = $this->stagedSources[$position] ?? null;
+
         return $this->run->stagedRecords()->create([
             'position' => $position,
-            'source' => $this->describeSource($input),
-            'source_type' => $input instanceof Model ? $input->getMorphClass() : null,
-            'source_key' => $input instanceof Model ? (string) $input->getKey() : null,
+            'source' => $described === null ? $this->describeSource($input) : $described['source'],
+            'source_type' => $described === null ? ($input instanceof Model ? $input->getMorphClass() : null) : $described['type'],
+            'source_key' => $described === null ? ($input instanceof Model ? (string) $input->getKey() : null) : $described['key'],
             'proposed' => $proposed,
             'status' => $status,
             'reason' => $reason,
