@@ -788,20 +788,24 @@ class AiGenerator
         $userInput = $this->resolveUserInput() ?: ($meta['userInput'] ?? []);
         $allowedTypes = $this->allowedSourceTypes($meta['staging']['source_types'] ?? []);
 
-        $staged = $run->stagedRecords()
-            ->where('status', '!=', StagedRecordStatus::Excluded)
-            ->orderBy('position')
-            ->get();
-
         if ($options !== null) {
             $meta['completionHandlers'] = $options->getCompletionHandlers();
             $meta['attach_failure_report'] = $options->attachesFailureReport();
         }
         $meta['staged_total'] = $run->total;
 
-        $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'total' => $staged->count(), 'meta' => $meta]);
+        $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'meta' => $meta]);
 
         try {
+            // Loaded once the run is claimed: an exclude or refine saved before the
+            // claim counts; none can be saved after it (the run is no longer Staged).
+            $staged = $run->stagedRecords()
+                ->where('status', '!=', StagedRecordStatus::Excluded)
+                ->orderBy('position')
+                ->get();
+
+            $run->update(['total' => $staged->count()]);
+
             $summary = (new InlineRunner)->runStaged(
                 actionName: $this->sourceName,
                 chunks: (function () use ($staged, $allowedTypes): Generator {

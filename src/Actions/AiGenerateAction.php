@@ -1178,6 +1178,12 @@ class AiGenerateAction extends SolarisAction
             throw new RuntimeException('AiGenerateAction ->withPreview() needs an application key (app.key) to bind the review overlay to its run.');
         }
 
+        // Only the run's owner may review it: a run staged without a user could
+        // never be opened, refined, approved or discarded from the overlay.
+        if (auth()->user() === null) {
+            throw new RuntimeException('AiGenerateAction ->withPreview() needs a signed-in user: the review overlay only acts for the user the run is staged for.');
+        }
+
         try {
             $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageInline($this->reviewRunOptions($userInput));
         } catch (BatchGenerationException $e) {

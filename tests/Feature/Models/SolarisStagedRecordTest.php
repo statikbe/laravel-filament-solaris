@@ -36,6 +36,14 @@ function stageRow(SolarisBatchRun $run, array $attributes = []): SolarisStagedRe
     ])->refresh();
 }
 
+it('mass-assigns only its own columns, not the id or timestamps', function () {
+    $row = stageRow(stagedRun(), ['id' => 999, 'created_at' => '2000-01-01 00:00:00']);
+
+    expect($row->id)->not->toBe(999)
+        ->and($row->created_at->year)->not->toBe(2000)
+        ->and($row->proposed)->toBe(['name' => 'new']);
+});
+
 it('relates staged rows to their run both ways', function () {
     $run = stagedRun();
     $row = stageRow($run);

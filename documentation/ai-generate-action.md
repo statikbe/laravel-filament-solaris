@@ -617,7 +617,7 @@ AiGenerateAction::make('importCompanies')
    - **Row:** click a row to see its input next to the generated values, the failure reason and the comment history. Add a comment there, or exclude / include the row.
    - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
 3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed.
-4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay.
+4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay, unless the write fails (the run is then `Failed` and keeps its staged rows).
 
 ### What a refine turn sends
 
@@ -650,7 +650,7 @@ These throw an `InvalidArgumentException` when the action runs, before any AI ca
 ### Who can review
 
 - Only the user who staged the run can review it, refine it, approve it or discard it. Another signed-in user is refused ("This review belongs to another user.").
-- A guest cannot review: a run staged without a signed-in user has no owner, and the overlay refuses it.
+- A guest cannot review: without a signed-in user the action throws a `RuntimeException` before staging, so no run is staged that nobody could open.
 - The overlay is bound to the run, the action, the page class and the user that staged it. A request for another run, or from another action or page with the same name, is ignored.
 
 ### Closing the overlay

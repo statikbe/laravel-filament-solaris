@@ -27,7 +27,19 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
  */
 class SolarisStagedRecord extends Model
 {
-    protected $guarded = [];
+    protected $fillable = [
+        'batch_run_id',
+        'position',
+        'source',
+        'source_type',
+        'source_key',
+        'proposed',
+        'status',
+        'reason',
+        'draft_comment',
+        'comments',
+        'changed_in_turn',
+    ];
 
     /** Every row edit bumps the run's updated_at — staged pruning keys on it. */
     protected $touches = ['run'];

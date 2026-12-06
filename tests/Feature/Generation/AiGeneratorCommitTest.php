@@ -665,7 +665,36 @@ it('leaves the run staged when building the writer fails', function () {
         ->and(SeedCategory::query()->count())->toBe(0);
 });
 
+it('writes the rows as they are when the run is claimed, not as they were before', function () {
+    $generator = (new CommitExcludeWhileClaimingGenerator)
+        ->prompt('Name.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
+        ->resultsTo(Create::records());
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+    $run = $generator->stageInline();
+
+    $summary = $generator->commit($run);
+
+    expect(SeedCategory::query()->pluck('name')->all())->toBe(['B'])
+        ->and($summary->succeeded)->toBe(1)
+        ->and($run->fresh()->total)->toBe(1);
+});
+
 class CommitOtherCategory extends SeedCategory {}
+
+/** Excludes the first row just before the claim lands — a reviewer's edit racing the approve. */
+class CommitExcludeWhileClaimingGenerator extends AiGenerator
+{
+    protected function claimStagedRun(SolarisBatchRun $run, array $attributes): void
+    {
+        $run->stagedRecords()->where('position', 0)->firstOrFail()->exclude();
+
+        parent::claimStagedRun($run, $attributes);
+    }
+}
 
 class CommitThrowingTerminalGenerator extends AiGenerator
 {

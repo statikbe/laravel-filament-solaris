@@ -358,6 +358,17 @@ it('fails closed without an app key', function () {
     AiGenerateAction::assertNotCalled();
 });
 
+it('refuses to stage a review run without a signed-in user', function () {
+    $seed = Livewire::test(ReviewGenerateComponent::class);
+    AiGenerateAction::fakeEach([stagedImportResponse()]);
+
+    expect(fn () => $seed->callAction('reviewSeed'))
+        ->toThrow(RuntimeException::class, 'needs a signed-in user');
+
+    expect(SolarisBatchRun::count())->toBe(0);
+    AiGenerateAction::assertNotCalled();
+});
+
 it('does not load the source again on refine, approve or discard', function (string $finalOperation) {
     ReviewGenerateComponent::$sourceResolved = 0;
     actAsReviewer();
