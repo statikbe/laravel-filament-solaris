@@ -655,13 +655,29 @@ These throw an `InvalidArgumentException` when the action runs, before any AI ca
 
 ### Closing the overlay
 
-The overlay cannot be closed by clicking outside it or pressing Escape; use Approve, Discard or the close button. Closing it writes nothing and keeps the run `Staged`, with its staged rows. There is no way back to it in this version: clicking the action again stages a new run (a review page is planned).
+The overlay cannot be closed by clicking outside it or pressing Escape; use Approve, Discard or the **Close** button at the bottom (it replaces the modal's ✕). While the run is still `Staged`, Close asks first: "This review isn't finished", with the run's ready and failed rows and its unsent draft comments, and three choices:
+
+- **Keep for later** closes the overlay. Nothing is written and the run stays `Staged`, with its staged rows and draft comments, so you can resume it (see below).
+- **Discard review** does what the overlay's Discard does: it deletes the staged rows, writes nothing and closes the overlay.
+- **Back to review** closes the question only.
+
+When the run is no longer in review (approved or discarded in another tab, say), Close just closes.
+
+### Resuming an unfinished review
+
+When you click the action and you have `Staged` runs of **this action on this page**, a step comes first, before the action's form (or, for an action without a form, before anything is staged). It lists your unfinished reviews, newest first: when each was started and its rows (total, ready, failed). Five are shown; if there are more, a line says how many.
+
+- **Resume** opens the review overlay on that run, as it was left: rows, comments and conversation. No AI call is made.
+- **Discard** discards that run (after a confirmation) and keeps the list open.
+- **Start a new run anyway** goes on as usual: the action's form, or staging straight away when the action has no form. The unfinished runs stay as they are.
+
+Closing the step closes the action. There is no step when you have no unfinished reviews of this action on this page, and none without `->withPreview()`. Only your own runs are listed, resumed or discarded: a run of another user, another action or another page (even with the same action name) is never shown, and a resumed overlay is bound to its run, action, page and user like a fresh one.
 
 ### Storage and pruning
 
 - A `->withPreview()` run is always tracked, whatever `->trackBatchRuns()` says: the staged rows belong to the run. Run the package migrations, including `create_solaris_staged_records_table` (see [Configuration](configuration.md#staged-rows)).
 - The run keeps the action's user-input form values (`meta.userInput`) for its later refine and approve steps, until the run is pruned.
-- An abandoned `Staged` run (overlay closed, never approved or discarded) stays until it is pruned. Prune them by last activity with `batch_tracking.database.pruning.staged_after_days` or `solaris:prune-batches --staged-days=N`; we recommend setting a window. See [Pruning old runs](#pruning-old-runs).
+- An abandoned `Staged` run (kept for later, never approved or discarded) stays until it is pruned, and is offered for resuming until then. Prune them by last activity with `batch_tracking.database.pruning.staged_after_days` or `solaris:prune-batches --staged-days=N`; we recommend setting a window. See [Pruning old runs](#pruning-old-runs).
 
 ### Things to know
 

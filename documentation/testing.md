@@ -249,6 +249,7 @@ it('refines a commented row before writing', function () {
 - `assertCalledWithRows()` sees the rows a refine turn sent: `_row`, `_input`, the current values, `_reason` (failed rows) and `_comment`.
 - A refine with a signed-in user stores its conversation, so the test database needs laravel/ai's `agent_conversations` tables. The staged records table comes with the package migrations.
 - Through the action, the overlay's buttons reach the action through a browser event. In a Livewire test, call the review component's actions on `Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])` for row edits, and call the mounted overlay on the page for refine, approve and discard: `->callMountedAction(['reviewRunId' => $run->id, 'reviewOperation' => 'refine', 'reviewMessage' => 'Be brief.'])` (or `'commit'` / `'discard'`).
+- When the signed-in user already has a `Staged` run of the action on the page, mounting the action shows the unfinished reviews step (`AiGenerateAction::RESUME_ACTION`) first, so `->callAction()` would press "Start a new run anyway" instead of submitting your form. Mount the action, then `->callMountedAction()` to get past the step, or `->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])` to resume a run. The overlay's close confirmation is `AiGenerateAction::CLOSE_REVIEW_ACTION` (`->callMountedAction()` keeps the review for later; `->call('mountAction', AiGenerateAction::DISCARD_ON_CLOSE_ACTION)` discards it).
 
 ## AiGenerator (headless runs)
 
