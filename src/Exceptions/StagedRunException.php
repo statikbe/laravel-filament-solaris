@@ -16,6 +16,12 @@ class StagedRunException extends RuntimeException
         return new self((string) filament_solaris_trans('review.not_staged', ['status' => $run->status->value]));
     }
 
+    /** The acting user is not the user the run was staged for. */
+    public static function notOwner(): self
+    {
+        return new self((string) filament_solaris_trans('review.not_owner'));
+    }
+
     /** A refine turn with no commented, non-excluded rows to send. */
     public static function nothingToRefine(): self
     {

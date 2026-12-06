@@ -619,7 +619,7 @@ class AiGenerator
 
         try {
             // Staged rows would touch the run once per insert; the status update below touches it once.
-            Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->stageRows($run, $rows));
+            Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->stageRows($run, $rows, $staging['columns']));
         } catch (Throwable $e) {
             $run->markCompleted(BatchRunStatus::Failed);
 
@@ -645,8 +645,8 @@ class AiGenerator
      *
      * The rows go in chunks of the staging call size (`perCall()` rows; one with
      * one call per row; all at once from scratch), each chunk one exchange in the
-     * run's laravel/ai conversation: continued for the signed-in user (or the
-     * run's user), started on the first turn and its id stored on the run. Each
+     * run's laravel/ai conversation with the run's user as participant (none for
+     * a run staged without a user: stateless), started on the first turn and its id stored on the run. Each
      * refine() call is one review turn: its number is kept in the run's
      * `meta.staging.turn` and stamped on the rows it changes (`changed_in_turn`).
      *
@@ -654,10 +654,12 @@ class AiGenerator
      * {@see BatchGenerationException} for an answer without the batched shape);
      * chunks already applied stay applied, the rest keep their draft comments.
      *
-     * @throws StagedRunException when the run is not Staged, or no row is commented
+     * @throws StagedRunException when the acting user (->forUser() or the signed-in one) is not the run's user ({@see SolarisBatchRun::ensureActingUser()}), the run is not Staged, or no row is commented
      */
     public function refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): SolarisBatchRun
     {
+        $run->ensureActingUser($this->hasUser ? $this->user : auth()->user());
+
         if ($run->status !== BatchRunStatus::Staged) {
             throw StagedRunException::notStaged($run);
         }
@@ -686,8 +688,11 @@ class AiGenerator
             BatchPromptBuilder::ROW_KEY,
         );
 
+        $columns = array_map('strval', array_keys($propertiesResolver(new JsonSchemaTypeFactory)));
+        $required = $this->requiredColumns($propertiesResolver);
         $userInput = $this->resolveUserInput() ?: ($run->meta['userInput'] ?? []);
-        $user = $this->hasUser ? $this->user : (auth()->user() ?? $run->getUser());
+        // The run's owner (the acting user, checked above); none for a run staged without a user.
+        $user = $run->getUser();
         $turn = (int) ($run->meta['staging']['turn'] ?? 0) + 1;
         $sanitizers = $this->resolveSanitizers();
 
@@ -725,10 +730,25 @@ class AiGenerator
 
             SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
 
-            StagedRowRefinement::apply($chunk->all(), BatchResponse::fromArray($response->toArray()), $turn, $sanitizers, now()->toIso8601String());
+            StagedRowRefinement::apply($chunk->all(), BatchResponse::fromArray($response->toArray()), $turn, $sanitizers, now()->toIso8601String(), $columns, $required);
         }
 
         return $run;
+    }
+
+    /**
+     * The response schema's required fields (non-nullable model columns, or what
+     * a ->schema() closure marks required).
+     *
+     * @param  Closure(JsonSchemaTypeFactory): array<string, Type>  $propertiesResolver
+     * @return array<int, string>
+     */
+    protected function requiredColumns(Closure $propertiesResolver): array
+    {
+        $schema = new JsonSchemaTypeFactory;
+        $required = $schema->object($propertiesResolver($schema))->toArray()['required'] ?? [];
+
+        return array_values(array_map('strval', is_array($required) ? $required : []));
     }
 
     /**
@@ -749,10 +769,11 @@ class AiGenerator
      * per row, or the batched records loop.
      *
      * @param  array<int, array<string, mixed>|Model>|null  $rows
+     * @param  array<int, string>  $columns  the response schema's fields; a staged row keeps only these
      */
-    protected function stageRows(SolarisBatchRun $run, ?array $rows): void
+    protected function stageRows(SolarisBatchRun $run, ?array $rows, array $columns): void
     {
-        $writer = $this->buildStagingWriter($run, $rows);
+        $writer = $this->buildStagingWriter($run, $rows, $columns);
         $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer);
 
         if ($rows === null) {
@@ -792,8 +813,9 @@ class AiGenerator
      * writer run-wide positions.
      *
      * @param  array<int, array<string, mixed>|Model>|null  $rows
+     * @param  array<int, string>  $columns  the response schema's fields
      */
-    protected function buildStagingWriter(SolarisBatchRun $run, ?array $rows): StagingWriter
+    protected function buildStagingWriter(SolarisBatchRun $run, ?array $rows, array $columns): StagingWriter
     {
         $positionsByKey = null;
         $identifierKey = $this->resolveIdentifierKey();
@@ -815,6 +837,7 @@ class AiGenerator
             $positionsByKey,
             rowCount: $rows === null ? 0 : count($rows),
             contextColumns: $this->contextColumns(),
+            columns: $columns,
         );
     }
 

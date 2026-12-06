@@ -29,7 +29,7 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * attributes the prompt showed the AI ({@see BatchPromptBuilder::contextForRow()})
  * plus `_model` (its morph class) and `_key`, so the review can show it and a
  * commit can re-fetch each model, whatever its class. `proposed` is the
- * sanitized output — what an approve writes.
+ * sanitized output, narrowed to the response schema's fields — what an approve writes.
  *
  * @internal
  */
@@ -43,6 +43,7 @@ final class StagingWriter implements BatchSink, RowTerminal
      * @param  array<string, int>|null  $positionsByKey  batched update: primary key => run-wide position; null when identifiers are positions
      * @param  int  $rowCount  number of source rows; failures without a position are placed from here on
      * @param  array<int, string>  $contextColumns  the run's prompt context columns
+     * @param  array<int, string>|null  $columns  the response schema's fields: anything else the AI returns is dropped; null keeps every field
      */
     public function __construct(
         private SolarisBatchRun $run,
@@ -50,6 +51,7 @@ final class StagingWriter implements BatchSink, RowTerminal
         private ?array $positionsByKey = null,
         int $rowCount = 0,
         array $contextColumns = [],
+        private ?array $columns = null,
     ) {
         $this->context = new BatchPromptBuilder('_index', $contextColumns);
         $this->nextFreePosition = $rowCount;
@@ -62,6 +64,10 @@ final class StagingWriter implements BatchSink, RowTerminal
      */
     public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): SolarisStagedRecord
     {
+        if ($this->columns !== null) {
+            $attrs = array_intersect_key($attrs, array_flip($this->columns));
+        }
+
         return $this->stage(
             $this->positionOf($identifier),
             $input,

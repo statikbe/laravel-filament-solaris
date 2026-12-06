@@ -65,6 +65,7 @@ return [
     'review' => [
         'nothing_to_refine' => 'Commentez des lignes, ou sélectionnez des lignes et commentez-les, avant d\'envoyer la revue.',
         'not_staged' => 'Cette exécution n\'attend pas de revue (statut : :status).',
+        'not_owner' => 'Cette revue appartient à un autre utilisateur.',
     ],
 
     'dictation' => [

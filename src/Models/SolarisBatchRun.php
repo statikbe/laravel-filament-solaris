@@ -2,11 +2,13 @@
 
 namespace Statikbe\FilamentSolaris\Models;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
+use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 
 /**
@@ -127,6 +129,27 @@ class SolarisBatchRun extends Model
     public function markCompleted(BatchRunStatus $status = BatchRunStatus::Completed): void
     {
         $this->update(['status' => $status, 'finished_at' => now()]);
+    }
+
+    /**
+     * Guard a review action on this run (spec 59: refine, commit, discard): a run
+     * staged for a user can only be acted on as that user — the signed-in user,
+     * or the one a headless caller passes (`AiGenerator::forUser()`). A run without
+     * a user (staged headless, nobody signed in) has no owner and no conversation
+     * to protect, so anyone may act on it. Users are compared by auth identifier,
+     * as `user_id` stores it.
+     *
+     * @throws StagedRunException
+     */
+    public function ensureActingUser(?Authenticatable $user): void
+    {
+        if ($this->user_id === null) {
+            return;
+        }
+
+        if ($user === null || (string) $user->getAuthIdentifier() !== $this->user_id) {
+            throw StagedRunException::notOwner();
+        }
     }
 
     /**

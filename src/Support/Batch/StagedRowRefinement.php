@@ -12,8 +12,12 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * the rows.
  *
  * Applying, per sent row:
- * - returned in `records` → its fields (sanitized) are merged over `proposed`,
- *   the row is `ready` and its reason cleared; outcome `updated`;
+ * - returned in `records` → its schema fields (sanitized; any other key the AI
+ *   adds is dropped) are merged over `proposed`, the row is `ready` and its
+ *   reason cleared; outcome `updated`. If the merged values still miss a
+ *   required field (typically a failed row, which has no values yet, answered
+ *   with a partial record), nothing is applied and the row is `failed` with
+ *   reason `incomplete answer: missing …` instead — a ready row must be writable;
  * - in `failed` → `failed` with the AI's reason, `proposed` kept; outcome `failed`;
  * - neither → left as it was; outcome `no_response`.
  *
@@ -35,14 +39,6 @@ final class StagedRowRefinement
     public const FAILED = 'failed';
 
     public const NO_RESPONSE = 'no_response';
-
-    /** Keys of a sent record that are not fields of the row. */
-    private const SENT_ONLY_KEYS = [
-        BatchPromptBuilder::ROW_KEY,
-        BatchPromptBuilder::COMMENT_KEY,
-        BatchPromptBuilder::INPUT_KEY,
-        BatchPromptBuilder::REASON_KEY,
-    ];
 
     /**
      * The row as the refine turn sends it: its id, the input it was generated
@@ -89,8 +85,10 @@ final class StagedRowRefinement
 
     /**
      * @param  array<int|string, SolarisStagedRecord>  $rows  the chunk's rows, keyed by id
+     * @param  array<int, string>  $columns  the response schema's fields; other returned keys are dropped
+     * @param  array<int, string>  $required  the fields a ready row must have
      */
-    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt): void
+    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = []): void
     {
         $byId = [];
         foreach ($rows as $row) {
@@ -104,7 +102,7 @@ final class StagedRowRefinement
             $id = $record[BatchPromptBuilder::ROW_KEY] ?? null;
 
             if (is_scalar($id) && isset($byId[(string) $id]) && ! isset($answers[(string) $id])) {
-                $answers[(string) $id] = [self::UPDATED, array_diff_key($record, array_flip(self::SENT_ONLY_KEYS))];
+                $answers[(string) $id] = self::answer($byId[(string) $id], array_intersect_key($record, array_flip($columns)), $required);
             }
         }
 
@@ -121,6 +119,23 @@ final class StagedRowRefinement
 
             self::applyTo($row, $outcome, $answer, $turn, $sanitizers, $sentAt);
         }
+    }
+
+    /**
+     * A returned record as an outcome: `updated` with its fields, or `failed`
+     * when the row would still miss a required field.
+     *
+     * @param  array<string, mixed>  $fields
+     * @param  array<int, string>  $required
+     * @return array{0: string, 1: array<string, mixed>|string}
+     */
+    private static function answer(SolarisStagedRecord $row, array $fields, array $required): array
+    {
+        $missing = array_values(array_diff($required, array_keys([...($row->proposed ?? []), ...$fields])));
+
+        return $missing === []
+            ? [self::UPDATED, $fields]
+            : [self::FAILED, 'incomplete answer: missing '.implode(', ', $missing)];
     }
 
     /**

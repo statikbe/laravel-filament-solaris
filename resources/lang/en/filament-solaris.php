@@ -69,6 +69,7 @@ return [
     'review' => [
         'nothing_to_refine' => 'Comment on rows, or select rows and comment on them, before submitting the review.',
         'not_staged' => 'This run is not awaiting review (status: :status).',
+        'not_owner' => 'This review belongs to another user.',
     ],
 
     'dictation' => [

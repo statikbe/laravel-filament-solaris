@@ -173,6 +173,19 @@ it('applies the sanitizers to the proposed values', function () {
     expect($run->stagedRecords()->sole()->proposed)->toBe(['name' => 'A']);
 });
 
+it('stages only the schema fields of a returned record', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A', 'slug' => 'invented', '_secret' => 'x', 'is_admin' => true]], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->stageInline();
+
+    expect($run->stagedRecords()->sole()->proposed)->toBe(['name' => 'A']);
+});
+
 it('retries a failed AI call before staging', function () {
     $call = 0;
     SolarisAgent::fake(function () use (&$call): array {

@@ -35,6 +35,12 @@ beforeEach(function () {
         (require __DIR__.'/../../../vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
     }
 
+    Schema::dropIfExists('users');
+    Schema::create('users', function ($table) {
+        $table->id();
+        $table->timestamps();
+    });
+
     Schema::dropIfExists('seed_categories');
     Schema::create('seed_categories', function ($table) {
         $table->id();
@@ -47,6 +53,7 @@ beforeEach(function () {
 
 afterEach(function () {
     AiGeneratorFake::reset();
+    Schema::dropIfExists('users');
     Schema::dropIfExists('seed_categories');
     foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
@@ -88,11 +95,14 @@ function refineRowAt(SolarisBatchRun $run, int $position): SolarisStagedRecord
     return $run->stagedRecords()->where('position', $position)->firstOrFail();
 }
 
-function signInRefineUser(): void
+function signInRefineUser(int $id = 1): User
 {
-    $user = new User;
-    $user->id = 1;
+    $user = User::query()->find($id) ?? new User;
+    $user->id = $id;
+    $user->save();
     test()->actingAs($user);
+
+    return $user;
 }
 
 it('sends only the commented, non-excluded rows with their input, values and comment', function () {
@@ -437,4 +447,97 @@ it('sends one row per call for a one-call-per-row run, its prompt closure gettin
 
     AiGenerator::assertCalledTimes(2);
     expect($received)->toBe([[['name' => 'src-0']], [['name' => 'src-1']]]);
+});
+
+it('refuses a run staged by another user', function (?int $actingId) {
+    signInRefineUser(1);
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+    $run = refineGenerator(rows: [['name' => 'a']])->stageInline();
+    refineRowAt($run, 0)->addDraftComment('c');
+
+    if ($actingId === null) {
+        auth()->logout();
+    } else {
+        signInRefineUser($actingId);
+    }
+
+    AiGeneratorFake::reset();
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    expect(fn () => refineGenerator()->refine($run->fresh(), null))
+        ->toThrow(StagedRunException::class, 'This review belongs to another user.');
+
+    AiGenerator::assertNotCalled();
+    expect($run->fresh()->conversation_id)->toBeNull();
+})->with([
+    'another signed-in user' => [2],
+    'nobody signed in' => [null],
+]);
+
+it('lets ->forUser() act as the run\'s owner from headless code', function () {
+    $owner = signInRefineUser(1);
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+    $run = refineGenerator(rows: [['name' => 'a']])->stageInline();
+    $row = refineRowAt($run, 0);
+    $row->addDraftComment('c');
+    auth()->logout();
+
+    AiGeneratorFake::reset();
+    AiGenerator::fake(['records' => [['_row' => $row->id, 'name' => 'A2']], 'failed' => []]);
+
+    refineGenerator()->forUser($owner)->refine($run->fresh(), null);
+
+    expect($row->refresh()->proposed)->toBe(['name' => 'A2'])
+        ->and($run->fresh()->conversation_id)->toBeString();
+});
+
+it('refines a run without a user statelessly, storing no conversation', function () {
+    signInRefineUser(1);
+
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
+    $row = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $row->id, 'name' => 'A2']], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    expect($row->refresh()->proposed)->toBe(['name' => 'A2'])
+        ->and($run->fresh()->conversation_id)->toBeNull()
+        ->and(DB::table('agent_conversations')->count())->toBe(0);
+});
+
+it('keeps only the schema fields of a returned record', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
+    $row = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $row->id, 'name' => 'A2', 'description' => 'd', 'slug' => 'invented', '_secret' => 'x', 'is_admin' => true]], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    expect($row->refresh()->proposed)->toBe(['name' => 'A2', 'description' => 'd'])
+        ->and($row->comments[0]['changed'])->toBe(['name', 'description']);
+});
+
+it('keeps a failed row failed when the answer misses a required field', function () {
+    $run = refineStagedRun([['proposed' => null, 'status' => StagedRecordStatus::Failed, 'reason' => 'not a company', 'draft_comment' => 'It is']]);
+    $row = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $row->id, 'description' => 'only this']], 'failed' => []]);
+
+    AiGenerator::make()
+        ->prompt('p')
+        ->forModel(SeedCategory::class)
+        ->only(['name', 'description'])
+        ->inputRows(Rows::from([]))
+        ->resultsTo(Create::records())
+        ->refine($run, null);
+
+    $row->refresh();
+
+    expect($row->status)->toBe(StagedRecordStatus::Failed)
+        ->and($row->reason)->toBe('incomplete answer: missing name')
+        ->and($row->proposed)->toBeNull()
+        ->and($row->comments[0])->toMatchArray(['outcome' => 'failed', 'changed' => [], 'reason' => 'incomplete answer: missing name']);
 });
