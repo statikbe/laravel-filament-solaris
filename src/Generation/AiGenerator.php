@@ -5,12 +5,14 @@ namespace Statikbe\FilamentSolaris\Generation;
 use Closure;
 use Generator;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Ai\Enums\Lab;
@@ -23,6 +25,7 @@ use RuntimeException;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
+use Statikbe\FilamentSolaris\Contracts\StagedRunConfigurator;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
@@ -47,6 +50,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
@@ -141,6 +145,9 @@ class AiGenerator
 
     /** @var array<string, mixed> */
     protected array $callSourceData = [];
+
+    /** @var class-string<StagedRunConfigurator>|null set by {@see reviewUsing()} */
+    protected ?string $reviewConfigurator = null;
 
     public function __construct()
     {
@@ -361,6 +368,39 @@ class AiGenerator
         $this->user = $user;
 
         return $this;
+    }
+
+    /**
+     * The configurator that restores what a staged run's stored config cannot
+     * carry when the review page or the queue rebuilds this generator with
+     * {@see fromStagedRun()}, and decides who may review the run (spec 60).
+     * Stored on the run at staging.
+     *
+     * @param  class-string<StagedRunConfigurator>  $class
+     */
+    public function reviewUsing(string $class): static
+    {
+        $this->reviewConfigurator = self::validateConfigurator($class);
+
+        return $this;
+    }
+
+    /** @return class-string<StagedRunConfigurator>|null */
+    public function getReviewConfigurator(): ?string
+    {
+        return $this->reviewConfigurator;
+    }
+
+    /**
+     * @return class-string<StagedRunConfigurator>
+     */
+    protected static function validateConfigurator(mixed $class): string
+    {
+        if (! is_string($class) || ! is_subclass_of($class, StagedRunConfigurator::class)) {
+            throw new InvalidArgumentException('AiGenerator: ->reviewUsing() expects a class implementing '.StagedRunConfigurator::class.'; got '.(is_string($class) ? $class : get_debug_type($class)).'.');
+        }
+
+        return $class;
     }
 
     // ── Run API: what goes in, where results go ──────────────────
@@ -618,9 +658,10 @@ class AiGenerator
         $staging = $this->stagingMeta($rows);
 
         $run = $this->createTrackedRun($rows === null ? null : count($rows));
-        $run->update(['meta' => [...($run->meta ?? []), 'staging' => $staging]]);
 
         try {
+            $run->update(['meta' => [...($run->meta ?? []), 'staging' => $staging, 'review' => $this->reviewMeta($run)]]);
+
             // Staged rows would touch the run once per insert; the status update below touches it once.
             Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->stageRows($run, $rows, $staging['columns']));
         } catch (Throwable $e) {
@@ -1160,6 +1201,398 @@ class AiGenerator
         ];
     }
 
+    // ── Rebuilding from a staged run (spec 60) ───────────────────
+
+    /**
+     * Rebuild the generator a run was staged with from the config stored on it,
+     * without the original instance — for the review page and the queue: the
+     * resolved prompt, the schema (`forModel()` or the resolved `->schema()`),
+     * the destination (Create / Update / a Handle class handler, with class
+     * hooks, retries and result collection), class sanitizers, provider, model,
+     * timeout, generation options, run-level attachments and the rows mode
+     * (rows per call, one call per row, context columns, from-scratch count)
+     * with the run's user input over an empty source (refine and commit read
+     * the staged rows). The configurator registered with {@see reviewUsing()}
+     * then gets the generator to restore the rest (tools, closures).
+     *
+     * Not restored: the acting user (`forUser()`) and the Livewire component;
+     * the run's inline options come from {@see stagedRunOptions()}.
+     *
+     * @throws InvalidArgumentException when the run has no stored config, needs a configurator it has not got, or the configurator does not restore the destination
+     */
+    public static function fromStagedRun(SolarisBatchRun $run): static
+    {
+        $review = $run->meta['review'] ?? null;
+
+        if (! is_array($review)) {
+            throw new InvalidArgumentException("AiGenerator: run {$run->id} has no stored generator config; only a run staged with ->stageInline() or ->stageQueued() can be rebuilt.");
+        }
+
+        $configurator = isset($review['configurator']) ? self::validateConfigurator($review['configurator']) : null;
+
+        self::assertRebuildable(
+            array_values(array_map('strval', (array) ($review['restore'] ?? []))),
+            array_values(array_map('strval', (array) ($review['blockers'] ?? []))),
+            $configurator,
+        );
+
+        $config = self::decryptStagedConfig($run);
+
+        $generator = new static;
+        $generator->applyStagedConfig($config, (array) ($run->meta['userInput'] ?? []));
+        $generator->reviewConfigurator = $configurator;
+
+        if ($configurator !== null) {
+            $configured = app($configurator)->configure($generator, $run);
+
+            if (! $configured instanceof static) {
+                throw new UnexpectedValueException("AiGenerator: {$configurator}::configure() must return the ".static::class.' it was given (or one like it); got '.get_debug_type($configured).'.');
+            }
+
+            $generator = $configured;
+        }
+
+        if ($generator->destination === null) {
+            throw new InvalidArgumentException('AiGenerator: run '.$run->id.' was staged with a destination its stored config cannot carry; '.($configurator ?? 'its configurator').'::configure() must restore it with ->resultsTo().');
+        }
+
+        return $generator;
+    }
+
+    /**
+     * The inline options a staged run's refine and commit run with when rebuilt
+     * from the run ({@see fromStagedRun()}): its AI-call retries, completion
+     * handlers, failure report and completion message class.
+     */
+    public static function stagedRunOptions(SolarisBatchRun $run): Inline
+    {
+        $config = self::decryptStagedConfig($run);
+        $meta = $run->meta ?? [];
+
+        $options = Inline::make()
+            ->retries($config->run->aiRetries, $config->run->aiBackoff)
+            ->onCompletion((array) ($meta['completionHandlers'] ?? []))
+            ->failureReport((bool) ($meta['attach_failure_report'] ?? true));
+
+        if ($config->completionMessage !== null) {
+            $options->completionMessage($config->completionMessage);
+        }
+
+        return $options;
+    }
+
+    /**
+     * Whether this generator can be rebuilt from the run it stages (spec 60) —
+     * needed for queued staging and the review page, not for the action's
+     * overlay (which rebuilds from the action). A closure (prompt over the rows,
+     * handler, retryWhen, write hook, sanitizer), tools or local attachments need
+     * a configurator ({@see reviewUsing()}); a closure completion message or
+     * per-row attachments on a Handle destination cannot be rebuilt at all.
+     * `$options` are the run's options (their completion message counts).
+     *
+     * @throws InvalidArgumentException naming what cannot be stored, and how to fix it
+     */
+    public function ensureRebuildableFromRun(Inline|Queued|null $options = null): void
+    {
+        $previous = $this->runOptions;
+        $this->runOptions = $options ?? $this->runOptions;
+
+        try {
+            ['restore' => $restore, 'blockers' => $blockers] = $this->rebuildGaps();
+        } finally {
+            $this->runOptions = $previous;
+        }
+
+        self::assertRebuildable($restore, $blockers, $this->reviewConfigurator);
+    }
+
+    /**
+     * @param  array<int, string>  $restore
+     * @param  array<int, string>  $blockers
+     */
+    protected static function assertRebuildable(array $restore, array $blockers, ?string $configurator): void
+    {
+        if ($blockers !== []) {
+            throw new InvalidArgumentException('AiGenerator: this run cannot be rebuilt from its stored config (review page, queued staging), not even by a ->reviewUsing() configurator: it has '.implode(', ', $blockers).'.');
+        }
+
+        if ($restore !== [] && $configurator === null) {
+            throw new InvalidArgumentException('AiGenerator: this run cannot be rebuilt from its stored config (review page, queued staging): it has '.implode(', ', $restore).'. Restore them in a '.class_basename(StagedRunConfigurator::class).' registered with ->reviewUsing(YourConfigurator::class).');
+        }
+    }
+
+    /**
+     * What the stored config leaves out: `restore` — parts a configurator must
+     * put back — and `blockers` — parts nothing can put back.
+     *
+     * @return array{restore: array<int, string>, blockers: array<int, string>}
+     */
+    protected function rebuildGaps(): array
+    {
+        $restore = [];
+        $blockers = [];
+
+        if ($this->prompt instanceof Closure && $this->sourceRows() !== null) {
+            $restore[] = 'a closure prompt over the rows';
+        }
+
+        if (! SanitizerExecutor::make($this->sanitizer, $this->fieldSanitizers)->isSerializable()) {
+            $restore[] = 'a closure sanitizer';
+        }
+
+        $destination = $this->destination;
+
+        if ($destination instanceof Handle) {
+            if ($destination->getHandler() instanceof Closure) {
+                $restore[] = 'a closure handler';
+            }
+
+            if ($destination->getRetryWhen() instanceof Closure) {
+                $restore[] = 'a closure retryWhen';
+            }
+
+            if ($this->inputRows instanceof PerRowSource && $this->inputRows->getAttachmentsResolver() !== null) {
+                $blockers[] = 'per-row attachments on a Handle destination';
+            }
+        } elseif ($destination !== null) {
+            if ($destination->getAfterWritten() instanceof Closure) {
+                $restore[] = 'a closure afterWritten hook';
+            }
+
+            if ($destination->getAfterChunkWritten() instanceof Closure) {
+                $restore[] = 'a closure afterChunkWritten hook';
+            }
+        }
+
+        if ($this->tools !== null) {
+            $restore[] = 'tools';
+        }
+
+        if ($this->storableAttachments() === null) {
+            $restore[] = 'local attachments';
+        }
+
+        if ($this->runOptions?->getCompletionMessage() instanceof Closure) {
+            $blockers[] = 'a closure completionMessage (use a class implementing '.CompletionMessage::class.')';
+        }
+
+        return ['restore' => $restore, 'blockers' => $blockers];
+    }
+
+    /**
+     * The run's `review` meta: the configurator class, the parts it must
+     * restore, the parts nothing can, and the encrypted {@see StagedRunConfig}.
+     *
+     * @return array{configurator: class-string<StagedRunConfigurator>|null, restore: array<int, string>, blockers: array<int, string>, config: string|null}
+     */
+    protected function reviewMeta(SolarisBatchRun $run): array
+    {
+        ['restore' => $restore, 'blockers' => $blockers] = $this->rebuildGaps();
+
+        try {
+            $config = Crypt::encrypt($this->stagedRunConfig($run));
+        } catch (Throwable $e) {
+            // A sanitizer or schema object that does not serialise, or no app key:
+            // the run still stages (the overlay rebuilds from the action), it just
+            // cannot be rebuilt from the run.
+            $config = null;
+            $blockers[] = 'a config that cannot be stored ('.$e->getMessage().')';
+        }
+
+        return [
+            'configurator' => $this->reviewConfigurator,
+            'restore' => $restore,
+            'blockers' => $blockers,
+            'config' => $config,
+        ];
+    }
+
+    /**
+     * This generator's closure-free snapshot for {@see fromStagedRun()}.
+     */
+    protected function stagedRunConfig(SolarisBatchRun $run): StagedRunConfig
+    {
+        $default = $this->sanitizer === null ? null : SanitizerExecutor::wrap($this->sanitizer);
+        $default = $default !== null && (new SanitizerExecutor($default))->isSerializable() ? $default : null;
+
+        $fields = [];
+        foreach ($this->fieldSanitizers as $field => $sanitizer) {
+            $wrapped = SanitizerExecutor::wrap($sanitizer);
+
+            if ((new SanitizerExecutor(null, [$field => $wrapped]))->isSerializable()) {
+                $fields[$field] = $wrapped;
+            }
+        }
+
+        $sanitizers = new SanitizerExecutor($default, $fields);
+        $completionMessage = $this->runOptions?->getCompletionMessage();
+        $destination = $this->destination;
+
+        return new StagedRunConfig(
+            run: $this->makeRunConfig($run, 1, $sanitizers->isEmpty() ? null : $sanitizers),
+            prompt: $this->storablePrompt(),
+            rowsMode: match (true) {
+                $this->sourceRows() === null => StagedRunConfig::ROWS_SCRATCH,
+                $this->inputRows instanceof PerRowSource => StagedRunConfig::ROWS_PER_ROW,
+                default => StagedRunConfig::ROWS_BATCHED,
+            },
+            perCall: $this->inputRows instanceof SourceRows ? $this->inputRows->getPerCall() : 1,
+            contextColumns: $this->contextColumns(),
+            recordCount: $this->recordCount(),
+            destinationStored: $destination instanceof Handle
+                ? ! $destination->getHandler() instanceof Closure && ! $destination->getRetryWhen() instanceof Closure
+                : $destination !== null && ! $destination->getAfterWritten() instanceof Closure && ! $destination->getAfterChunkWritten() instanceof Closure,
+            attachments: $this->storableAttachments() ?? [],
+            sanitizer: $default,
+            fieldSanitizers: $fields,
+            completionMessage: is_string($completionMessage) ? $completionMessage : null,
+        );
+    }
+
+    /**
+     * The prompt as text: a string as is, a View rendered, a from-scratch
+     * closure called with the user input (as staging does). A closure over the
+     * rows has no single text: null, for the configurator to restore.
+     */
+    protected function storablePrompt(): ?string
+    {
+        $prompt = $this->prompt;
+
+        if ($prompt instanceof Closure) {
+            if ($this->sourceRows() !== null) {
+                return null;
+            }
+
+            $prompt = $prompt($this->resolveUserInput());
+        }
+
+        return (string) ($prompt instanceof View ? $prompt->render() : $prompt);
+    }
+
+    /**
+     * The run-level attachments as File::toArray() payloads, or null when one
+     * cannot be stored (a local path, a non-Arrayable file).
+     *
+     * @return array<int, array<string, mixed>>|null
+     */
+    protected function storableAttachments(): ?array
+    {
+        try {
+            return $this->serializeAttachments($this->attachments);
+        } catch (RuntimeException) {
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function applyStagedConfig(StagedRunConfig $config, array $userInput): void
+    {
+        $batch = $config->run;
+
+        $this->prompt($config->prompt ?? '')
+            ->provider($batch->provider, $batch->model)
+            ->timeout($batch->timeout)
+            ->options(new GenerationOptions($batch->temperature, $batch->maxTokens, $batch->maxSteps, $batch->topP))
+            ->eventSource($batch->actionName, $batch->actionClass)
+            ->attachments(array_values(array_filter(array_map(
+                static fn (array $data): ?File => File::fromArray($data),
+                $config->attachments,
+            ))));
+
+        if ($batch->modelClass !== null) {
+            $this->forModel($batch->modelClass)
+                ->only($batch->onlyColumns)
+                ->except($batch->exceptColumns)
+                ->columnHints($batch->columnHints)
+                ->columnEnums($batch->columnEnums);
+        }
+
+        if ($batch->customSchema !== null) {
+            $properties = $batch->customSchema;
+            $this->schema(static fn (): array => $properties);
+        }
+
+        if ($config->sanitizer !== null) {
+            $this->sanitize($config->sanitizer);
+        }
+
+        foreach ($config->fieldSanitizers as $field => $sanitizer) {
+            $this->sanitizeField($field, $sanitizer);
+        }
+
+        $rows = match ($config->rowsMode) {
+            StagedRunConfig::ROWS_SCRATCH => Rows::generate($config->recordCount),
+            StagedRunConfig::ROWS_PER_ROW => Rows::from([])->context($config->contextColumns)->onePerCall(),
+            default => Rows::from([])->perCall($config->perCall)->context($config->contextColumns),
+        };
+        $this->inputRows($rows->userInput($userInput));
+
+        if ($config->destinationStored) {
+            $this->resultsTo($this->storedDestination($batch));
+        }
+    }
+
+    protected function storedDestination(BatchRunConfig $batch): Create|Update|Handle
+    {
+        if ($batch->writeTerminal === null) {
+            $handler = $batch->handler ?? throw new UnexpectedValueException('AiGenerator: a stored Handle destination has no handler class.');
+
+            $handle = ($batch->handlerPerChunk ? Handle::bulk($handler) : Handle::using($handler))
+                ->tries($batch->handlerTries)
+                ->backoff($batch->handlerBackoff)
+                ->collectResults($batch->collectResults);
+
+            return $batch->handlerRetryWhen === null ? $handle : $handle->retryWhen($batch->handlerRetryWhen);
+        }
+
+        $destination = ($batch->writeTerminal === RecordWriter::UPDATE ? Update::records() : Create::records())
+            ->collectResults($batch->collectResults);
+
+        if ($batch->afterWritten !== null) {
+            $destination->afterWritten($batch->afterWritten);
+        }
+
+        if ($batch->afterChunkWritten !== null) {
+            $destination->afterChunkWritten($batch->afterChunkWritten);
+        }
+
+        return $destination;
+    }
+
+    protected static function decryptStagedConfig(SolarisBatchRun $run): StagedRunConfig
+    {
+        $stored = $run->meta['review']['config'] ?? null;
+
+        if (! is_string($stored)) {
+            throw new InvalidArgumentException("AiGenerator: run {$run->id} has no stored generator config; only a run staged with ->stageInline() or ->stageQueued() can be rebuilt.");
+        }
+
+        try {
+            $config = Crypt::decrypt($stored);
+        } catch (DecryptException $e) {
+            throw new InvalidArgumentException("AiGenerator: the stored generator config of run {$run->id} cannot be read (was the app key rotated?).", 0, $e);
+        }
+
+        if (! $config instanceof StagedRunConfig) {
+            throw new UnexpectedValueException("AiGenerator: the stored generator config of run {$run->id} is not a StagedRunConfig.");
+        }
+
+        return $config;
+    }
+
+    /**
+     * @template T
+     *
+     * @param  T|Closure  $value
+     * @return T|null
+     */
+    protected static function withoutClosure(mixed $value): mixed
+    {
+        return $value instanceof Closure ? null : $value;
+    }
+
     /**
      * Dispatch the run to the queue (a Bus::batch of per-chunk jobs) and return the
      * persisted {@see SolarisBatchRun} handle — the outcome arrives later via events
@@ -1304,6 +1737,23 @@ class AiGenerator
             throw new LogicException('AiGenerator::buildRunConfig() received a closure handler or retryWhen; runQueued() should have rejected it.');
         }
 
+        return $this->makeRunConfig($run, $jobCount, $this->resolveSanitizers());
+    }
+
+    /**
+     * The worker config of this generator, closures left out: a closure write
+     * hook, handler or retryWhen becomes null. {@see buildRunConfig()} has
+     * rejected them for a queued run; a staged run's snapshot
+     * ({@see StagedRunConfig()}) lists them for its configurator instead.
+     */
+    protected function makeRunConfig(SolarisBatchRun $run, int $jobCount, ?SanitizerExecutor $sanitizers): BatchRunConfig
+    {
+        $afterWritten = self::withoutClosure($this->writeDestination()?->getAfterWritten());
+        $afterChunkWritten = self::withoutClosure($this->writeDestination()?->getAfterChunkWritten());
+        $handle = $this->destination instanceof Handle ? $this->destination : null;
+        $handler = self::withoutClosure($handle?->getHandler());
+        $retryWhen = self::withoutClosure($handle?->getRetryWhen());
+
         $queued = $this->runOptions instanceof Queued ? $this->runOptions : null;
         $throttle = $queued?->getThrottle();
 
@@ -1324,7 +1774,7 @@ class AiGenerator
             maxTokens: $this->options->maxTokens,
             maxSteps: $this->options->maxSteps,
             topP: $this->options->topP,
-            sanitizers: $this->resolveSanitizers(),
+            sanitizers: $sanitizers,
             afterWritten: $afterWritten,
             afterChunkWritten: $afterChunkWritten,
             handler: $handler,
@@ -1339,8 +1789,8 @@ class AiGenerator
             throttleKey: $throttle['key'] ?? 'solaris',
             throttleWindowMinutes: $throttle === null ? null : $this->throttleWindowMinutes($jobCount, $throttle['perMinute']),
             actionClass: $this->sourceClass,
-            aiRetries: $queued?->getRetries() ?? 0,
-            aiBackoff: $queued?->getBackoff() ?? [5, 30, 120],
+            aiRetries: $this->runOptions?->getRetries() ?? 0,
+            aiBackoff: $this->runOptions?->getBackoff() ?? [5, 30, 120],
             handlerTries: $handle?->getTries() ?? 1,
             handlerBackoff: $handle?->getBackoff() ?? [5, 30, 120],
             handlerRetryWhen: $retryWhen,
