@@ -3,6 +3,7 @@
 use Filament\Actions\Testing\TestAction;
 use Filament\Support\Enums\Width;
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Livewire\Features\SupportTesting\Testable;
@@ -15,6 +16,7 @@ use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\OtherReviewGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewGenerateComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewRowGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 /*
@@ -420,6 +422,16 @@ it('refuses to mount the overlay for a run it did not stage', function (?string 
     'forged token' => [str_repeat('0', 64)],
 ]);
 
+it('mounts the overlay the same way with the run\'s own token (control for the refusal above)', function () {
+    [$staged, $run] = openImportReview();
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->set('mountedActions', [['name' => 'reviewImport', 'arguments' => [], 'context' => [], 'data' => []]])
+        ->call('mountAction', AiGenerateAction::REVIEW_ACTION, $staged->get('mountedActions.1.arguments'))
+        ->assertActionMounted(overlayMounted())
+        ->assertSet('mountedActions.1.arguments.runId', $run->id);
+});
+
 it('has no review action without ->withPreview()', function () {
     actAsReviewer();
 
@@ -816,4 +828,154 @@ it('closes the action when the step is closed', function () {
     expect($page->instance()->getMountedAction()->getParentActionsToCancelOnClose())->toBeTrue();
 
     $page->call('unmountAction', true)->assertSet('mountedActions', []);
+});
+
+it('starts a new run without the step\'s marker on the action', function () {
+    actAsReviewer();
+    unfinishedRun();
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->assertSet('mountedActions.0.arguments.solarisResumeStep', true)
+        ->callMountedAction()
+        ->assertActionMounted([TestAction::make('reviewImport')])
+        ->assertSet('mountedActions.0.arguments', []);
+});
+
+it('resumes a run in the same laravel/ai conversation', function () {
+    [$page, $run] = openImportReview();
+    $acme = stagedRow($run, 0);
+    $acme->addDraftComment('Shorter');
+
+    AiGenerateAction::fake(['records' => [['_row' => $acme->id, 'name' => 'Acme', 'description' => 'Firm']], 'failed' => []]);
+    relayReview($page, $run->id, 'refine')->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: true);
+
+    $conversationId = $run->refresh()->conversation_id;
+    expect($conversationId)->not->toBeNull();
+
+    // Kept for later; later the action is clicked again and the run resumed.
+    $acme->refresh()->addDraftComment('Even shorter');
+    $resumed = Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertActionMounted(overlayMounted());
+
+    AiGenerateAction::fake(['records' => [['_row' => $acme->id, 'name' => 'Acme', 'description' => 'Co']], 'failed' => []]);
+    relayReview($resumed, $run->id, 'refine')->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: true);
+
+    expect($run->refresh()->conversation_id)->toBe($conversationId)
+        ->and(DB::table('agent_conversation_messages')->where('conversation_id', $conversationId)->count())->toBe(4)
+        ->and($acme->refresh()->proposed['description'])->toBe('Co');
+});
+
+it('does not reopen a run when the action was reconfigured since', function (string $action, string $message) {
+    actAsReviewer();
+    $run = unfinishedRun(['action_name' => $action]);
+    AiGenerateAction::fake(['a' => 'x']);
+
+    $page = Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction($action)
+        ->assertActionMounted(resumeStepMounted($action));
+
+    expect(fn () => $page->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id]))
+        ->toThrow(InvalidArgumentException::class, $message);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
+})->with([
+    'queued' => ['reviewQueued', '->withPreview() cannot be combined with ->queued()'],
+    'closure-gated queued' => ['reviewQueuedClosure', '->withPreview() cannot be combined with ->queued()'],
+    'single call' => ['reviewSingleCall', '->withPreview() needs rows to review'],
+]);
+
+// ── Record-scoped (per-row) actions ─────────────────────────────
+
+/**
+ * Stage a run with the per-row action on `$record`'s row.
+ *
+ * @return array{0: Testable, 1: SolarisBatchRun}
+ */
+function stageRowReview(SeedCategory $record): array
+{
+    AiGenerateAction::fakeEach([[
+        'records' => [['_index' => 0, 'name' => $record->name.' child', 'description' => 'Child of '.$record->name]],
+        'failed' => [],
+    ]]);
+
+    $before = SolarisBatchRun::query()->pluck('id')->all();
+
+    $page = Livewire::test(ReviewRowGenerateComponent::class)
+        ->callAction(TestAction::make('reviewRow')->table($record));
+
+    return [$page, SolarisBatchRun::query()->whereKeyNot($before)->sole()];
+}
+
+it('binds a per-row review to its record: another row neither lists, resumes nor approves it', function () {
+    ReviewRowGenerateComponent::$handled = [];
+    actAsReviewer();
+    $alpha = SeedCategory::query()->create(['name' => 'Alpha']);
+    $beta = SeedCategory::query()->create(['name' => 'Beta']);
+
+    [$staged, $run] = stageRowReview($alpha);
+    $staged->assertActionMounted([TestAction::make('reviewRow')->table($alpha), TestAction::make(AiGenerateAction::REVIEW_ACTION)]);
+    $alphaArguments = $staged->get('mountedActions.1.arguments');
+
+    // Beta's row: no step, the form-less action stages its own run straight away.
+    [$onBeta, $betaRun] = stageRowReview($beta);
+    $onBeta->assertActionNotMounted([TestAction::make('reviewRow')->table($beta), TestAction::make(AiGenerateAction::RESUME_ACTION)])
+        ->assertSet('mountedActions.1.arguments.runId', $betaRun->id);
+
+    $betaEntry = $onBeta->get('mountedActions.0');
+
+    // A resume of Alpha's run crafted on Beta's row is refused.
+    $crafted = Livewire::test(ReviewRowGenerateComponent::class)
+        ->set('mountedActions', [
+            [...$betaEntry, 'arguments' => ['solarisResumeStep' => true]],
+            ['name' => AiGenerateAction::RESUME_ACTION, 'arguments' => [], 'context' => []],
+        ])
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertSet('mountedActions.1.name', AiGenerateAction::RESUME_ACTION);
+
+    expect(collect($crafted->get('mountedActions'))->pluck('arguments.reviewToken')->filter()->all())->toBe([]);
+
+    // Alpha's overlay token does not mount on Beta's row…
+    Livewire::test(ReviewRowGenerateComponent::class)
+        ->set('mountedActions', [$betaEntry])
+        ->call('mountAction', AiGenerateAction::REVIEW_ACTION, $alphaArguments)
+        ->assertSet('mountedActions', [$betaEntry]);
+
+    // …and a request through a stack set by hand on Beta's row cannot approve it.
+    $forged = Livewire::test(ReviewRowGenerateComponent::class)
+        ->set('mountedActions', [$betaEntry, ['name' => AiGenerateAction::REVIEW_ACTION, 'arguments' => $alphaArguments, 'context' => []]]);
+
+    relayReview($forged, $run->id, 'commit')->assertNotDispatched(ReviewStagedRun::UPDATED);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(ReviewRowGenerateComponent::$handled)->toBe([]);
+
+    // Alpha's row lists it and resumes it, and approving it there writes it.
+    $onAlpha = Livewire::test(ReviewRowGenerateComponent::class)
+        ->mountAction(TestAction::make('reviewRow')->table($alpha))
+        ->assertActionMounted([TestAction::make('reviewRow')->table($alpha), TestAction::make(AiGenerateAction::RESUME_ACTION)])
+        ->assertMountedActionModalSeeHtml($run->id)
+        ->assertMountedActionModalDontSeeHtml($betaRun->id)
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertSet('mountedActions.1.arguments.runId', $run->id);
+
+    relayReview($onAlpha, $run->id, 'commit')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'commit', ok: true);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Completed)
+        ->and(ReviewRowGenerateComponent::$handled)->toHaveCount(1)
+        ->and(ReviewRowGenerateComponent::$handled[0]->output['name'])->toBe('Alpha child');
+});
+
+it('keeps a header action\'s runs unbound to any record', function () {
+    [, $run] = openImportReview();
+
+    expect($run->meta)->not->toHaveKey('review_record');
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->assertActionMounted(resumeStepMounted())
+        ->assertMountedActionModalSeeHtml($run->id);
 });

@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use Laravel\Ai\Exceptions\AiException;
@@ -1240,6 +1241,11 @@ class AiGenerateAction extends SolarisAction
             return;
         }
 
+        // Bind the run to the record the action is mounted on (none for a header action).
+        if (($record = $this->reviewRecordIdentity()) !== null) {
+            $run->forceFill(['meta' => [...($run->meta ?? []), 'review_record' => $record]])->save();
+        }
+
         $this->openReview((string) $run->getKey());
     }
 
@@ -1405,10 +1411,12 @@ class AiGenerateAction extends SolarisAction
         return $ok;
     }
 
-    /** Whether the run was staged by this action on this page. */
+    /** Whether the run was staged by this action on this page (and on the record it is mounted on). */
     protected function stagedHere(SolarisBatchRun $run): bool
     {
-        return $run->action_name === $this->getName() && $run->page === $this->getLivewire()::class;
+        return $run->action_name === $this->getName()
+            && $run->page === $this->getLivewire()::class
+            && ($run->meta['review_record'] ?? null) === $this->reviewRecordIdentity();
     }
 
     /**
@@ -1475,8 +1483,8 @@ class AiGenerateAction extends SolarisAction
     // ── Unfinished reviews (spec 59) ─────────────────────────────
 
     /**
-     * The signed-in user's Staged runs of this action on this page, newest
-     * first — the only runs the unfinished reviews step lists, resumes or discards.
+     * The signed-in user's Staged runs of this action on this page (and on
+     * the record it is mounted on), newest first — the only runs the unfinished reviews step lists, resumes or discards.
      *
      * @return Builder<SolarisBatchRun>
      */
@@ -1488,6 +1496,11 @@ class AiGenerateAction extends SolarisAction
             ->where('status', BatchRunStatus::Staged)
             ->where('action_name', $this->getName())
             ->where('page', $this->getLivewire()::class)
+            ->when(
+                $this->reviewRecordIdentity(),
+                fn (Builder $query, string $record) => $query->where('meta->review_record', $record),
+                fn (Builder $query) => $query->whereNull('meta->review_record'),
+            )
             ->when($userId === null, fn (Builder $query) => $query->whereRaw('1 = 0'))
             ->where('user_id', (string) $userId)
             ->latest()
@@ -1554,6 +1567,11 @@ class AiGenerateAction extends SolarisAction
 
         $livewire->unmountAction(cancelParentActions: false);
 
+        // The step is gone: the action is back to its own modal (or none).
+        $index = array_key_last($livewire->mountedActions);
+        unset($livewire->mountedActions[$index]['arguments'][self::RESUME_STEP_ARGUMENT]);
+        $this->arguments(Arr::except($this->getArguments(), self::RESUME_STEP_ARGUMENT));
+
         if (! $livewire->mountedActionHasSchema()) {
             $livewire->callMountedAction();
         }
@@ -1572,6 +1590,14 @@ class AiGenerateAction extends SolarisAction
             Notification::make()->warning()->title((string) filament_solaris_trans('review.notifications.not_found'))->send();
 
             return;
+        }
+
+        // The action may have changed since the run was staged: reopen the run
+        // only if this action could stage it now.
+        $this->validateConfiguration();
+
+        if ($this->isQueued($this->stagedUserInput($run))) {
+            throw self::previewWithQueuedException();
         }
 
         $this->ensureReviewable();
@@ -1623,7 +1649,25 @@ class AiGenerateAction extends SolarisAction
             $this->getName(),
             $this->getLivewire()::class,
             (string) auth()->id(),
+            $this->reviewRecordIdentity() ?? '',
         ]), (string) config('app.key'));
+    }
+
+    /**
+     * The record this action is mounted on (a per-row table action, a record
+     * page), as `morph class|key`, or null for an action without a record. A
+     * review is bound to it: a run staged on one row's record is never listed,
+     * resumed or acted on from another row.
+     */
+    protected function reviewRecordIdentity(): ?string
+    {
+        $record = $this->getRecord();
+
+        return match (true) {
+            $record instanceof Model => $record->getMorphClass().'|'.$record->getKey(),
+            is_array($record) => 'array|'.hash('sha256', (string) json_encode($record)),
+            default => null,
+        };
     }
 
     /**
