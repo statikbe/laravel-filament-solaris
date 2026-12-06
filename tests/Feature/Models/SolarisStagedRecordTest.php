@@ -163,3 +163,35 @@ it('resolves the staged records table from config', function () {
 
     expect((new SolarisStagedRecord)->getTable())->toBe('custom_staged');
 });
+
+it('ends with one conversation_id column whatever order the runs migrations run in', function (array $order) {
+    $dir = dirname(__DIR__, 3).'/database/migrations/';
+    $runs = FilamentSolaris::config()->getBatchRunsTable();
+    Schema::dropIfExists(FilamentSolaris::config()->getBatchStagedRecordsTable());
+    Schema::dropIfExists($runs);
+
+    foreach ($order as $name) {
+        (include $dir.$name.'.php')->up();
+    }
+
+    $columns = array_filter(Schema::getColumnListing($runs), fn (string $column) => $column === 'conversation_id');
+
+    expect($columns)->toHaveCount(1);
+})->with([
+    'create then add' => [['create_solaris_batch_runs_table', 'add_conversation_id_to_solaris_batch_runs_table']],
+    'add then create' => [['add_conversation_id_to_solaris_batch_runs_table', 'create_solaris_batch_runs_table']],
+]);
+
+it('adds conversation_id when upgrading a runs table created without it', function () {
+    $runs = FilamentSolaris::config()->getBatchRunsTable();
+    Schema::dropIfExists(FilamentSolaris::config()->getBatchStagedRecordsTable());
+    Schema::table($runs, function ($table) {
+        $table->dropIndex(['conversation_id']);
+        $table->dropColumn('conversation_id');
+    });
+    expect(Schema::hasColumn($runs, 'conversation_id'))->toBeFalse();
+
+    (include dirname(__DIR__, 3).'/database/migrations/add_conversation_id_to_solaris_batch_runs_table.php')->up();
+
+    expect(Schema::hasColumn($runs, 'conversation_id'))->toBeTrue();
+});
