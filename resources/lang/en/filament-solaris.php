@@ -189,6 +189,7 @@ return [
         'navigation_label' => 'Reviews',
         'title' => 'Reviews',
         'empty' => 'No reviews waiting for you.',
+        'capped' => 'Only the most recent reviews are listed (the latest :count of your own runs and of shared runs). Finish or discard older ones to see more.',
         'columns' => [
             'action' => 'Action',
             'started_by' => 'Started by',
@@ -212,7 +213,7 @@ return [
             'writing_description' => 'The approved rows are being written (:done of :total). You will be notified when it is done.',
             'writing_started' => 'Approved. The rows are being written; you will be notified when it is done.',
             'not_here_heading' => 'This review can only be continued from the action that started it',
-            'not_here_description' => 'Its generator cannot be rebuilt here. Open the action again to resume the review.',
+            'not_here_description' => 'Its generator cannot be rebuilt here. Continue it from the action that started it (:action).',
             'failed_heading' => 'This run failed',
             'failed_description' => 'Failed rows: :failed. Download the failure report for the details.',
             'completed_heading' => 'Approved and written',

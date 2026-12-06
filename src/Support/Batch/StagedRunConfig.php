@@ -62,6 +62,7 @@ final readonly class StagedRunConfig
      * @param  string|null  $runId  the run it was stored on; a config copied onto another run is refused
      * @param  array<int, string>  $restoreParts  machine-readable `restore` (self::PART_* values): what the rebuilt generator must have again after configure(); an unknown part fails closed
      * @param  array<int, string>  $restoreSanitizers  the closure sanitizers left out, by field ({@see DEFAULT_SANITIZER} for the default one); each must be back after configure()
+     * @param  array{type: string, key: string}|null  $tenant  the Filament tenant it was staged in ({@see StagedRunTenant}); trusted copy of `meta.review.tenant`
      */
     public function __construct(
         public BatchRunConfig $run,
@@ -81,5 +82,6 @@ final readonly class StagedRunConfig
         public ?string $runId = null,
         public array $restoreParts = [],
         public array $restoreSanitizers = [],
+        public ?array $tenant = null,
     ) {}
 }

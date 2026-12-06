@@ -35,7 +35,7 @@
                 <x-filament::callout
                     color="warning"
                     :heading="filament_solaris_trans('reviews.page.not_here_heading')"
-                    :description="filament_solaris_trans('reviews.page.not_here_description')"
+                    :description="filament_solaris_trans('reviews.page.not_here_description', ['action' => \Illuminate\Support\Str::headline($run->action_name)])"
                 />
                 @break
 

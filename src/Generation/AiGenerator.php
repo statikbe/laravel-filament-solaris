@@ -56,6 +56,7 @@ use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
@@ -64,6 +65,7 @@ use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Throwable;
 use UnexpectedValueException;
+use WeakMap;
 
 /**
  * Headless, Filament-free service that performs structured AI generation — a
@@ -82,6 +84,9 @@ class AiGenerator
 {
     /** `meta.staging.mode` of a run staged with {@see stageQueued()}: it is approved on the queue too. */
     public const STAGING_MODE_QUEUED = 'queued';
+
+    /** @var WeakMap<SolarisBatchRun, array{0: string, 1: StagedRunConfig}>|null decrypted staged configs, per run instance */
+    private static ?WeakMap $decryptedConfigs = null;
 
     /** Staged rows per queued commit job (a multiple of the write chunk size, at least one chunk). */
     public const COMMIT_ROWS_PER_JOB = 100;
@@ -1878,6 +1883,43 @@ class AiGenerator
     }
 
     /**
+     * The Filament tenant a run was staged in ({@see StagedRunTenant}), from
+     * its encrypted config — the trusted copy; `meta.review.tenant` is only a
+     * hint for queries. Null when it was staged outside a tenant (or the run
+     * records no review config and no tenant hint).
+     *
+     * Fails closed: it throws when the hint names a tenant but the config
+     * cannot be read, and when the hint differs from the encrypted copy.
+     *
+     * @return array{type: string, key: string}|null
+     *
+     * @throws InvalidArgumentException when the tenant cannot be trusted
+     */
+    public static function stagedReviewTenant(SolarisBatchRun $run): ?array
+    {
+        $review = $run->meta['review'] ?? null;
+        $hint = is_array($review) ? StagedRunTenant::normalize($review['tenant'] ?? null) : null;
+
+        try {
+            $config = self::decryptStagedConfig($run);
+        } catch (InvalidArgumentException|UnexpectedValueException $e) {
+            if ($hint === null) {
+                return null;
+            }
+
+            throw new InvalidArgumentException("AiGenerator: run {$run->id} was staged in a tenant, but its stored config cannot be read; refusing to trust it.", 0, $e);
+        }
+
+        $tenant = StagedRunTenant::normalize($config->tenant);
+
+        if ($hint !== $tenant) {
+            throw new InvalidArgumentException("AiGenerator: the tenant in run {$run->id}'s meta does not match the one it was staged in.");
+        }
+
+        return $tenant;
+    }
+
+    /**
      * The inline options a staged run's refine and commit run with when rebuilt
      * from the run ({@see fromStagedRun()}): its AI-call retries, completion
      * handlers, failure report and completion message class.
@@ -2001,7 +2043,10 @@ class AiGenerator
      * The run's `review` meta: the configurator class, the parts it must
      * restore, the parts nothing can, and the encrypted {@see StagedRunConfig}.
      *
-     * @return array{configurator: class-string<StagedRunConfigurator>|null, restore: array<int, string>, blockers: array<int, string>, config: string|null}
+     * The tenant ({@see StagedRunTenant}) is a plain copy for queries; the
+     * encrypted config holds the trusted one.
+     *
+     * @return array{configurator: class-string<StagedRunConfigurator>|null, restore: array<int, string>, blockers: array<int, string>, config: string|null, tenant: array{type: string, key: string}|null}
      */
     protected function reviewMeta(SolarisBatchRun $run): array
     {
@@ -2023,6 +2068,7 @@ class AiGenerator
             'restore' => $restore,
             'blockers' => $blockers,
             'config' => $config,
+            'tenant' => StagedRunTenant::current(),
         ];
     }
 
@@ -2073,6 +2119,7 @@ class AiGenerator
             runId: $run->id,
             restoreParts: $requirements['parts'],
             restoreSanitizers: $requirements['sanitizers'],
+            tenant: StagedRunTenant::current(),
         );
     }
 
@@ -2196,7 +2243,18 @@ class AiGenerator
             throw new InvalidArgumentException("AiGenerator: run {$run->id} has no stored generator config; only a run staged with ->stageInline() or ->stageQueued() can be rebuilt.");
         }
 
-        return self::decryptConfig($stored, $run->id);
+        // The access policy and the tenant check read it several times per request: decrypt once per run instance and ciphertext.
+        self::$decryptedConfigs ??= new WeakMap;
+        $cached = self::$decryptedConfigs[$run] ?? null;
+
+        if ($cached !== null && $cached[0] === $stored) {
+            return $cached[1];
+        }
+
+        $config = self::decryptConfig($stored, $run->id);
+        self::$decryptedConfigs[$run] = [$stored, $config];
+
+        return $config;
     }
 
     /**

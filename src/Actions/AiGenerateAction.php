@@ -1510,7 +1510,8 @@ class AiGenerateAction extends SolarisAction
     /**
      * The unfinished reviews the signed-in user may still review
      * ({@see SolarisBatchRun::canReview()}): a run whose configurator shuts its
-     * stager out is not listed, so Resume never leads to a refusal.
+     * stager out is not listed, so Resume never leads to a refusal; neither is
+     * a run staged in another Filament tenant.
      *
      * @return EloquentCollection<int, SolarisBatchRun>
      */
@@ -1519,7 +1520,7 @@ class AiGenerateAction extends SolarisAction
         $user = auth()->user();
 
         return $this->unfinishedReviews()->get()
-            ->filter(fn (SolarisBatchRun $run): bool => $run->canReview($user))
+            ->filter(fn (SolarisBatchRun $run): bool => $run->belongsToCurrentTenant() && $run->canReview($user))
             ->values();
     }
 
@@ -1528,7 +1529,7 @@ class AiGenerateAction extends SolarisAction
     {
         $run = is_string($runId) ? $this->unfinishedReviews()->whereKey($runId)->first() : null;
 
-        return $run?->canReview(auth()->user()) ? $run : null;
+        return $run !== null && $run->belongsToCurrentTenant() && $run->canReview(auth()->user()) ? $run : null;
     }
 
     /**

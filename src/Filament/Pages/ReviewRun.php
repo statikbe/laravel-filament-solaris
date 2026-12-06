@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Filament\Pages;
 
 use Filament\Facades\Filament;
+use Filament\Models\Contracts\FilamentUser;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Panel;
@@ -11,6 +12,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Livewire\Attributes\Locked;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\ReviewOperation;
@@ -25,6 +27,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchFailureReport;
 use Statikbe\FilamentSolaris\Support\Batch\BatchReportFormat;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 
 /**
  * The review page of one staged run (spec 60), at `solaris-reviews/{run}`:
@@ -178,16 +181,33 @@ class ReviewRun extends Page
 
     /**
      * The review page URL of a run on a panel with {@see FilamentSolarisPlugin::reviews()}
-     * enabled — the current panel when it has them, else the first panel that
-     * does — or null when no panel has them. Used by {@see StagedRunReviewUrl}
+     * enabled, or null when no panel can show it. Used by {@see StagedRunReviewUrl}
      * when the app registers no resolver of its own; it resolves the panels
-     * itself, so it also works in a queue worker. A panel with tenancy is
-     * used only with a current tenant (a worker has none): register your own
-     * resolver for tenant panels.
+     * (and the run's tenant) itself, so it also works in a queue worker.
+     *
+     * The panel must fit the run's trusted tenant: a run staged in a tenant
+     * goes to a panel with tenancy over that tenant's model (the URL carries
+     * the tenant), a run without one to a panel without tenancy. Of those, the
+     * current panel comes first, then the first the run's user may access
+     * (`FilamentUser::canAccessPanel()`), else the first one. A user model
+     * that is not a `FilamentUser` cannot be asked; panels in their registry
+     * order are used then.
      */
     public static function urlFor(SolarisBatchRun $run): ?string
     {
         if (! static::canBeReviewedHere($run)) {
+            return null;
+        }
+
+        try {
+            $runTenant = AiGenerator::stagedReviewTenant($run);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+
+        $tenantModel = $runTenant === null ? null : StagedRunTenant::resolve($runTenant);
+
+        if ($runTenant !== null && $tenantModel === null) {
             return null;
         }
 
@@ -198,6 +218,8 @@ class ReviewRun extends Page
             $panels = [$current->getId() => $current, ...$panels];
         }
 
+        $candidates = [];
+
         foreach ($panels as $panel) {
             $plugin = $panel->hasPlugin('filament-solaris') ? $panel->getPlugin('filament-solaris') : null;
 
@@ -205,18 +227,25 @@ class ReviewRun extends Page
                 continue;
             }
 
-            if ($panel->hasTenancy() && Filament::getTenant() === null) {
-                continue;
-            }
+            $fits = $panel->hasTenancy()
+                ? $tenantModel !== null && is_a($tenantModel, (string) $panel->getTenantModel())
+                : $tenantModel === null;
 
-            if (! Route::has(static::getRouteName($panel))) {
-                continue;
+            if ($fits && Route::has(static::getRouteName($panel))) {
+                $candidates[] = $panel;
             }
-
-            return static::getUrl(['run' => $run->getKey()], panel: $panel->getId());
         }
 
-        return null;
+        if ($candidates === []) {
+            return null;
+        }
+
+        $user = $run->getUser();
+        $panel = $user instanceof FilamentUser
+            ? (collect($candidates)->first(fn (Panel $panel): bool => $user->canAccessPanel($panel)) ?? $candidates[0])
+            : $candidates[0];
+
+        return static::getUrl(['run' => $run->getKey()], panel: $panel->getId(), tenant: $tenantModel);
     }
 
     protected function stagedReviewGenerator(SolarisBatchRun $run): AiGenerator
@@ -239,14 +268,17 @@ class ReviewRun extends Page
     }
 
     /**
-     * The page's access check: the run exists, the user who opened the page is
-     * still the signed-in one, and the run's policy lets them review it.
+     * The page's access check: the run exists, was staged (it has review
+     * meta) and in the current tenant — else 404, revealing nothing — the user
+     * who opened the page is still the signed-in one, and the run's policy
+     * lets them review it.
      */
     protected function authorizeReview(): void
     {
         $run = SolarisBatchRun::query()->find($this->runId);
 
-        abort_if($run === null, 404);
+        abort_if($run === null || ! is_array($run->meta['review'] ?? null), 404);
+        abort_unless($run->belongsToCurrentTenant(), 404);
         abort_if(auth()->id() === null || (string) auth()->id() !== $this->reviewerId, 403);
 
         try {

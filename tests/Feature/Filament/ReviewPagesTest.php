@@ -4,6 +4,7 @@ use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
@@ -11,6 +12,7 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\ReviewOperation;
 use Statikbe\FilamentSolaris\Filament\Pages\ReviewRun;
 use Statikbe\FilamentSolaris\Filament\Pages\Reviews;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
@@ -29,7 +31,9 @@ use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Concerns\WithReviewsPanel;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AllowListStagedRunConfigurator;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
+use Statikbe\FilamentSolaris\Tests\Fixtures\PanelUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingStagedRunConfigurator;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewTeam;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 uses(WithReviewsPanel::class);
@@ -79,13 +83,26 @@ beforeEach(function () {
     config()->set('queue.batching.database', config('database.default'));
     config()->set('auth.providers.users.model', NotifiableUser::class);
 
+    Schema::dropIfExists('review_teams');
+    Schema::create('review_teams', function ($table) {
+        $table->id();
+        $table->string('name');
+    });
+
+    PanelUser::$panels = [];
+    Reviews::$candidateLimit = 500;
+
     Filament::setCurrentPanel(Filament::getPanel('reviews'));
+    Filament::setTenant(null, isQuiet: true);
 });
 
 afterEach(function () {
     AiGeneratorFake::reset();
     AllowListStagedRunConfigurator::reset();
     RecordingStagedRunConfigurator::reset();
+    Filament::setTenant(null, isQuiet: true);
+    Reviews::$candidateLimit = 500;
+    Schema::dropIfExists('review_teams');
     Schema::dropIfExists('notifications');
     Schema::dropIfExists('users');
     Schema::dropIfExists('seed_categories');
@@ -502,4 +519,233 @@ it('links the ready-for-review notification to the review page', function () {
     StagedRunReviewUrl::resolveUsing(null);
     $run->update(['meta' => [...$run->meta, 'review' => [...$run->meta['review'], 'blockers' => ['a closure completion message']]]]);
     expect(StagedRunReviewUrl::for($run->fresh()))->toBeNull();
+});
+
+// ── Fix round 1: tenancy ─────────────────────────────────────────
+
+/** Switch to the tenant panel `teams`, in `$team`. */
+function rpInTeam(?ReviewTeam $team): void
+{
+    Filament::setCurrentPanel(Filament::getPanel('teams'));
+    Filament::setTenant($team, isQuiet: true);
+}
+
+function rpTenantHint(ReviewTeam $team): array
+{
+    return ['type' => $team->getMorphClass(), 'key' => (string) $team->getKey()];
+}
+
+it('records the tenant a run was staged in, inline and on the queue', function () {
+    $team = ReviewTeam::create(['name' => 'A']);
+    $me = rpSignIn(1);
+
+    rpInTeam($team);
+    $inline = rpStage($me);
+    $queued = rpStageQueued($me);
+
+    expect($inline->meta['review']['tenant'])->toBe(rpTenantHint($team))
+        ->and($queued->meta['review']['tenant'])->toBe(rpTenantHint($team))
+        ->and(AiGenerator::stagedReviewTenant($inline))->toBe(rpTenantHint($team))
+        ->and(AiGenerator::stagedReviewTenant($queued))->toBe(rpTenantHint($team));
+
+    // Outside a tenant panel there is none.
+    Filament::setCurrentPanel(Filament::getPanel('reviews'));
+    $plain = rpStage($me);
+
+    expect($plain->meta['review']['tenant'])->toBeNull()
+        ->and(AiGenerator::stagedReviewTenant($plain))->toBeNull();
+});
+
+it('keeps a run staged in one tenant out of another tenant: not listed, not openable, not approvable', function () {
+    $a = ReviewTeam::create(['name' => 'A']);
+    $b = ReviewTeam::create(['name' => 'B']);
+    $me = rpSignIn(1);
+
+    rpInTeam($a);
+    $inA = rpStage($me);
+    rpInTeam($b);
+    $inB = rpStage($me);
+
+    Livewire::test(Reviews::class)
+        ->assertCanSeeTableRecords([$inB])
+        ->assertCanNotSeeTableRecords([$inA]);
+
+    rpPage($inA)->assertNotFound();
+    Livewire::test(ReviewStagedRun::class, ['runId' => $inA->id])->assertForbidden();
+
+    $ok = ReviewOperation::Commit->handle($inA->id, fn (SolarisBatchRun $run): AiGenerator => AiGenerator::fromStagedRun($run));
+
+    expect($ok)->toBeFalse()
+        ->and($inA->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(SeedCategory::query()->count())->toBe(0);
+
+    // In its own tenant it is listed and opens; the URL carries the tenant.
+    rpInTeam($a);
+
+    Livewire::test(Reviews::class)->assertCanSeeTableRecords([$inA])->assertCanNotSeeTableRecords([$inB]);
+    rpPage($inA)->assertOk()->assertSeeHtml('data-state="review"');
+});
+
+it('does not widen a run to another tenant through a tampered tenant hint', function () {
+    $a = ReviewTeam::create(['name' => 'A']);
+    $b = ReviewTeam::create(['name' => 'B']);
+    $me = rpSignIn(1);
+
+    rpInTeam($a);
+    $run = rpStage($me);
+    $run->update(['meta' => [...$run->meta, 'review' => [...$run->meta['review'], 'tenant' => rpTenantHint($b)]]]);
+
+    rpInTeam($b);
+    Livewire::test(Reviews::class)->assertCanNotSeeTableRecords([$run]);
+    rpPage($run)->assertNotFound();
+
+    // The hint no longer matches the trusted copy: refused in its own tenant too.
+    rpInTeam($a);
+    Livewire::test(Reviews::class)->assertCanNotSeeTableRecords([$run]);
+    rpPage($run)->assertNotFound();
+});
+
+it('keeps tenant runs off a panel without tenancy', function () {
+    $a = ReviewTeam::create(['name' => 'A']);
+    $me = rpSignIn(1);
+
+    rpInTeam($a);
+    $inA = rpStage($me);
+
+    Filament::setCurrentPanel(Filament::getPanel('reviews'));
+    $plain = rpStage($me);
+
+    // A tenant still set from elsewhere does not count on a panel without tenancy.
+    Filament::setTenant($a, isQuiet: true);
+
+    Livewire::test(Reviews::class)
+        ->assertCanSeeTableRecords([$plain])
+        ->assertCanNotSeeTableRecords([$inA]);
+
+    rpPage($inA)->assertNotFound();
+    rpPage($plain)->assertOk();
+
+    // And a run without a tenant is not listed in a tenant panel.
+    rpInTeam($a);
+    Livewire::test(Reviews::class)->assertCanNotSeeTableRecords([$plain]);
+    rpPage($plain)->assertNotFound();
+});
+
+it('tells whether a run belongs to the current tenant', function () {
+    $a = ReviewTeam::create(['name' => 'A']);
+    $b = ReviewTeam::create(['name' => 'B']);
+    $me = rpSignIn(1);
+
+    rpInTeam($a);
+    $inA = rpStage($me);
+
+    rpInTeam($b);
+    expect($inA->fresh()->belongsToCurrentTenant())->toBeFalse();
+
+    rpInTeam($a);
+    expect($inA->fresh()->belongsToCurrentTenant())->toBeTrue();
+});
+
+it('links the notification of a tenant run to the review page in its tenant', function () {
+    $a = ReviewTeam::create(['name' => 'A']);
+    $me = rpUser(1);
+
+    rpInTeam($a);
+    $run = rpStage($me);
+
+    // As in a queue worker: no current panel nor tenant.
+    Filament::setCurrentPanel(null);
+    Filament::setTenant(null, isQuiet: true);
+
+    expect(StagedRunReviewUrl::for($run))->toBe(url('/teams/'.$a->getKey().'/solaris-reviews/'.$run->id));
+});
+
+// ── Fix round 1: candidates, polling, users ──────────────────────
+
+it('lists the user\'s own runs even when many configurator runs are newer, and says when a cap is hit', function () {
+    AllowListStagedRunConfigurator::$allowed = ['1'];
+    $me = rpUser(1);
+    $colleague = rpUser(2);
+
+    $own = rpStage($me);
+    $this->travel(1)->minutes();
+    $hinted = collect(range(1, 3))->map(function () use ($colleague) {
+        $this->travel(1)->minutes();
+
+        return rpStage($colleague, AllowListStagedRunConfigurator::class);
+    });
+
+    Reviews::$candidateLimit = 2;
+    rpSignIn(1);
+
+    Livewire::test(Reviews::class)
+        ->assertCanSeeTableRecords([$own, $hinted[2], $hinted[1]])
+        ->assertCanNotSeeTableRecords([$hinted[0]])
+        ->assertSee('Only the most recent reviews are listed');
+
+    Reviews::$candidateLimit = 500;
+
+    Livewire::test(Reviews::class)
+        ->assertCanSeeTableRecords([$own, ...$hinted])
+        ->assertDontSee('Only the most recent reviews are listed');
+});
+
+it('polls only while a listed run is preparing or being written', function () {
+    $me = rpSignIn(1);
+    $run = rpStage($me);
+
+    expect(Livewire::test(Reviews::class)->instance()->getTable()->getPollingInterval())->toBeNull();
+
+    $run->update(['status' => BatchRunStatus::Staging]);
+
+    expect(Livewire::test(Reviews::class)->instance()->getTable()->getPollingInterval())->toBe('10s');
+});
+
+it('loads the users who started the listed runs in one query', function () {
+    AllowListStagedRunConfigurator::$allowed = ['1'];
+    foreach ([1, 2, 3] as $id) {
+        rpStage(rpUser($id), AllowListStagedRunConfigurator::class);
+    }
+
+    rpSignIn(1);
+
+    DB::enableQueryLog();
+    Livewire::test(Reviews::class)
+        ->assertSee('User 2')
+        ->assertSee('User 3');
+
+    $userQueries = collect(DB::getQueryLog())->filter(fn (array $q): bool => str_contains($q['query'], 'from "users"'));
+    DB::disableQueryLog();
+
+    expect($userQueries)->toHaveCount(1);
+});
+
+it('returns 404 for a run that was never staged', function () {
+    $me = rpSignIn(1);
+    $run = SolarisBatchRun::create(['action_name' => 'import', 'user_id' => (string) $me->getKey(), 'status' => BatchRunStatus::Staged, 'meta' => []]);
+
+    rpPage($run)->assertNotFound();
+});
+
+it('names the action in the not-here text', function () {
+    $me = rpSignIn(1);
+    $run = rpStage($me);
+    $run->update(['action_name' => 'importCategories', 'meta' => [...$run->meta, 'review' => [...$run->meta['review'], 'restore' => ['a closure sanitizer']]]]);
+
+    rpPage($run)->assertSee('Continue it from the action that started it (Import Categories).');
+});
+
+it('links the notification to a review panel the run\'s user can access', function () {
+    config()->set('auth.providers.users.model', PanelUser::class);
+    PanelUser::$panels = ['reviews-b'];
+    $me = PanelUser::create(['id' => 1, 'name' => 'User 1', 'email' => 'u1@x.test', 'password' => 'x']);
+
+    Filament::setCurrentPanel(null);
+    $run = rpStage($me);
+
+    expect(StagedRunReviewUrl::for($run))->toBe(url('/reviews-b/solaris-reviews/'.$run->id));
+
+    // None accessible: the first panel with the pages.
+    PanelUser::$panels = [];
+    expect(StagedRunReviewUrl::for($run))->toBe(url('/reviews/solaris-reviews/'.$run->id));
 });

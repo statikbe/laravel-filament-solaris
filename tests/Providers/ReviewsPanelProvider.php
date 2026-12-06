@@ -37,19 +37,25 @@ class ReviewsPanelProvider extends PanelProvider
                     ->reviewsNavigationIcon(Heroicon::OutlinedBeaker)
                     ->reviewsNavigationSort(7),
             )
-            ->middleware([
-                EncryptCookies::class,
-                AddQueuedCookiesToResponse::class,
-                StartSession::class,
-                AuthenticateSession::class,
-                ShareErrorsFromSession::class,
-                VerifyCsrfToken::class,
-                SubstituteBindings::class,
-                DisableBladeIconComponents::class,
-                DispatchServingFilamentEvent::class,
-            ])
+            ->middleware(self::middleware())
             ->authMiddleware([
                 Authenticate::class,
             ]);
+    }
+
+    /** @return array<int, class-string> */
+    public static function middleware(): array
+    {
+        return [
+            EncryptCookies::class,
+            AddQueuedCookiesToResponse::class,
+            StartSession::class,
+            AuthenticateSession::class,
+            ShareErrorsFromSession::class,
+            VerifyCsrfToken::class,
+            SubstituteBindings::class,
+            DisableBladeIconComponents::class,
+            DispatchServingFilamentEvent::class,
+        ];
     }
 }

@@ -13,6 +13,7 @@ use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 
 /**
  * @property string $id
@@ -236,12 +237,18 @@ class SolarisBatchRun extends Model
      * Guard the review UI (spec 59, spec 60): stricter than
      * {@see self::ensureActingUser()} — a signed-in user is required, and a run
      * without a user is refused unless a trusted configurator decides who may
-     * review it. The headless API keeps the lenient rule.
+     * review it — and the run must belong to the current Filament tenant
+     * ({@see self::belongsToCurrentTenant()}). The headless API keeps the
+     * lenient rule and has no tenant check.
      *
      * @throws StagedRunException
      */
     public function ensureReviewer(?Authenticatable $user): void
     {
+        if (! $this->belongsToCurrentTenant()) {
+            throw StagedRunException::otherTenant();
+        }
+
         if ($this->user_id === null && ! $this->hasTrustedReviewConfigurator()) {
             throw StagedRunException::notReviewable();
         }
@@ -251,6 +258,21 @@ class SolarisBatchRun extends Model
         }
 
         $this->ensureActingUser($user);
+    }
+
+    /**
+     * Whether the run was staged in the current Filament tenant (spec 60): on a
+     * panel with tenancy the trusted tenant ({@see AiGenerator::stagedReviewTenant()})
+     * must be the current one; on a panel without tenancy the run must have
+     * none. A tenant that cannot be trusted (hint and config differ) never matches.
+     */
+    public function belongsToCurrentTenant(): bool
+    {
+        try {
+            return AiGenerator::stagedReviewTenant($this) === StagedRunTenant::current();
+        } catch (InvalidArgumentException) {
+            return false;
+        }
     }
 
     /** Whether a configurator from the run's encrypted config decides who may review it. */

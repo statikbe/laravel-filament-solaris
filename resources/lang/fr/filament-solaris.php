@@ -185,6 +185,7 @@ return [
         'navigation_label' => 'Révisions',
         'title' => 'Révisions',
         'empty' => 'Aucune révision ne vous attend.',
+        'capped' => 'Seules les révisions les plus récentes sont listées (les :count dernières de vos exécutions et des exécutions partagées). Terminez ou abandonnez les plus anciennes pour en voir davantage.',
         'columns' => [
             'action' => 'Action',
             'started_by' => 'Lancée par',
@@ -208,7 +209,7 @@ return [
             'writing_description' => 'Les lignes approuvées sont en cours d\'écriture (:done sur :total). Vous serez averti une fois terminé.',
             'writing_started' => 'Approuvé. Les lignes sont en cours d\'écriture ; vous serez averti une fois terminé.',
             'not_here_heading' => 'Cette révision ne peut être poursuivie que depuis l\'action qui l\'a lancée',
-            'not_here_description' => 'Son générateur ne peut pas être reconstruit ici. Rouvrez l\'action pour reprendre la révision.',
+            'not_here_description' => 'Son générateur ne peut pas être reconstruit ici. Poursuivez-la depuis l\'action qui l\'a lancée (:action).',
             'failed_heading' => 'Cette exécution a échoué',
             'failed_description' => 'Lignes échouées : :failed. Téléchargez le rapport d\'erreurs pour les détails.',
             'completed_heading' => 'Approuvé et écrit',

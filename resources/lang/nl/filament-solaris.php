@@ -185,6 +185,7 @@ return [
         'navigation_label' => 'Reviews',
         'title' => 'Reviews',
         'empty' => 'Er wachten geen reviews op jou.',
+        'capped' => 'Alleen de recentste reviews worden getoond (de laatste :count van je eigen runs en van gedeelde runs). Rond oudere af of verwijder ze om meer te zien.',
         'columns' => [
             'action' => 'Actie',
             'started_by' => 'Gestart door',
@@ -208,7 +209,7 @@ return [
             'writing_description' => 'De goedgekeurde rijen worden weggeschreven (:done van :total). Je krijgt een melding wanneer dat klaar is.',
             'writing_started' => 'Goedgekeurd. De rijen worden weggeschreven; je krijgt een melding wanneer dat klaar is.',
             'not_here_heading' => 'Deze review kan alleen verdergezet worden vanuit de actie die ze startte',
-            'not_here_description' => 'De generator kan hier niet opnieuw opgebouwd worden. Open de actie opnieuw om de review te hervatten.',
+            'not_here_description' => 'De generator kan hier niet opnieuw opgebouwd worden. Zet de review verder vanuit de actie die ze startte (:action).',
             'failed_heading' => 'Deze run is mislukt',
             'failed_description' => 'Mislukte rijen: :failed. Download het foutenrapport voor de details.',
             'completed_heading' => 'Goedgekeurd en weggeschreven',

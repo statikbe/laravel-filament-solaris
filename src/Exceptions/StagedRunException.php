@@ -28,6 +28,15 @@ class StagedRunException extends RuntimeException
         return new self((string) filament_solaris_trans('review.not_reviewable'));
     }
 
+    /**
+     * The run was staged in another Filament tenant (or in one, reviewed
+     * outside it). Worded like a missing review, so it reveals nothing.
+     */
+    public static function otherTenant(): self
+    {
+        return new self((string) filament_solaris_trans('review.notifications.not_found'));
+    }
+
     /** A refine turn with no commented, non-excluded rows to send. */
     public static function nothingToRefine(): self
     {
