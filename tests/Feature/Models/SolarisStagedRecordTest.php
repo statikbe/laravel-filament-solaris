@@ -125,6 +125,35 @@ it('leaves a non-excluded row alone on include', function () {
     expect($row->fresh()->status)->toBe(StagedRecordStatus::Failed);
 });
 
+it('bumps the run updated_at on every row edit', function (string $edit) {
+    $this->travelTo(now()->subDays(10));
+    $run = stagedRun();
+    $row = stageRow($run, ['status' => StagedRecordStatus::Excluded, 'draft_comment' => 'x']);
+    $this->travelBack();
+
+    expect($run->fresh()->updated_at->lt(now()->subDays(9)))->toBeTrue();
+
+    match ($edit) {
+        'addDraftComment' => $row->addDraftComment('more'),
+        'clearDraftComment' => $row->clearDraftComment(),
+        'include' => $row->include(),
+        'update' => $row->update(['proposed' => ['name' => 'refined']]),
+    };
+
+    expect($run->fresh()->updated_at->gt(now()->subMinute()))->toBeTrue();
+})->with(['addDraftComment', 'clearDraftComment', 'include', 'update']);
+
+it('bumps the run updated_at on exclude', function () {
+    $this->travelTo(now()->subDays(10));
+    $run = stagedRun();
+    $row = stageRow($run);
+    $this->travelBack();
+
+    $row->exclude();
+
+    expect($run->fresh()->updated_at->gt(now()->subMinute()))->toBeTrue();
+});
+
 it('resolves the staged records table from config', function () {
     expect(FilamentSolaris::config()->getBatchStagedRecordsTable())->toBe('solaris_staged_records')
         ->and(Schema::hasTable('solaris_staged_records'))->toBeTrue()

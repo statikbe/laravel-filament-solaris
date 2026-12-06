@@ -27,6 +27,9 @@ class SolarisStagedRecord extends Model
 {
     protected $guarded = [];
 
+    /** Every row edit bumps the run's updated_at — staged pruning keys on it. */
+    protected $touches = ['run'];
+
     protected $attributes = [
         'status' => 'ready',
         'comments' => '[]',
