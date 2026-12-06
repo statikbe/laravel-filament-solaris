@@ -22,15 +22,15 @@ use Throwable;
  * - `Failed`: "preparing the review failed", with the failure report download
  *   actions when the run attaches one and recorded failures.
  *
- * Follows the batch completion notification switch
- * (`batch_tracking.completion.notify`). A run without a user, or one whose user
+ * Follows its own switch, `batch_tracking.review.notify` (on by default),
+ * not the completion one: the review is otherwise never announced. A run without a user, or one whose user
  * cannot be resolved, gets a log line instead.
  */
 final class NotifyOnStagedRun
 {
     public function handle(SolarisBatchRun $run): void
     {
-        if (! FilamentSolaris::config()->shouldNotifyOnBatchCompletion()) {
+        if (! FilamentSolaris::config()->shouldNotifyOnStagedReview()) {
             return;
         }
 
@@ -74,7 +74,8 @@ final class NotifyOnStagedRun
 
     private function failed(SolarisBatchRun $run): Notification
     {
-        $failed = $run->failed + $run->stagedRowCounts()['failed'];
+        // FinalizeRun has copied the staged failures into the run's failures by now.
+        $failed = $run->failed;
 
         $notification = Notification::make()
             ->title(filament_solaris_trans('notifications.staging_failed', [

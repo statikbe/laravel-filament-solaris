@@ -2,6 +2,7 @@
 
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Laravel\Ai\Prompts\AgentPrompt;
@@ -21,6 +22,7 @@ use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchFailureReport;
 use Statikbe\FilamentSolaris\Support\Batch\BatchReportFormat;
+use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
@@ -397,8 +399,25 @@ it('links the ready notification to the review page when a URL resolves', functi
     expect(stagerNotifications($user))->toBe([['Your review is ready: 1 rows to review.', ['https://app.test/reviews/'.$run->id]]]);
 });
 
-it('sends no notification when batch notifications are off', function () {
+it('announces a staged review even when batch completion notifications are off', function () {
     config()->set('filament-solaris.batch_tracking.completion.notify', false);
+    $user = queuedStager();
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->forUser($user)
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->stageQueued();
+
+    expect(stagerNotifications($user))->toBe([['Your review is ready: 1 rows to review.', []]]);
+});
+
+it('sends no review notification when review notifications are off', function () {
+    config()->set('filament-solaris.batch_tracking.review.notify', false);
     $user = queuedStager();
 
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
@@ -455,16 +474,78 @@ it('finalises a failed staging run as Failed with the failure report, and no com
     // What a failing job leaves behind: its rows recorded as failed.
     SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '0', 'reason' => 'job failed: boom']);
     $run->increment('failed');
+    // ...and what another chunk staged before: an AI failure, and a ready row.
+    $run->stagedRecords()->create(['position' => 1, 'source' => ['name' => 'b'], 'status' => 'failed', 'reason' => 'unsure']);
+    $run->stagedRecords()->create(['position' => 2, 'source' => ['name' => 'c'], 'proposed' => ['name' => 'C'], 'status' => 'ready']);
 
     (new FinalizeRun($run->id, $run->action_name, hasFailures: true))->handle();
 
+    $problems = SolarisBatchProblem::query()->where('batch_run_id', $run->id)->orderBy('id')->get();
+
     expect($run->fresh()->status)->toBe(BatchRunStatus::Failed)
         ->and($run->fresh()->finished_at)->not->toBeNull()
+        ->and($run->fresh()->failed)->toBe(2)
+        // The failure report lists the staged failure too, so it matches the counts.
+        ->and($problems->map(fn ($p) => [$p->identifier, $p->reason])->all())->toBe([['0', 'job failed: boom'], ['1', 'unsure']])
+        ->and($problems[1]->input)->toBe(['name' => 'b'])
         ->and(RecordingHandler::$received)->toBe([])
         ->and(stagerNotifications($user))->toBe([[
-            'Preparing the review failed — 1 of 2 rows could not be prepared.',
+            'Preparing the review failed — 2 of 2 rows could not be prepared.',
             [BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Csv), BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Xlsx)],
         ]]);
+});
+
+it('does nothing when a staging job runs against a run no longer staging', function (BatchRunStatus $status) {
+    Bus::fake([ProcessChunkJob::class]);
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->stageQueued();
+
+    $run->update(['status' => $status]);
+
+    Bus::assertBatched(fn ($batch) => $batch->jobs->each(fn (ProcessChunkJob $job) => $job->handle()) !== null);
+
+    expect($run->stagedRecords()->count())->toBe(0)
+        ->and($run->fresh()->status)->toBe($status);
+
+    AiGenerator::assertNotCalled();
+})->with([BatchRunStatus::Discarded, BatchRunStatus::Failed]);
+
+it('refuses a write job against a run that is staging', function () {
+    Bus::fake([ProcessChunkJob::class]);
+    Exceptions::fake();
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->stageQueued();
+
+    Bus::assertBatched(function ($batch) {
+        $job = $batch->jobs->first();
+        // The same job, without the staging flag: it would write to the destination.
+        (new ProcessChunkJob(
+            new BatchRunConfig(...[...get_object_vars($job->config), 'staging' => false]),
+            $job->prompt,
+            $job->rowDescriptors,
+        ))->handle();
+
+        return true;
+    });
+
+    expect(SeedCategory::query()->count())->toBe(0)
+        ->and($run->stagedRecords()->count())->toBe(0)
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Staging);
+
+    AiGenerator::assertNotCalled();
+    Exceptions::assertReported(LogicException::class);
 });
 
 it('fails a cancelled staging run', function () {

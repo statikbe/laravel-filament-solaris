@@ -943,6 +943,7 @@ class AiGenerator
             ->where('draft_comment', '!=', '')
             ->where('status', '!=', StagedRecordStatus::Excluded)
             ->orderBy('position')
+            ->orderBy('id')
             ->get();
 
         if ($rows->isEmpty()) {
@@ -1074,6 +1075,7 @@ class AiGenerator
             $staged = $run->stagedRecords()
                 ->where('status', '!=', StagedRecordStatus::Excluded)
                 ->orderBy('position')
+                ->orderBy('id')
                 ->get();
 
             $run->update(['total' => $staged->count()]);

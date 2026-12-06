@@ -231,6 +231,9 @@ return [
             'notify' => true,
             'failure_report' => true,
         ],
+        'review' => [
+            'notify' => true, // tell the stager when a queued review is ready (or failed to prepare); independent of completion.notify
+        ],
         'queue' => [
             'name' => null, // queue for the batch, its jobs and the finalizer; null = app default
             'connection' => null, // queue connection; null = app default

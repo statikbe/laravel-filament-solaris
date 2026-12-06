@@ -21,7 +21,9 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Laravel\Ai\Files\File;
 use Laravel\Ai\Responses\StructuredAgentResponse;
+use LogicException;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
@@ -161,6 +163,10 @@ class ProcessChunkJob implements ShouldQueue
             return;
         }
 
+        if (! $this->runMatchesMode()) {
+            return;
+        }
+
         $collector = new InMemoryBatchSink;
 
         try {
@@ -186,6 +192,29 @@ class ProcessChunkJob implements ShouldQueue
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * Defence in depth (spec 60): the job's staging flag must match its run. A
+     * staging job only stages into a run that is still `Staging` — one discarded
+     * or failed meanwhile (or gone) is left alone; a write job never runs against
+     * a `Staging` run (reported, nothing written).
+     */
+    private function runMatchesMode(): bool
+    {
+        $staging = SolarisBatchRun::query()->whereKey($this->config->runId)->toBase()->value('status') === BatchRunStatus::Staging->value;
+
+        if ($this->config->staging) {
+            return $staging;
+        }
+
+        if ($staging) {
+            report(new LogicException("ProcessChunkJob: a write job for run {$this->config->runId} refused to run, because the run is staging a review."));
+
+            return false;
+        }
+
+        return true;
     }
 
     private function process(InMemoryBatchSink $collector): void

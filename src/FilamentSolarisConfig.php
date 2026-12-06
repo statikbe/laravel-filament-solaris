@@ -282,6 +282,12 @@ class FilamentSolarisConfig
         return (bool) $this->resolveConfig('batch_tracking.completion.notify', true);
     }
 
+    /** Whether a queued staging run tells its user the review is ready (or failed to prepare), spec 60. */
+    public function shouldNotifyOnStagedReview(): bool
+    {
+        return (bool) $this->resolveConfig('batch_tracking.review.notify', true);
+    }
+
     public function shouldAttachBatchFailureReport(): bool
     {
         return (bool) $this->resolveConfig('batch_tracking.completion.failure_report', true);

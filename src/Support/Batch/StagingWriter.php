@@ -40,6 +40,10 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * (`$stagedSources`). A row staged at such a position takes its source and
  * identity from there — never from the input it arrives with, which may be
  * an AI record — and any other row is described from its input as above.
+ * Each job places its row-less failures after the highest position staged
+ * when it started, so on a concurrent queue two jobs may give such failures
+ * the same position (source rows never share one); readers of staged rows in
+ * order sort by position, then id.
  *
  * @internal
  */

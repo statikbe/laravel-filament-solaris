@@ -165,6 +165,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         return $table
             ->query(fn (): Builder => $this->rows())
             ->defaultSort('position')
+            // Row-less failures staged by concurrent queue jobs may share a position: the key keeps ties stable.
+            ->defaultKeySort()
             ->columns([
                 TextColumn::make('position')
                     ->label((string) filament_solaris_trans('review.columns.position'))

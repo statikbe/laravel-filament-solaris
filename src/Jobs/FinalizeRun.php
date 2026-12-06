@@ -8,13 +8,18 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionMessageResolver;
+use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnStagedRun;
+use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
 
 /**
@@ -89,6 +94,8 @@ class FinalizeRun implements ShouldQueue
     private function finishStaging(SolarisBatchRun $run): void
     {
         if ($this->cancelled || $this->hasFailures) {
+            $this->recordStagedFailures($run);
+            $run->refresh();
             $run->markCompleted(BatchRunStatus::Failed);
 
             SolarisBatchCompleted::dispatch($run->id, $run->action_name, $run->succeeded, $run->failed, $run->discarded, BatchRunStatus::Failed);
@@ -101,6 +108,26 @@ class FinalizeRun implements ShouldQueue
         }
 
         app(NotifyOnStagedRun::class)->handle($run);
+    }
+
+    /**
+     * A failed staging run is never reviewed, so its staged failures (AI
+     * `failed[]`, failed chunks or calls) join the job failures in the run's
+     * failures — the counts and the failure report then match.
+     */
+    private function recordStagedFailures(SolarisBatchRun $run): void
+    {
+        $sink = new DatabaseBatchSink($run->id);
+
+        $run->stagedRecords()
+            ->where('status', StagedRecordStatus::Failed)
+            ->orderBy('position')
+            ->orderBy('id')
+            ->chunk(500, function ($rows) use ($sink): void {
+                $sink->record(new BatchOutcome(0, $rows->map(
+                    fn (SolarisStagedRecord $row): FailedRecord => new FailedRecord($row->position, (string) $row->reason, $row->source),
+                )->all()));
+            });
     }
 
     /**
