@@ -607,21 +607,15 @@ class AiGenerator
         $rows = $this->sourceRows();
         $rows = $rows === null ? null : collect($rows)->values()->all();
 
+        // Before the run exists: a schema that fails to resolve leaves no run behind.
+        $staging = $this->stagingMeta();
+
         $run = $this->createTrackedRun($rows === null ? null : count($rows));
-        $run->update(['meta' => [...($run->meta ?? []), 'staging' => $this->stagingMeta($rows)]]);
+        $run->update(['meta' => [...($run->meta ?? []), 'staging' => $staging]]);
 
         try {
-            $writer = $this->buildStagingWriter($run, $rows);
-            $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer);
-
-            if ($rows === null) {
-                $generateResponse = $this->withAiRetries($this->buildFromScratchResponseGenerator());
-                $writer->record($processor($generateResponse)->writeAll($generateResponse([])));
-            } elseif ($this->inputRows instanceof PerRowSource) {
-                $this->stageEach($processor, $this->inputRows, $rows);
-            } else {
-                $processor($this->withAiRetries($this->buildBatchResponseGenerator()))->process($rows, $this->perCall());
-            }
+            // Staged rows would touch the run once per insert; the status update below touches it once.
+            Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->stageRows($run, $rows));
         } catch (Throwable $e) {
             $run->markCompleted(BatchRunStatus::Failed);
 
@@ -634,6 +628,27 @@ class AiGenerator
         ]);
 
         return $run;
+    }
+
+    /**
+     * Generate the rows into the run's staging writer: from scratch, one call
+     * per row, or the batched records loop.
+     *
+     * @param  array<int, array<string, mixed>|Model>|null  $rows
+     */
+    protected function stageRows(SolarisBatchRun $run, ?array $rows): void
+    {
+        $writer = $this->buildStagingWriter($run, $rows);
+        $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer);
+
+        if ($rows === null) {
+            $generateResponse = $this->withAiRetries($this->buildFromScratchResponseGenerator());
+            $writer->record($processor($generateResponse)->writeAll($generateResponse([])));
+        } elseif ($this->inputRows instanceof PerRowSource) {
+            $this->stageEach($processor, $this->inputRows, $rows);
+        } else {
+            $processor($this->withAiRetries($this->buildBatchResponseGenerator()))->process($rows, $this->perCall());
+        }
     }
 
     /**
@@ -660,8 +675,7 @@ class AiGenerator
     /**
      * The staging terminal for a run. A batched update echoes primary keys, so its
      * rows are placed through a key => position map; every other mode hands the
-     * writer run-wide positions. From scratch, the AI's `failed[]` identifiers are
-     * free-form, so those failures are placed after the generated rows.
+     * writer run-wide positions.
      *
      * @param  array<int, array<string, mixed>|Model>|null  $rows
      */
@@ -685,7 +699,6 @@ class AiGenerator
             $run,
             $this->resolveSanitizers(),
             $positionsByKey,
-            positionalFailures: $rows !== null,
             rowCount: $rows === null ? 0 : count($rows),
             contextColumns: $this->contextColumns(),
         );
@@ -693,21 +706,17 @@ class AiGenerator
 
     /**
      * What the review needs to render a staged run without this generator:
-     * `columns` — the response schema's field names, in schema order;
-     * `source_model` — the class of model source rows (null for array rows or
-     * from scratch), so a staged `source` (key + context) can be re-fetched.
+     * `columns` — the response schema's field names, in schema order. A model
+     * source row carries its own class and key in its staged `source`.
      *
-     * @param  array<int, array<string, mixed>|Model>|null  $rows
-     * @return array{columns: array<int, string>, source_model: class-string<Model>|null}
+     * @return array{columns: array<int, string>}
      */
-    protected function stagingMeta(?array $rows): array
+    protected function stagingMeta(): array
     {
         $schemaResolver = $this->resolveSingleCallSchemaResolver();
-        $first = $rows === null ? null : ($rows[0] ?? null);
 
         return [
             'columns' => $schemaResolver === null ? [] : array_map('strval', array_keys($schemaResolver(new JsonSchemaTypeFactory))),
-            'source_model' => $first instanceof Model ? $first::class : null,
         ];
     }
 

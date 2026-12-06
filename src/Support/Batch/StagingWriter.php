@@ -17,16 +17,19 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * `failed` one with its reason. Rows go in through {@see writeRow()} (as the
  * terminal); failures arrive in the chunk's {@see BatchOutcome} (as the sink).
  *
- * A staged row's `position` is the source row's run-wide index. The processor
- * hands rows over as run-wide positions, except for a batched update, whose
- * identifiers are primary keys: those are mapped back with `$positionsByKey`.
- * A failure with no source position (a from-scratch `failed[]` entry, an
- * identifier the AI made up) is placed after the run's rows.
+ * A staged row's `position` is the source row's run-wide index, unique per
+ * run. The processor hands rows over as run-wide positions, except for a
+ * batched update, whose identifiers are primary keys: those are mapped back
+ * with `$positionsByKey`. A failure without an input row — a from-scratch
+ * `failed[]` entry, or an AI `failed[]` identifier that matches no row still
+ * open in its chunk (made up, already written, or another chunk's) — is not a
+ * source row, so it is placed after the run's rows rather than on top of one.
  *
- * `source` is the input row: a plain array as given; for a model, its key plus
- * the attributes the prompt showed the AI ({@see BatchPromptBuilder::contextForRow()}),
- * so the review can show it and a commit can re-fetch the model. `proposed` is
- * the sanitized output — what an approve would write.
+ * `source` is the input row: a plain array as given; for a model, the
+ * attributes the prompt showed the AI ({@see BatchPromptBuilder::contextForRow()})
+ * plus `_model` (its morph class) and `_key`, so the review can show it and a
+ * commit can re-fetch each model, whatever its class. `proposed` is the
+ * sanitized output — what an approve writes.
  *
  * @internal
  */
@@ -38,7 +41,6 @@ final class StagingWriter implements BatchSink, RowTerminal
 
     /**
      * @param  array<string, int>|null  $positionsByKey  batched update: primary key => run-wide position; null when identifiers are positions
-     * @param  bool  $positionalFailures  false on the from-scratch path, whose `failed[]` identifiers are free-form
      * @param  int  $rowCount  number of source rows; failures without a position are placed from here on
      * @param  array<int, string>  $contextColumns  the run's prompt context columns
      */
@@ -46,7 +48,6 @@ final class StagingWriter implements BatchSink, RowTerminal
         private SolarisBatchRun $run,
         private ?SanitizerExecutor $sanitizers = null,
         private ?array $positionsByKey = null,
-        private bool $positionalFailures = true,
         int $rowCount = 0,
         array $contextColumns = [],
     ) {
@@ -70,12 +71,15 @@ final class StagingWriter implements BatchSink, RowTerminal
         );
     }
 
-    /** Stage the outcome's failures as `failed` rows. Counts, discards and results are not kept. */
+    /**
+     * Stage the outcome's failures as `failed` rows; one without an input row goes
+     * after the rows ({@see self}). Counts, discards and results are not kept.
+     */
     public function record(BatchOutcome $outcome): void
     {
         foreach ($outcome->failures as $failure) {
             $this->stage(
-                $this->positionalFailures ? $this->positionOf($failure->identifier) : $this->nextFreePosition(),
+                $failure->input === null ? $this->nextFreePosition() : $this->positionOf($failure->identifier),
                 $failure->input,
                 null,
                 StagedRecordStatus::Failed,
@@ -102,8 +106,9 @@ final class StagingWriter implements BatchSink, RowTerminal
     }
 
     /**
-     * The input row as stored in `source`: an array as is, a model as its key
-     * plus the attributes the prompt showed, null on the from-scratch path.
+     * The input row as stored in `source`: an array as is, a model as the
+     * attributes the prompt showed plus `_model` (morph class) and `_key`,
+     * null on the from-scratch path.
      *
      * @param  array<string, mixed>|Model|null  $input
      * @return array<string, mixed>|null
@@ -111,7 +116,7 @@ final class StagingWriter implements BatchSink, RowTerminal
     public function describeSource(array|Model|null $input): ?array
     {
         if ($input instanceof Model) {
-            return [$input->getKeyName() => $input->getKey(), ...$this->context->contextForRow($input)];
+            return [...$this->context->contextForRow($input), '_model' => $input->getMorphClass(), '_key' => $input->getKey()];
         }
 
         return $input;

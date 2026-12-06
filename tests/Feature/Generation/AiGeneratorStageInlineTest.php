@@ -151,11 +151,11 @@ it('stages a batched update at the source positions, with the model key and cont
     $rows = stagedRows($run);
 
     expect($rows)->toBe([
-        ['position' => 0, 'status' => 'ready', 'source' => ['id' => $a->id, 'name' => 'a'], 'proposed' => ['description' => 'about a'], 'reason' => null],
-        ['position' => 1, 'status' => 'failed', 'source' => ['id' => $b->id, 'name' => 'b'], 'proposed' => null, 'reason' => 'no response from AI'],
-        ['position' => 2, 'status' => 'ready', 'source' => ['id' => $c->id, 'name' => 'c'], 'proposed' => ['description' => 'about c'], 'reason' => null],
+        ['position' => 0, 'status' => 'ready', 'source' => ['name' => 'a', '_model' => SeedCategory::class, '_key' => $a->id], 'proposed' => ['description' => 'about a'], 'reason' => null],
+        ['position' => 1, 'status' => 'failed', 'source' => ['name' => 'b', '_model' => SeedCategory::class, '_key' => $b->id], 'proposed' => null, 'reason' => 'no response from AI'],
+        ['position' => 2, 'status' => 'ready', 'source' => ['name' => 'c', '_model' => SeedCategory::class, '_key' => $c->id], 'proposed' => ['description' => 'about c'], 'reason' => null],
     ])
-        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['description'], 'source_model' => SeedCategory::class])
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['description']])
         ->and(SeedCategory::query()->whereNotNull('description')->count())->toBe(0);
 });
 
@@ -213,7 +213,7 @@ it('stages a from-scratch run, its failures after the generated rows', function 
         ['position' => 2, 'status' => 'failed', 'source' => null, 'proposed' => null, 'reason' => 'ran out of ideas'],
     ])
         ->and($run->fresh()->total)->toBe(3)
-        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'slug'], 'source_model' => null])
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'slug']])
         ->and(SeedCategory::query()->count())->toBe(0);
 });
 
@@ -259,8 +259,8 @@ it('stages a one-call-per-row update at the source positions', function () {
         ->stageInline();
 
     expect(stagedRows($run))->toBe([
-        ['position' => 0, 'status' => 'ready', 'source' => ['id' => $models[0]->id, 'name' => 'a'], 'proposed' => ['description' => 'about a'], 'reason' => null],
-        ['position' => 1, 'status' => 'ready', 'source' => ['id' => $models[1]->id, 'name' => 'b'], 'proposed' => ['description' => 'about b'], 'reason' => null],
+        ['position' => 0, 'status' => 'ready', 'source' => ['name' => 'a', '_model' => SeedCategory::class, '_key' => $models[0]->id], 'proposed' => ['description' => 'about a'], 'reason' => null],
+        ['position' => 1, 'status' => 'ready', 'source' => ['name' => 'b', '_model' => SeedCategory::class, '_key' => $models[1]->id], 'proposed' => ['description' => 'about b'], 'reason' => null],
     ])
         ->and($models[0]->fresh()->description)->toBeNull();
 });
@@ -350,3 +350,97 @@ it('runs inline normally without the staged records table', function () {
         ->and(SolarisBatchRun::find($summary->runId)->status)->toBe(BatchRunStatus::Completed)
         ->and(Schema::hasTable(FilamentSolaris::config()->getBatchStagedRecordsTable()))->toBeFalse();
 });
+
+// ── Unique positions and per-row source identity (fix round 1) ──
+
+it('places a failure for an already written row after the rows instead of on top of it', function () {
+    AiGenerator::fake([
+        'records' => [['_index' => 0, 'name' => 'A']],
+        'failed' => [['identifier' => '0', 'reason' => 'second thoughts']],
+    ]);
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
+        ->resultsTo(Create::records())
+        ->stageInline();
+
+    $rows = stagedRows($run);
+
+    expect(array_column($rows, 'position'))->toBe([0, 1, 2])
+        ->and(array_column($rows, 'status'))->toBe(['ready', 'failed', 'failed'])
+        ->and($rows[1]['reason'])->toBe('no response from AI')
+        ->and($rows[1]['source'])->toBe(['name' => 'b'])
+        ->and($rows[2]['reason'])->toBe('second thoughts')
+        ->and($rows[2]['source'])->toBeNull();
+});
+
+it('places a failure with an identifier from another chunk after the rows', function () {
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['_index' => $row['_index'], 'name' => strtoupper($row['name'])], $rows),
+        // chunk 0 names identifier 2, which is a row of chunk 1 (its local _index 0), not of this chunk
+        'failed' => $rows[0]['name'] === 'a' ? [['identifier' => '2', 'reason' => 'made up']] : [],
+    ]);
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c'], ['name' => 'd']])->perCall(2))
+        ->resultsTo(Create::records())
+        ->stageInline();
+
+    $rows = stagedRows($run);
+
+    expect(array_column($rows, 'position'))->toBe([0, 1, 2, 3, 4])
+        ->and(array_column($rows, 'status'))->toBe(['ready', 'ready', 'ready', 'ready', 'failed'])
+        ->and($rows[2]['proposed'])->toBe(['name' => 'C'])
+        ->and($rows[4]['reason'])->toBe('made up');
+});
+
+it('maps batched update keys to positions across chunks', function () {
+    $models = collect(['a', 'b', 'c', 'd'])->map(fn (string $name) => SeedCategory::create(['name' => $name]));
+    $firstKey = (string) $models[0]->id;
+
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => array_map(fn (array $row): array => ['id' => $row['id'], 'description' => 'about '.$row['name']], array_reverse($rows)),
+        // the first chunk (d, c) names a's key, a row of the second chunk
+        'failed' => $rows[0]['name'] === 'd' ? [['identifier' => $firstKey, 'reason' => 'made up']] : [],
+    ]);
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['description'])
+        ->inputRows(Rows::from(SeedCategory::query()->orderByDesc('name'))->perCall(2))
+        ->resultsTo(Update::records())
+        ->stageInline();
+
+    $rows = stagedRows($run);
+
+    expect(array_column($rows, 'position'))->toBe([0, 1, 2, 3, 4])
+        ->and(array_map(fn (array $row): ?string => $row['proposed']['description'] ?? null, $rows))
+        ->toBe(['about d', 'about c', 'about b', 'about a', null])
+        ->and(array_map(fn (array $row): mixed => $row['source']['_key'] ?? null, $rows))
+        ->toBe([$models[3]->id, $models[2]->id, $models[1]->id, $models[0]->id, null])
+        ->and($rows[4]['reason'])->toBe('made up');
+});
+
+it('keeps each model row\'s own class in its source', function () {
+    $category = SeedCategory::create(['name' => 'cat']);
+    $other = StagedOtherCategory::create(['name' => 'other']);
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'x'], ['_index' => 1, 'verdict' => 'y']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->schema(fn (JsonSchemaTypeFactory $s): array => ['verdict' => $s->string()->required()])
+        ->inputRows(Rows::from([$category, $other])->context(['name']))
+        ->resultsTo(Handle::using(fn () => null))
+        ->stageInline();
+
+    $sources = array_column(stagedRows($run), 'source');
+
+    expect($sources[0])->toBe(['name' => 'cat', '_model' => SeedCategory::class, '_key' => $category->id])
+        ->and($sources[1])->toBe(['name' => 'other', '_model' => StagedOtherCategory::class, '_key' => $other->id]);
+});
+
+class StagedOtherCategory extends SeedCategory {}
