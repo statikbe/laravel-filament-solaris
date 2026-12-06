@@ -252,6 +252,35 @@ php artisan migrate
 ],
 ```
 
+## Staged rows
+
+The rows of a run awaiting review ([`AiGenerateAction::withPreview()`](ai-generate-action.md#review-before-writing), or [`AiGenerator::stageInline()`](ai-generator.md#review-before-writing)) live in their own table, created by the `create_solaris_staged_records_table` package migration. The runs table also gains a `conversation_id` column for the review's refine turns.
+
+```php
+'batch_tracking' => [
+    'database' => [
+        'tables' => [
+            'staged_records' => 'solaris_staged_records',  // alongside 'runs', 'problems' and 'results'
+        ],
+        'pruning' => [
+            'after_days' => null,         // Completed / Failed / Discarded runs, by finished_at
+            'staged_after_days' => null,  // Staged runs, by last activity; null = never pruned
+        ],
+    ],
+],
+```
+
+Staged rows are deleted when a review is approved or discarded. A run whose review was abandoned stays `Staged`, with its rows and the user-input form values it was started with, until it is pruned. `solaris:prune-batches --staged-days=N` (or `staged_after_days`) deletes `Staged` runs with no activity (a comment, an exclusion, a refine turn) for N days; their staged rows cascade. It is opt-in like `--days`, and independent of it. Set a window if you use `->withPreview()`. `Discarded` runs are pruned with `--days`, like `Completed` and `Failed` runs. See [Pruning old runs](ai-generate-action.md#pruning-old-runs).
+
+**Upgrading from 0.4.x:** publish the package migrations again and run the two new ones, `add_conversation_id_to_solaris_batch_runs_table` and `create_solaris_staged_records_table`:
+
+```bash
+php artisan vendor:publish --tag="filament-solaris-migrations"
+php artisan migrate
+```
+
+The review's refine turns also store their conversation in laravel/ai's conversation tables (`php artisan vendor:publish --tag=ai-migrations`).
+
 ## Per-Preset Provider Overrides
 
 Route specific preset types to different providers, models, and timeouts. Useful for sending cheap tasks (classification) to cheaper/faster models while using capable models for complex tasks (generation).

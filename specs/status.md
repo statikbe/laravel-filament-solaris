@@ -5,16 +5,16 @@
 > numbered specs in this directory. Architecture diagrams live in
 > [`../documentation/architecture.md`](../documentation/architecture.md).
 >
-> **Last reviewed:** 2026-12-03.
+> **Last reviewed:** 2026-12-06.
 
 ## Repo state
 
 | | |
 |---|---|
-| Suite | 1624 Pest tests (observed 2026-12-03, also green with `--parallel`), PHPStan level 5 |
-| Numbered specs | 58 in `specs/` |
+| Suite | 1799 Pest tests (observed 2026-12-06, also green with `--parallel`), PHPStan level 5 |
+| Numbered specs | 59 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | specs 52–57 are merged to `main` but not pushed; spec 58 is implemented on branch `feature/fakes`, not merged. Specs 47-51 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed |
+| Unpushed | spec 59's design doc is on `main` but not pushed; spec 59 is implemented on branch `feature/review-rows`, not merged. Specs 47-58 and the follow-ups (Filament 5.12 `unmountAction` fix, laravel/ai ^1.4, Filament ^5.0, CI matrix Laravel 12+13) are merged and pushed (`origin/main` at `cf52953`, 2026-12-06) |
 
 ---
 
@@ -35,7 +35,11 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
 3. ~~**Release 0.5.**~~ Postponed until needed (Sten, 2026-12-04).
 4. **[Spec 39](39-conversational-preview-exploration.md)** — `refine()` through `AiGenerator` and
    continuing conversations via `RemembersConversations` (now unblocked: laravel/ai 1.4.2 rehydrates
-   attachments), shared conversational + preview, staging store.
+   attachments), shared conversational + preview, staging store. Slice 1 ✅
+   [spec 59](59-review-generated-rows.md) (review generated rows before writing; implemented
+   2026-12-06 on `feature/review-rows`, not merged). Next slice: the review page + queued staging.
+   Later slices: hand editing, "re-run all with this guidance", one-row-at-a-time review, the form
+   side of 39.
 5. **Guidance re-run seam** (spec 41 §7 step 7) and **presets parity on the generate side**
    (spec 35 Part A); then the deferred headless batch/queued docs, once the API is stable.
 6. **Release 1.0.**
@@ -58,7 +62,8 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
 | Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ merged + pushed (2026-11-23) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` is unchanged |
 | Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
-| Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🎨 designing, next | Approach A + staged-write-on-approve settled; run reuse and guidance distillation still open. `refine()` through `AiGenerator` + `RemembersConversations` is unblocked by laravel/ai 1.4.2's attachment rehydration |
+| Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🔧 in slices | Approach A + staged-write-on-approve settled. Slice 1 = spec 59 (generate side). Next: review page + queued staging; then hand editing, guidance re-run, one-row review, the form side |
+| Review generated rows before writing ([spec 59](59-review-generated-rows.md)) | ✅ implemented (2026-12-06, branch `feature/review-rows`, not merged) | `AiGenerateAction::withPreview()` / `->previewSlideOver()`; headless `stageInline()` / `refine()` / `commit()` / `discard()`; `solaris_staged_records`; `ReviewStagedRun` component + `HostsStagedReview`; staged pruning window. Not browser-checked yet (overlay, nested row modal, Alpine relay). Next slice: review page + queued staging |
 | Handler terminal, agent reuse, per-row attachments ([spec 41](41-handler-terminal-and-agent-reuse.md)) | ✅ decided | Decisions taken 2026-09-24 (§6); decision 3 (definition/run split) reversed 2026-10-14. Step 1 of its §7 sequencing is now spec 43 |
 | Per-field selection in the preview — spec 42 step 1 ([spec 44](44-per-field-selection.md)) | ✅ merged | Plumbing generic (keyed by preview item), enabled on `AiFormAction` only. Selectable fields are read from the action's config on accept, never from client state |
 | Per-field metadata core — spec 42 step 2 ([spec 45](45-field-metadata-core.md)) | ✅ merged | `FactorySchema` + `FieldMetadata` envelope wrap/unwrap (reusable presets via subclass + `::make()`), `->fieldMetadata()` / `->fieldMetadataInstructions()` / `->afterFieldsWritten()`, info-icon tooltip in the preview. Preview state is `#[Locked]`; selection lives in `solarisPreviewSelected`; Accept writes only target fields. Tooltip a11y + JSON length cap done in spec 46. Deferred: client `filledLabels` on non-selectable Accept, non-array metadata TypeError, tests for dictation Accept + real refine wrapping |

@@ -1,6 +1,7 @@
 # 59 — Review generated rows before writing (spec 39, slice 1)
 
-> **Status:** Design approved (2026-12-06), not implemented.
+> **Status:** Implemented (2026-12-06, branch `feature/review-rows`, not merged). Design approved
+> 2026-12-06. See [Deviations / implementation notes](#deviations--implementation-notes).
 >
 > **Date:** 2026-12-06.
 > **Context:** First slice of [39](39-conversational-preview-exploration.md) (Approach A, stage →
@@ -100,3 +101,59 @@ the same run; guidance = row comments).
 
 Review page and queued staging; editing rows by hand; "re-run all with this guidance"; reviewing one
 row at a time; the form side of spec 39; an audit trail; laravel/converse integration.
+
+## Deviations / implementation notes
+
+Implemented 2026-12-06 in seven tasks (`4d3a2a7..HEAD` on `feature/review-rows`). Suite 1645 → 1799.
+
+**API changes against the table above**
+
+- `stageInline(?Inline $options = null)`, `refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null)` and `commit(SolarisBatchRun $run, ?Inline $options = null)` take the run's `Inline`: refine needs its AI-call retries, commit its completion handlers, failure report and completion message (a closure, so it cannot be stored on the run). Callers pass the same `Inline` to every step; the action does.
+- `SolarisStagedRecord` helpers: `addDraftComment()`, `clearDraftComment()`, `hasDraftComment()`, `exclude()`, `include()` (back to `Failed` when the row has a reason, `Ready` otherwise), `isExcluded()`, `sourceIdentity()`. Each row save touches the run (`$touches`), so staged pruning keys on the run's `updated_at`.
+- New columns `source_type` / `source_key` on the staged rows (see Security below), and an extra `comments` history shape: `text`, `sent_at`, `turn`, `outcome` (`updated` / `failed` / `no_response`), `changed`, `reason`.
+- Run meta: `staging.columns` (schema field names, the table's columns), `staging.source_types`, `staging.turn`, and `staged_total` on commit.
+- `StagedRunException` (`notStaged`, `notOwner`, `notReviewable`, `nothingToRefine`), translated in a new `review` lang group (en / nl / fr).
+- The prune command is `solaris:prune-batches` (the existing name), not `solaris:prune-batch-runs` as Decision 6 says: `--staged-days=` was added to it.
+- `conversation_id` comes in a separate `add_conversation_id_to_solaris_batch_runs_table` migration for upgrades (the runs table shipped in 0.4.x); the create stub also has it for fresh installs, and the add migration is a no-op when the column exists.
+
+**Refine turn**
+
+- Each sent record also carries `_input` (the source row as the prompt showed it; left out from scratch) and `_reason` (failed rows only), besides `_row`, the proposed values and `_comment`. The staging calls are stateless, so the conversation starts at the first refine turn; without the input the AI could not fix "wrong company" or a failed row with no values.
+- Returned records are cut to the schema fields. A record that, merged over the row's values, still misses a required field is not applied: the row stays (or becomes) `failed` with `incomplete answer: missing …`.
+- A row the AI does not answer is unchanged; its comment still moves to the history (`no_response`), because it was sent and is part of the conversation.
+- The AI's `_message` reply is not stored on the run (it is in the laravel/ai conversation when there is a user).
+- Per-row attachments and the action's attachments are not resent on refine; run-level `AiGenerator::attachments()` are.
+
+**Ownership**
+
+- `SolarisBatchRun::ensureActingUser()` guards `refine()` / `commit()` / `discard()`: a run staged for a user can only be acted on as that user (`forUser()` or the signed-in user); a run without a user is open to anyone headless. Users are compared by auth identifier only.
+- `SolarisBatchRun::ensureReviewer()` guards the UI: it also refuses a run without a user, so guests cannot review. It runs in `ReviewOperation::handle()` against `auth()->user()` **before** the host builds the generator, and on the component's mount and every hydrate (403).
+
+**Security (from the task reviews)**
+
+- Model identity is kept out of row data: `source_type` / `source_key` are set only by the staging writer for a real `Model`; `_model` / `_key` keys in an array row are dropped. Commit re-fetches only types on an allow-list (`meta.staging.source_types` plus the generator's `forModel()` class), and an Update row must be an instance of that class. Otherwise the row fails with `source type not allowed`. Cost: a `Handle` handler over array rows no longer sees their `_model` / `_key` keys at commit (a live run still passes them).
+- Host binding. The component dispatches `REQUESTED` to the window, so a host must only act on its own run: `HostsStagedReview` keeps a `#[Locked]` run id set by `openStagedReview()`, and ignores other runs by default. The action binds its overlay with an HMAC (`app.key`) of run id + action name + host Livewire class + user id, carried as a mounted-action argument; the review handler also checks the run's `action_name` and `page` against the action and its page. Without an app key `->withPreview()` throws before staging.
+- Approve / discard claim the run with one conditional update (`WHERE status = staged`), so a double click or a second tab cannot write twice; a refine that loses that race is not applied.
+- Errors from the review operations show a translated title only; the exception message is added only with `app.debug`.
+
+**The overlay (Task 6)**
+
+- The overlay is a nested Filament action (`AiGenerateAction::REVIEW_ACTION`) mounted on top of the action, rendering the review component. An Alpine relay in the host page's DOM turns `REQUESTED` into `callMountedAction()`; the action rebuilds the generator from its config and the run's stored `meta.userInput` on every request, and answers with `UPDATED`. The event seam (`REQUESTED` / `UPDATED` + `ReviewOperation::handle()`) is what a later review page reuses.
+- Review requests do not reload the source: refine and commit build the generator with an empty source (only per-call size, context columns and per-row file resolver are used), and discard builds a bare generator. Staging resolves the source once.
+- `->withPreview()` forces a tracked run and stores the user-input form values on it until it is pruned.
+- `->previewSlideOver()` uses `Width::SevenExtraLarge` (a full-width slide-over made no sense); the default is a `Width::Screen` modal.
+
+**Rulings taken during the build (with their cost)**
+
+1. **Sanitize once.** Sanitizers run when a row is staged and when it is refined; commit writes `proposed` as stored. Cost: when hand editing lands, edited fields must be sanitized on save.
+2. **Ownership = the run's user.** Cost: a colleague cannot refine or approve someone else's review (a later slice could add policies).
+3. **`total` on commit** = the committed (non-excluded) rows, so `succeeded + failed = total`; the original count goes to `meta.staged_total`. A commit that throws midway stays `Failed` with its staged rows (no rollback, which could duplicate Creates; no retry path).
+4. **UI authorisation in the host seam.** Ownership is checked in `ReviewOperation::handle()` before host code runs, the UI refuses runs without a user, and a host is bound to its locked run id by default. Cost: a host reviewing several runs must override `hostsStagedReview()`.
+5. **No source reload on review requests** (see above). Cost: more complexity in the action's generator rebuild.
+6. **Closing the overlay.** It cannot be closed by click-away or Escape, only explicitly; closing keeps the run `Staged` as the spec says, and the docs recommend `staged_after_days`. Cost: abandoned runs stay until pruned, and there is no way back to them until the review page (discard-on-close was not added).
+
+**Known limits, deferred**
+
+- Not browser-checked: the overlay layout, the slide-over, the nested row modal's stacking, the Alpine relay and the pending state.
+- On commit, chunk boundaries for a bulk handler follow the non-excluded rows, so they shift with exclusions.
+- Minor follow-ups noted in the task reviews: `SolarisStagedRecord::$guarded = []` (lock down as defence in depth); a refine turn that fails after some chunks keeps those chunks applied, and its changed markers can be lost when the turn is resubmitted; an approve that claims the run between two refine chunks keeps the earlier chunks; an orphan conversation on a first-turn retry; same-class host instances (a relation manager per owner record, multi-panel) share a token, still owner-only; a same-named header and row action on one page are indistinguishable; refine has no claim against a second tab refining at the same time; uploaded files in the user-input form are stored as their serialised state.

@@ -532,7 +532,7 @@ These come from the [`AiGenerator`](ai-generator.md#mistakes-that-throw) the act
 - `->createRecords()` or `->updateRecords()` is used without `->forModel()`: `AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().`
 - `->updateRecords()` is used without `->sourceRecords()`: `AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.`
 
-`->withPreview()` and `->conversational()` throw an `InvalidArgumentException` as soon as they are called (see the note under [Generation Options](#generation-options)).
+`->conversational()` throws an `InvalidArgumentException` as soon as it is called (see the note under [Generation Options](#generation-options)). `->withPreview()` is accepted; combined with `->queued()` or on the single-call path it throws when the action runs (see [Review before writing](#review-before-writing)).
 
 ## Provider, Model & Timeout
 
@@ -595,6 +595,84 @@ Identifiers are matched tolerantly (string/int coercion). An output row whose id
 
 `->timeout($seconds)` and `->maxSteps($n)` are per-AI-call, not per-action. At `batchSize=10`, a 60s timeout covers a batch of 10 rows, not one. Tune accordingly.
 
+## Review before writing
+
+A run writes its rows as it goes. For an import or an enrichment, a plausible but wrong row (the right VAT format, the wrong company) is written before anyone has seen it. `->withPreview()` stages the generated rows instead: nothing is written until the user has reviewed them, let the AI revise the ones they commented on, and approved.
+
+```php
+AiGenerateAction::make('importCompanies')
+    ->forModel(Company::class)
+    ->prompt('Normalise each company row: legal name, VAT number, country.')
+    ->sourceRecords(fn (array $userInput) => parseCsv($userInput['csv']))
+    ->batchSize(20)
+    ->withPreview()           // stage the rows and open the review overlay
+    // ->previewSlideOver()   // a slide-over instead of the full-screen modal
+    ->createRecords();
+```
+
+### The flow
+
+1. **Stage.** The action runs inline, exactly as it would without the preview: the same chunks, prompts, retries, sanitizers and one call per row. Every generated row, and every failed one with its reason, is stored as a staged row on a `Staged` run. No destination is called: nothing is created, updated or handed to your handler, and no completion handler or notification runs yet.
+2. **Review.** An overlay opens on the staged rows: a full-screen modal by default, a slide-over with `->previewSlideOver()`. It shows counts (ready / failed / excluded / commented) and a table of the rows, with a column per schema field, the status, a marker for rows with a draft comment and one for rows changed in the last turn. You can filter on ready / failed / commented / excluded, search the generated values, and page through the rows.
+   - **Row:** click a row to see its input next to the generated values, the failure reason and the comment history. Add a comment there, or exclude / include the row.
+   - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
+3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed.
+4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay.
+
+### What a refine turn sends
+
+Only rows with a draft comment that are not excluded are sent. Submit with no such row is refused with a hint ("Comment on rows, or select rows and comment on them, before submitting the review."); a general message alone is not enough.
+
+The rows go in chunks of the staging call size: `->batchSize()` rows per call, one per call with `->onePerCall()`, all at once for a run generated from scratch. Each chunk is one exchange in the run's laravel/ai conversation. The system instructions are the action's prompt (and `## User context`), and the message holds the general message under `## Reviewer message`, then a `## Records` block with one object per row:
+
+```json
+{"_row": 42, "_input": {"name": "ACME nv"}, "name": "Acme", "vat": "BE0123456789", "_reason": "…", "_comment": "Wrong company: this is Acme Belgium."}
+```
+
+- `_row` is the staged row's id; the AI echoes it back in `records` (or uses it as the `identifier` in `failed`).
+- `_input` is the source row as the prompt showed it (left out for a run generated from scratch). The staging calls had no conversation, so this is how the AI knows what the row was generated from.
+- `_reason` is only on a failed row: why the last attempt failed.
+- `_comment` is the reviewer's draft comment.
+
+A returned row is sanitized and merged over its current values (fields the AI leaves out are kept), and becomes ready; a failed row whose answer still misses a required field stays failed (`incomplete answer: missing …`). A row in `failed` stays (or becomes) failed with the AI's reason. A row the AI does not answer is unchanged. In every case the comment moves to the row's history.
+
+The conversation is stored by laravel/ai under the signed-in user, so run laravel/ai's conversation migrations (`php artisan vendor:publish --tag=ai-migrations`), as for [conversational refinement on `AiFormAction`](ai-form-action.md#conversational-refinement).
+
+### Not supported in this version
+
+These throw an `InvalidArgumentException` when the action runs, before any AI call or run row:
+
+- `->withPreview()` with `->queued()` (a static flag at validation, a closure-gated one once it is resolved): rows are staged by an inline run.
+- `->withPreview()` on the single-call path (a custom `->outputSchema()` without `->sourceRecords()`): there are no rows to review. `->forModel()` generating from scratch is fine.
+
+`->withPreview()` also needs an application key (`app.key`): the overlay is bound to its run with an HMAC, and without a key the action throws a `RuntimeException` before staging.
+
+### Who can review
+
+- Only the user who staged the run can review it, refine it, approve it or discard it. Another signed-in user is refused ("This review belongs to another user.").
+- A guest cannot review: a run staged without a signed-in user has no owner, and the overlay refuses it.
+- The overlay is bound to the run, the action, the page class and the user that staged it. A request for another run, or from another action or page with the same name, is ignored.
+
+### Closing the overlay
+
+The overlay cannot be closed by clicking outside it or pressing Escape; use Approve, Discard or the close button. Closing it writes nothing and keeps the run `Staged`, with its staged rows. There is no way back to it in this version: clicking the action again stages a new run (a review page is planned).
+
+### Storage and pruning
+
+- A `->withPreview()` run is always tracked, whatever `->trackBatchRuns()` says: the staged rows belong to the run. Run the package migrations, including `create_solaris_staged_records_table` (see [Configuration](configuration.md#staged-rows)).
+- The run keeps the action's user-input form values (`meta.userInput`) for its later refine and approve steps, until the run is pruned.
+- An abandoned `Staged` run (overlay closed, never approved or discarded) stays until it is pruned. Prune them by last activity with `batch_tracking.database.pruning.staged_after_days` or `solaris:prune-batches --staged-days=N`; we recommend setting a window. See [Pruning old runs](#pruning-old-runs).
+
+### Things to know
+
+- Sanitizers run when a row is staged and when it is refined. Approve writes the staged values as stored, without sanitizing them again.
+- A refine turn does not resend the action's attachments.
+- On approve, the rows are written in chunks of the staging call size over the non-excluded rows, so the chunks a `->handleChunkUsing()` handler receives shift when rows are excluded.
+- A model source row is fetched again on approve, so `->updateRecords()` writes to the current record; a row whose record was deleted meanwhile fails with `source record no longer exists`.
+- Approve and discard are safe against a double click or a second tab: only the first one goes through.
+
+For the headless API behind the overlay (`stageInline()`, `refine()`, `commit()`, `discard()`) and how to host the review component on your own page, see [AiGenerator › Review before writing](ai-generator.md#review-before-writing). For testing a review, see [Testing › Reviewing staged rows](testing.md#reviewing-staged-rows).
+
 ## Run tracking & events
 
 Opt a records-loop run into persistence with `->trackBatchRuns()` (or globally via the `batch_tracking.enabled` config / `FILAMENT_SOLARIS_BATCH_TRACKING` env var). Default is **off** — small in-request runs stay zero-overhead. Run the package migrations first to create `solaris_batch_runs`, `solaris_batch_problems` and `solaris_batch_results`.
@@ -632,7 +710,7 @@ AiGenerateAction::make('enrich')
 
 ### Config
 
-The `batch_tracking` config is grouped: `database.tables.{runs,problems,results}`, `database.pruning.{after_days,chunk}`, `completion.{handlers,notify,failure_report}`, `live_updates.{poll_interval,broadcast}` and `results.summary_limit` (plus top-level `enabled`).
+The `batch_tracking` config is grouped: `database.tables.{runs,problems,results,staged_records}`, `database.pruning.{after_days,staged_after_days,chunk}`, `completion.{handlers,notify,failure_report}`, `live_updates.{poll_interval,broadcast}` and `results.summary_limit` (plus top-level `enabled`).
 
 ### Failure report (download)
 
@@ -642,13 +720,19 @@ Toggle the actions globally with `batch_tracking.completion.failure_report` (def
 
 ### Pruning old runs
 
-`solaris:prune-batches` deletes old runs (their problems cascade) to keep the tracking tables tidy:
+`solaris:prune-batches` deletes old runs (their problems, results and staged rows cascade) to keep the tracking tables tidy:
 
 ```bash
 php artisan solaris:prune-batches --days=30 --force
 ```
 
-Retention is **opt-in** — pass `--days=N` or set `batch_tracking.database.pruning.after_days` (default `null`); with neither, the command refuses and deletes nothing. It removes only **terminal** runs (`Completed`/`Failed`) finished before the cutoff, in chunks (`batch_tracking.database.pruning.chunk`, default 500); in-flight runs are never touched. `--force` skips the production confirmation (required for unattended runs). Schedule it yourself:
+Retention is **opt-in** — pass `--days=N` or set `batch_tracking.database.pruning.after_days` (default `null`); with neither, the command refuses and deletes nothing. It removes only **terminal** runs (`Completed`/`Failed`/`Discarded`) finished before the cutoff, in chunks (`batch_tracking.database.pruning.chunk`, default 500); in-flight runs are never touched.
+
+Abandoned review runs (`Staged`, see [Review before writing](#review-before-writing)) have their own opt-in window, measured from their last activity (a comment, an exclusion, a refine turn): `--staged-days=N` or `batch_tracking.database.pruning.staged_after_days` (default `null`: never pruned). The two windows are independent; the command needs at least one of them.
+
+```bash
+php artisan solaris:prune-batches --days=30 --staged-days=7 --force
+``` `--force` skips the production confirmation (required for unattended runs). Schedule it yourself:
 
 ```php
 use Illuminate\Support\Facades\Schedule;
@@ -746,7 +830,7 @@ AiGenerateAction::make('seed-articles')
 Resolution chain per option (highest wins): action → config `default_*` → `laravel/ai` default. See [Configuration](configuration.md) for the package-wide `default_temperature` / `default_max_tokens` / `default_max_steps` / `default_top_p` keys.
 
 > [!NOTE]
-> **Preview and conversational refinement** are not supported on `AiGenerateAction` — the action executes, calls your handler, and returns. `->withPreview()` and `->conversational()` (with `true` or a Closure) throw an `InvalidArgumentException` when you configure the action; `false` is a no-op. These may be added in a later version.
+> **Conversational refinement** in the `AiFormAction` sense is not supported on `AiGenerateAction`: `->conversational()` (with `true` or a Closure) throws an `InvalidArgumentException` when you configure the action; `false` is a no-op. To check the generated rows and let the AI revise them before anything is written, use `->withPreview()`: see [Review before writing](#review-before-writing).
 
 ## Testing
 

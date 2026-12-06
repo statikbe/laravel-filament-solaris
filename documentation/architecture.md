@@ -45,7 +45,7 @@ This is the direct path. With `->withPreview()` the result isn't written immedia
 
 ## Preview & Conversational Refinement
 
-When `->withPreview()` (or `->conversational()`, which implies it) is set, the pipeline runs the AI call but **defers the write**: the structured result is stored on the Livewire component's `solarisPreviewData` and the action `halt()`s so the modal stays open. The user then accepts, refines, or cancels. This requires the [`InteractsWithSolarisPreview`](ai-form-action.md#preview) trait on the host Livewire component, which provides the methods the modal dispatches to.
+On `AiFormAction`, when `->withPreview()` (or `->conversational()`, which implies it) is set, the pipeline runs the AI call but **defers the write**: the structured result is stored on the Livewire component's `solarisPreviewData` and the action `halt()`s so the modal stays open. The user then accepts, refines, or cancels. This requires the [`InteractsWithSolarisPreview`](ai-form-action.md#preview) trait on the host Livewire component, which provides the methods the modal dispatches to.
 
 ```mermaid
 sequenceDiagram
@@ -85,9 +85,50 @@ sequenceDiagram
 
 The refine loop re-runs the AI with the new message appended to the conversation (via `laravel/ai`'s `RemembersConversations`); each turn replaces the preview until the user accepts. See [Conversational Refinement](ai-form-action.md#conversational-refinement) for the requirements (migrations, authenticated user) and lifetime semantics.
 
+### Review before writing (`AiGenerateAction`)
+
+`->withPreview()` on `AiGenerateAction` is a different flow: the rows are staged in the database rather than held on the Livewire component, because a review can span many rows and several refine turns. The action stages the run inline (`AiGenerator::stageInline()`: the normal records loop with a `StagingWriter` in place of the destination), then mounts a nested overlay action that renders the `ReviewStagedRun` Livewire component. Row edits (comments, exclusions) go straight to `solaris_staged_records`. Refine, approve and discard go back to the action, which rebuilds the generator from its own config and the run's stored user input on every request; nothing but the run id and a signed token travels between requests.
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Action as AiGenerateAction
+    participant Gen as AiGenerator
+    participant DB as solaris_staged_records
+    participant Review as ReviewStagedRun (overlay)
+
+    User->>Action: clicks action button
+    Action->>Gen: stageInline()
+    Gen->>DB: staged rows (proposed / failed + reason)
+    Action->>Review: mount overlay (run id + HMAC token)
+
+    loop review turns
+        User->>Review: comment / exclude / include rows
+        Review->>DB: draft comments, statuses
+        User->>Review: Submit review
+        Review->>Action: solaris-review-requested (refine)
+        Action->>Gen: refine(run, message) — commented rows, run's conversation
+        Gen->>DB: refined values, comment history
+        Action->>Review: solaris-review-updated
+    end
+
+    alt Approve
+        Review->>Action: solaris-review-requested (commit)
+        Action->>Gen: commit(run) — real destination, inline
+        Gen->>DB: delete staged rows (run Completed)
+    else Discard
+        Review->>Action: solaris-review-requested (discard)
+        Action->>Gen: discard(run)
+        Gen->>DB: delete staged rows (run Discarded)
+    end
+```
+
+See [AiGenerateAction › Review before writing](ai-generate-action.md#review-before-writing) for the user-facing flow and [AiGenerator › Review before writing](ai-generator.md#review-before-writing) for the headless API and hosting the component yourself.
+
 ## The Generation Engine
 
-`AiGenerator` is the headless core: a fluent builder with two terminals. Everything below
+`AiGenerator` is the headless core: a fluent builder with two terminals (plus the staged-run
+calls `stageInline()` / `refine()` / `commit()` / `discard()` used by the review). Everything below
 it is Filament-free and runs identically from a controller, a listener, an artisan command
 or a queue worker.
 
@@ -103,6 +144,8 @@ classDiagram
         +sanitize() / sanitizeField()
         +runInline(Inline) GenerationResult|BatchSummary
         +runQueued(Queued) SolarisBatchRun
+        +stageInline(Inline) SolarisBatchRun
+        +refine(run, message, Inline) / commit(run, Inline) / discard(run)
     }
 
     class Rows {

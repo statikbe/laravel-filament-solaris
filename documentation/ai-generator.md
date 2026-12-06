@@ -537,6 +537,134 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `perCall()` or `Rows::generate()` below 1.
 - `onePerCall()` after an explicit `perCall()`.
 
+## Review before writing
+
+A batch run can be staged instead of written: the rows are generated as usual but stored for review, the AI revises the rows a reviewer commented on, and only an approve writes them. This is the engine behind [`AiGenerateAction::withPreview()`](ai-generate-action.md#review-before-writing); the four calls below work without Filament too.
+
+```php
+$generator = fn () => AiGenerator::make()
+    ->prompt('Normalise each company row.')
+    ->forModel(Company::class)
+    ->inputRows(Rows::from($rows)->perCall(20))
+    ->resultsTo(Create::records())
+    ->forUser($user);
+
+$options = Inline::make()->retries(2)->onCompletion([NotifyTheTeam::class]);
+
+$run = $generator()->stageInline($options);   // a Staged SolarisBatchRun; nothing written
+
+$run->stagedRecords()->where('position', 3)->first()
+    ->addDraftComment('Wrong company: this is Acme Belgium.');
+
+$generator()->refine($run, 'Use the legal names.', $options);  // one review turn
+$summary = $generator()->commit($run, $options);                 // BatchSummary; rows written
+// or: $generator()->discard($run);
+```
+
+| Call | What it does |
+|---|---|
+| `stageInline(?Inline $options = null): SolarisBatchRun` | Runs like `runInline()` (the same rows, chunks, prompts, retries, sanitizers, one call per row, from scratch) but writes nothing. Every generated row, and every failed one with its reason, becomes a `SolarisStagedRecord`. The run is always tracked, whatever `Inline::track()` says, and ends `Staged`. No completion handler, notification or collected result runs yet. Needs `resultsTo()`: a single call has no rows to review. If staging throws, the run is marked `Failed` and the exception is rethrown. |
+| `refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): SolarisBatchRun` | One review turn. It sends the general message and every non-excluded row with a draft comment, in chunks of the staging call size, through the run's laravel/ai conversation. Each row goes in a `## Records` block as `_row`, `_input`, its current values, `_reason` (failed rows only) and `_comment`. Returned rows are sanitized, merged over their values and become ready; rows in `failed` get the AI's reason; each comment moves to the row's history. `$options` brings the AI-call retries. A failing AI call throws; chunks already applied stay applied and the rest keep their drafts. |
+| `commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary` | Writes every ready, non-excluded row through the destination, inline: write hooks, handler retries, collected results, problems, completion message, completion handlers and notification, as on a normal run. Still-failed rows are failures; excluded rows are skipped. No AI call is made, and the staged values are written as stored. The staged rows are deleted and the run ends `Completed` (`Failed` if the commit throws). `$options` brings the completion handlers, failure report and completion message; without it the handlers stored at staging apply. |
+| `discard(SolarisBatchRun $run): void` | Writes nothing, deletes the staged rows, and ends the run `Discarded` with `finished_at` set. |
+
+**Pass the same `Inline` to all four calls, and call each on a generator configured like the one that staged the run** (prompt, schema, destination, sanitizers, provider, tools, per-call size). Nothing is kept in memory between the calls; each rebuilds what it needs from the generator and the run. The completion message is not stored on the run, so it only applies when `commit()` gets it. `refine()` and `commit()` do not use the source rows themselves, only their per-call size, context columns and per-row file resolver, so `Rows::from([])->perCall(20)` is enough there.
+
+### Ownership
+
+- `refine()`, `commit()` and `discard()` first call `$run->ensureActingUser()` with `->forUser()`'s user, or else the signed-in user. A run staged for a user can only be acted on as that user; anyone else gets `StagedRunException::notOwner()`. A headless caller acts for the owner with `->forUser($owner)`.
+- A run staged without a user (headless, nobody signed in, no `forUser()`) has no owner: anyone can refine, commit or discard it through this API, and its refine turns are stateless (no conversation is stored). The review UI refuses such a run.
+- The refine conversation is a laravel/ai conversation with the run's user as participant; its id is stored on the run (`conversation_id`). Run laravel/ai's conversation migrations.
+
+### Exceptions
+
+`Statikbe\FilamentSolaris\Exceptions\StagedRunException` (a `RuntimeException`) carries a translated message that can be shown to the user as is:
+
+- `notStaged($run)`: the run is not (or no longer) `Staged`. A second approve or discard (another tab, a double click) gets this too: the run is claimed with one conditional update, so its rows are never written twice. A refine whose run was approved or discarded while the AI answered gets it as well, and its answer is not applied.
+- `notOwner()`: the acting user is not the run's user.
+- `notReviewable()`: the review UI was asked to review a run without a user (`SolarisBatchRun::ensureReviewer()`).
+- `nothingToRefine()`: `refine()` found no non-excluded row with a draft comment. A general message alone is refused.
+
+Configuration mistakes throw an `InvalidArgumentException` and leave the run as it was: `stageInline()` or `commit()` without `resultsTo()`, and `refine()` without `forModel()` or `->schema()`.
+
+### Run and staged rows
+
+`BatchRunStatus` has two new cases: `Staged` (rows awaiting review; `finished_at` stays null) and `Discarded`. The run's `meta` holds:
+
+- `staging.columns`: the response schema's field names, in order. They are the review table's columns.
+- `staging.source_types`: the morph classes of the model source rows. A commit only re-fetches models of these types or of the generator's `forModel()` class.
+- `staging.turn`: the number of the last review turn.
+- `staged_total`: set on commit, the run's original row count. `total` then becomes the number of rows the commit wrote or failed (the non-excluded ones), so `succeeded + failed = total`.
+- `userInput`, `completionHandlers`: as on any tracked run; refine and commit fall back to them when the generator has none.
+
+`$run->stagedRecords()` returns `SolarisStagedRecord`s (table `batch_tracking.database.tables.staged_records`):
+
+| Column | |
+|---|---|
+| `id` | the run-wide row id, sent as `_row` in a refine turn |
+| `position` | the source row's position in the run (unique per run; failures without a source row come after the rows) |
+| `source` | the input row as the prompt showed it: an array row as given, a model's context columns, `null` from scratch |
+| `source_type`, `source_key` | a model row's morph class and key, set only by the staging writer. `_model` / `_key` keys in an array row are dropped |
+| `proposed` | the generated values, sanitized: what an approve writes |
+| `status` | `StagedRecordStatus`: `Ready`, `Failed` or `Excluded` |
+| `reason` | why the row failed |
+| `draft_comment` | the reviewer's comment for the next turn |
+| `comments` | the history: `text`, `sent_at`, `turn`, `outcome` (`updated` / `failed` / `no_response`), `changed` fields, and `reason` for a failed outcome |
+| `changed_in_turn` | the last turn that changed the row; compare it with `meta.staging.turn` |
+
+The helpers are shared with the review UI: `addDraftComment(string $text)` (appends on a new line; blank text is ignored), `clearDraftComment()`, `hasDraftComment()`, `exclude()`, `include()` (back to `Failed` when the row has a reason, `Ready` otherwise), `isExcluded()` and `sourceIdentity()`. Each one saves the row and touches the run, so staged pruning measures the last activity. A query-builder mass update does not touch the run: call `$run->touch()` after one.
+
+On commit:
+
+- A model row is re-fetched by `source_type` / `source_key`. A row whose model is gone fails with `source record no longer exists`; a type that is not allowed fails with `source type not allowed`.
+- Rows go in chunks of the staging call size over the non-excluded rows, so the chunks a `Handle::bulk()` handler gets shift when rows are excluded. Each row keeps its staged `position` as its run-wide index.
+- A `Handle` handler over array rows does not see their `_model` / `_key` keys (a live run still passes them).
+- A one-call-per-row `Handle` run resolves its per-row files again.
+
+### Hosting the review component yourself
+
+The review UI is a Livewire component, `Statikbe\FilamentSolaris\Livewire\ReviewStagedRun`, registered as `filament-solaris.review-staged-run`. `AiGenerateAction::withPreview()` shows it in an overlay; you can also put it on your own Livewire page, for example for a run you staged headlessly:
+
+```blade
+@livewire('filament-solaris.review-staged-run', ['runId' => $runId], key('review-'.$runId))
+```
+
+The component edits the rows itself, but it never builds a generator. For Submit review, Approve and Discard it dispatches `ReviewStagedRun::REQUESTED` (`solaris-review-requested`, with `runId`, `operation` and `message`). It refreshes when its host answers with `ReviewStagedRun::UPDATED` (`solaris-review-updated`, with `runId`, `operation` and `ok`). The `HostsStagedReview` trait makes a Livewire component that host:
+
+```php
+use Livewire\Component;
+use Statikbe\FilamentSolaris\Livewire\Concerns\HostsStagedReview;
+
+class ReviewCompanies extends Component
+{
+    use HostsStagedReview;
+
+    public function mount(string $runId): void
+    {
+        $this->openStagedReview($runId); // binds this host to the run (a #[Locked] property)
+    }
+
+    protected function stagedReviewGenerator(SolarisBatchRun $run): AiGenerator
+    {
+        return AiGenerator::make()
+            ->prompt('Normalise each company row.')
+            ->forModel(Company::class)
+            ->inputRows(Rows::from([])->perCall(20))
+            ->resultsTo(Create::records());
+    }
+
+    protected function stagedReviewOptions(SolarisBatchRun $run): ?Inline
+    {
+        return Inline::make()->retries(2)->onCompletion([NotifyTheTeam::class]);
+    }
+}
+```
+
+- Call `openStagedReview($runId)` when the review opens. By default the host only handles that run, and, when `stagedReviewActionName()` returns a name, only a run staged under that action name. Other requests are ignored silently. A host that reviews several runs overrides `hostsStagedReview($run)`.
+- `stagedReviewHandled($runId, $operation, $ok)` is a hook, for example to close your modal after an approve.
+- The trait calls `ReviewOperation::from($operation)->handle($runId, fn (SolarisBatchRun $run) => …, $message, $options)`. `handle()` loads the run and checks the signed-in user with `ensureReviewer()` (the run's owner; a run without a user is refused) **before** your generator closure runs. It then performs the operation and shows a notification: the translated message for a `StagedRunException`, or a generic failure title for anything else (the exception is reported, and its message is shown only with `app.debug`). Call `handle()` directly to build your own host.
+- The component checks the owner itself on mount and on every later request (403 otherwise).
+
 ## Reusable generators
 
 When the same generator runs from several places — an upload action, an intake listener,

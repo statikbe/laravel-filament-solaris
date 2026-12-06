@@ -19,7 +19,7 @@ AI actions for Filament v5 — drop a button on any form to summarize, classify,
 - **`DictationFieldAction`** — record audio, transcribe it, and drop the text into a field — optionally piped through the AI pipeline first. A **`RichEditor` toolbar button** variant inserts the transcript at the cursor.
 - **Presets** for the common jobs (summary, classification, translation, generation) and a prompt API (inline string, Blade view, or custom builder) for everything else.
 - **Extra input modal and attachments** to add extra user input to the prompt.
-- **Preview & conversational refinement** — let users review and chat-refine the result before it touches the form.
+- **Preview & conversational refinement** — let users review and chat-refine the result before it touches the form, or [review generated rows](documentation/ai-generate-action.md#review-before-writing) (comment, let the AI revise, approve) before an `AiGenerateAction` writes them.
 - **Production-minded** — per-action/preset/panel provider config, usage-tracking events, rate-limit handling, a security model for AI output, and full test fakes.
 
 ## Table of Contents

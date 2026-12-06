@@ -325,7 +325,14 @@ flagged); the user can refine **any** record, failed or not.
 - A shared **chat widget** (message list + @-mention input → `continue`) is reused
   inside both shells.
 
-## Staging store (open — to settle at spec time)
+## Staging store (settled by spec 59: a table)
+
+> **Decided in [59](59-review-generated-rows.md) (2026-12-06, implemented):** a dedicated
+> table, `solaris_staged_records` (`SolarisStagedRecord`), one row per staged record with a
+> run-wide id (the `_row` key), FK-cascaded from the `Staged` `SolarisBatchRun`. Rows are
+> deleted on approve and on discard (no audit trail); abandoned `Staged` runs are pruned by
+> last activity (`staged_after_days` / `--staged-days`). The text below is the original
+> exploration.
 
 **Scoped by [41](41-handler-terminal-and-agent-reuse.md) §5 (2026-09-24):** this store is
 the built-in generate-side preview's own store, built when this spec is implemented — not
@@ -576,7 +583,8 @@ classDiagram
    §5): swap.** Zero change to `BatchProcessor`; apps can swap in their own staging.
 2. `SolarisStagedRecord` as a **new table** with a run-wide id (vs. a JSON column on
    the run, or the cache — see "Staging store"). *Leaning table — the `@row-id` wants a
-   real key + query/pagination.* Built with this spec, not earlier.
+   real key + query/pagination.* Built with this spec, not earlier. **Decided: table
+   ([spec 59](59-review-generated-rows.md)).**
 3. ~~`StagedBatch` DTO~~ — **resolved: dropped.** `stage*()` returns
    `SolarisBatchRun` (a `Staged` run); its `stagedRecords()` are the rows.
 4. `continue()` serves the **form** (real laravel/ai conversation); **batch** refine
@@ -588,6 +596,16 @@ classDiagram
 
 ## Still-open contract questions (Approach A, step 3)
 - Does a continued batch reuse the same `SolarisBatchRun` (append) or open a new one?
+  **Answered by [59](59-review-generated-rows.md):** the same run. Staging, every refine
+  turn and the commit all act on one `SolarisBatchRun`; refined values replace the staged
+  row's `proposed` in place, and the run's `conversation_id` keys the laravel/ai
+  conversation the turns continue.
 - How accumulated guidance is distilled/stored on the run (raw messages vs. a
   condensed guidance block injected into chunk prompts).
-- Attachment round-trip for the **form** sequential path (parked item).
+  **Answered by [59](59-review-generated-rows.md) for slice 1:** guidance = row comments.
+  A refine turn sends only the commented rows (plus an optional general message) as a real
+  turn of the run's laravel/ai conversation; each row keeps its comment history (`comments`).
+  This overrides provisional call 4 above (batch refine = re-stage with accumulated
+  guidance, no LLM continuation). "Re-run all with this guidance" is a later slice.
+- Attachment round-trip for the **form** sequential path (parked item). Still open: the
+  form side of 39 is not touched by spec 59.

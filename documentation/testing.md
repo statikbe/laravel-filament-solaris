@@ -202,6 +202,54 @@ When a `fakeEach()` queue runs out, the call fails like a provider error (the ro
 
 On a real (non-fake) queued run, the worker looks up the run's user only when a listener for `SolarisResponseReceived` or `SolarisResponseFailed` is registered, to save two queries per job. `Event::fake()` hides listeners, so under `Event::fake()` with no listener registered a worker-dispatched event carries `$event->user === null`. Register a listener before faking (for example `Event::listen(SolarisResponseReceived::class, fn () => null);`), or don't assert on the user.
 
+### Reviewing staged rows
+
+A [`->withPreview()`](ai-generate-action.md#review-before-writing) run makes one AI call per chunk when it stages, and one per chunk of commented rows on every refine turn; approve and discard make none. The same fakes answer both: `AiGenerateAction::fake()` / `fakeEach()` for the action, `AiGenerator::fake()` / `fakeEach()` for a [headless review](ai-generator.md#review-before-writing). A staging call returns the usual `{records, failed}` envelope keyed by `_index` (or the primary key for updates); a refine call returns it keyed by `_row`, the staged row's id:
+
+```php
+use Laravel\Ai\Prompts\AgentPrompt;
+use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Rows;
+
+it('refines a commented row before writing', function () {
+    $this->actingAs(User::factory()->create());
+
+    $generator = fn () => AiGenerator::make()
+        ->prompt('Describe the categories.')
+        ->forModel(Category::class)
+        ->inputRows(Rows::from([['name' => 'acme'], ['name' => 'bolt']]))
+        ->resultsTo(Create::records());
+
+    AiGenerator::fake(['records' => [
+        ['_index' => 0, 'name' => 'Acme', 'description' => 'A company'],
+        ['_index' => 1, 'name' => 'Bolt', 'description' => 'Screws'],
+    ], 'failed' => []]);
+
+    $run = $generator()->stageInline();
+    $acme = $run->stagedRecords()->where('position', 0)->sole();
+    $acme->addDraftComment('Shorter');
+
+    AiGenerator::fake(['records' => [['_row' => $acme->id, 'name' => 'Acme', 'description' => 'Firm']], 'failed' => []]);
+
+    $generator()->refine($run, 'Be brief.');
+
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, '## Records')
+        && str_contains($prompt->prompt, '"_comment": "Shorter"')
+        && str_contains($prompt->prompt, 'Be brief.'));
+
+    $generator()->commit($run);
+
+    expect(Category::pluck('description', 'name')->all())->toBe(['Acme' => 'Firm', 'Bolt' => 'Screws'])
+        ->and($run->refresh()->status)->toBe(BatchRunStatus::Completed);
+});
+```
+
+- `assertCalledWithRows()` sees the rows a refine turn sent: `_row`, `_input`, the current values, `_reason` (failed rows) and `_comment`.
+- A refine with a signed-in user stores its conversation, so the test database needs laravel/ai's `agent_conversations` tables. The staged records table comes with the package migrations.
+- Through the action, the overlay's buttons reach the action through a browser event. In a Livewire test, call the review component's actions on `Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])` for row edits, and call the mounted overlay on the page for refine, approve and discard: `->callMountedAction(['reviewRunId' => $run->id, 'reviewOperation' => 'refine', 'reviewMessage' => 'Be brief.'])` (or `'commit'` / `'discard'`).
+
 ## AiGenerator (headless runs)
 
 Fake a generator that runs outside a Filament action with `AiGenerator::fake()`, `fakeEach()` or `fakeError()`. They take the same responses as the `AiGenerateAction` fakes and answer inline runs and runs on the `sync` queue:
