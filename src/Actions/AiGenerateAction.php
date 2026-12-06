@@ -726,10 +726,11 @@ class AiGenerateAction extends SolarisAction
      *
      * @param  array<string, mixed>  $userInput
      */
-    protected function makeFromScratchGenerator(array $userInput): AiGenerator
+    protected function makeFromScratchGenerator(array $userInput, bool $forStagedRun = false): AiGenerator
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
-        $attachments = $this->resolveAttachments($userInput);
+        // A refine / commit of a staged run sends no files: the staged rows carry the run.
+        $attachments = $forStagedRun ? [] : $this->resolveAttachments($userInput);
         $count = $this->resolveRecordCount($userInput);
 
         $generator = $this->baseGenerator($provider, $model, $attachments)
@@ -1172,6 +1173,11 @@ class AiGenerateAction extends SolarisAction
             throw self::previewWithQueuedException();
         }
 
+        // The overlay is bound to the run by an HMAC: without a key it could not be.
+        if (blank(config('app.key'))) {
+            throw new RuntimeException('AiGenerateAction ->withPreview() needs an application key (app.key) to bind the review overlay to its run.');
+        }
+
         try {
             $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageInline($this->reviewRunOptions($userInput));
         } catch (BatchGenerationException $e) {
@@ -1192,15 +1198,16 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * The generator a review run is staged, refined and committed with: the
-     * records loop or the from-scratch run, built from this action's config.
+     * records loop or the from-scratch run, built from this action's config —
+     * for a refine / commit without resolving the source or files again.
      *
      * @param  array<string, mixed>  $userInput
      */
-    protected function makeReviewGenerator(array $userInput, bool $onePerCall): AiGenerator
+    protected function makeReviewGenerator(array $userInput, bool $onePerCall, bool $forStagedRun = false): AiGenerator
     {
         return $this->source !== null
-            ? $this->makeBatchGenerator($userInput, $onePerCall)
-            : $this->makeFromScratchGenerator($userInput);
+            ? $this->makeBatchGenerator($userInput, $onePerCall, $forStagedRun)
+            : $this->makeFromScratchGenerator($userInput, $forStagedRun);
     }
 
     /**
@@ -1232,6 +1239,9 @@ class AiGenerateAction extends SolarisAction
             ]))
             ->modalSubmitAction(false)
             ->modalCancelAction(false)
+            // Only an explicit close (or approve / discard) ends the review, never a stray click or Escape.
+            ->closeModalByClickingAway(false)
+            ->closeModalByEscaping(false)
             // Approve / discard close the overlay and this action under it; so does closing the overlay
             // (the run then stays Staged until it is pruned).
             ->cancelParentActions()
@@ -1266,14 +1276,29 @@ class AiGenerateAction extends SolarisAction
         }
 
         /** @var string $runId ownsReview() checked it */
+        $run = SolarisBatchRun::query()->find($runId);
+
+        // The run must have been staged by this action on this page: an action of the
+        // same name elsewhere would write it through its own destination.
+        if ($run !== null && ($run->action_name !== $this->getName() || $run->page !== $this->getLivewire()::class)) {
+            $review->halt();
+
+            return;
+        }
+
         $message = $arguments['reviewMessage'] ?? null;
 
         $ok = $operation->handle(
             $runId,
-            function (SolarisBatchRun $run): AiGenerator {
+            function (SolarisBatchRun $run) use ($operation): AiGenerator {
+                // Discarding writes nothing and calls no AI: no generator config needed.
+                if ($operation === ReviewOperation::Discard) {
+                    return AiGenerator::make();
+                }
+
                 $userInput = $this->stagedUserInput($run);
 
-                return $this->makeReviewGenerator($userInput, $this->resolveOnePerCall($userInput));
+                return $this->makeReviewGenerator($userInput, $this->resolveOnePerCall($userInput), forStagedRun: true);
             },
             is_string($message) ? $message : null,
             fn (SolarisBatchRun $run): Inline => $this->reviewRunOptions($this->stagedUserInput($run)),
@@ -1300,15 +1325,24 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Binds the overlay to the run this action staged for the signed-in user:
-     * an HMAC (app key) over the run id, this action's name and the user id.
+     * Binds the overlay to the run this action staged on this page for the
+     * signed-in user: an HMAC (app key) over the run id, this action's name, the
+     * page's Livewire class and the user id.
      */
     protected function reviewToken(string $runId): string
     {
-        return hash_hmac('sha256', implode('|', ['solaris-review', $runId, $this->getName(), (string) auth()->id()]), (string) config('app.key'));
+        return hash_hmac('sha256', implode('|', [
+            'solaris-review',
+            $runId,
+            $this->getName(),
+            $this->getLivewire()::class,
+            (string) auth()->id(),
+        ]), (string) config('app.key'));
     }
 
     /**
+     * Fails closed without an app key: no token can then be trusted.
+     *
      * @param  array<string, mixed>  $arguments
      */
     protected function ownsReview(array $arguments): bool
@@ -1316,7 +1350,10 @@ class AiGenerateAction extends SolarisAction
         $runId = $arguments['runId'] ?? null;
         $token = $arguments['reviewToken'] ?? null;
 
-        return is_string($runId) && is_string($token) && hash_equals($this->reviewToken($runId), $token);
+        return filled(config('app.key'))
+            && is_string($runId)
+            && is_string($token)
+            && hash_equals($this->reviewToken($runId), $token);
     }
 
     // ── Records loop ─────────────────────────────────────────────
@@ -1347,15 +1384,19 @@ class AiGenerateAction extends SolarisAction
      * Translate this action's resolved batch config into a headless
      * {@see AiGenerator}; the service makes the agent call itself.
      *
+     * With `$forStagedRun` (a refine / commit of a staged run) the source is
+     * not resolved and no files are: the staged rows carry the input, and the
+     * generator only needs the run's shape (rows per call, per-row files).
+     *
      * @param  array<string, mixed>  $userInput
      */
-    protected function makeBatchGenerator(array $userInput, bool $onePerCall = false): AiGenerator
+    protected function makeBatchGenerator(array $userInput, bool $onePerCall = false, bool $forStagedRun = false): AiGenerator
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
-        $attachments = $this->resolveAttachments($userInput);
+        $attachments = $forStagedRun ? [] : $this->resolveAttachments($userInput);
 
         $generator = $this->baseGenerator($provider, $model, $attachments)
-            ->inputRows($this->makeSourceRows($userInput, $onePerCall))
+            ->inputRows($this->makeSourceRows($userInput, $onePerCall, $forStagedRun ? [] : null))
             ->resultsTo($this->withResultCollection($this->resolveBatchDestination($userInput)))
             ->prompt($this->wrapInstruction(withRows: true));
 
@@ -1370,9 +1411,9 @@ class AiGenerateAction extends SolarisAction
      *
      * @param  array<string, mixed>  $userInput
      */
-    protected function makeSourceRows(array $userInput, bool $onePerCall): SourceRows|PerRowSource
+    protected function makeSourceRows(array $userInput, bool $onePerCall, ?array $source = null): SourceRows|PerRowSource
     {
-        $rows = Rows::from($this->resolveRecordsSource($userInput))
+        $rows = Rows::from($source ?? $this->resolveRecordsSource($userInput))
             ->context($this->promptContextColumns)
             ->userInput($userInput);
 

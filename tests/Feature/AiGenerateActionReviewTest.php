@@ -13,6 +13,7 @@ use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\OtherReviewGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
@@ -152,7 +153,10 @@ it('stages the run without writing, as a full-screen modal by default', function
 
     expect($overlay->getName())->toBe(AiGenerateAction::REVIEW_ACTION)
         ->and($overlay->isModalSlideOver())->toBeFalse()
-        ->and($overlay->getModalWidth())->toBe(Width::Screen);
+        ->and($overlay->getModalWidth())->toBe(Width::Screen)
+        // Only an explicit close (or approve / discard) ends the overlay.
+        ->and($overlay->isModalClosedByClickingAway())->toBeFalse()
+        ->and($overlay->isModalClosedByEscaping())->toBeFalse();
 });
 
 it('shows the overlay as a slide-over with ->previewSlideOver()', function () {
@@ -290,6 +294,93 @@ it('lets no other user act on the review', function () {
     expect($run->refresh()->status)->toBe(BatchRunStatus::Staged)
         ->and(SeedCategory::count())->toBe(0);
 });
+
+it('binds the overlay to its page: an action of the same name on another page cannot act on the run', function () {
+    OtherReviewGenerateComponent::$handled = [];
+    [$page, $run] = openImportReview();
+    $arguments = $page->get('mountedActions.1.arguments');
+
+    // Mounting the overlay there with this page's token is refused…
+    Livewire::test(OtherReviewGenerateComponent::class)
+        ->mountAction([
+            TestAction::make('reviewImport'),
+            TestAction::make(AiGenerateAction::REVIEW_ACTION)->arguments($arguments),
+        ])
+        ->assertActionNotMounted([TestAction::make('reviewImport'), TestAction::make(AiGenerateAction::REVIEW_ACTION)]);
+
+    // …and so is a request sent through a stack set by hand on the client.
+    $other = Livewire::test(OtherReviewGenerateComponent::class)
+        ->set('mountedActions', [
+            ['name' => 'reviewImport', 'arguments' => [], 'context' => [], 'data' => []],
+            ['name' => AiGenerateAction::REVIEW_ACTION, 'arguments' => $arguments, 'context' => []],
+        ]);
+
+    relayReview($other, $run->id, 'commit')->assertNotDispatched(ReviewStagedRun::UPDATED);
+
+    expect(OtherReviewGenerateComponent::$handled)->toBe([])
+        ->and($run->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(SeedCategory::count())->toBe(0);
+});
+
+it('refuses a token staged by another action on the same page', function () {
+    [$page, $run] = openImportReview();
+    $arguments = $page->get('mountedActions.1.arguments');
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction([
+            TestAction::make('reviewImportCopy'),
+            TestAction::make(AiGenerateAction::REVIEW_ACTION)->arguments($arguments),
+        ])
+        ->assertActionNotMounted([TestAction::make('reviewImportCopy'), TestAction::make(AiGenerateAction::REVIEW_ACTION)]);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('fails closed without an app key', function () {
+    [$page, $run] = openImportReview();
+
+    config()->set('app.key', '');
+
+    // An open overlay can no longer act…
+    relayReview($page, $run->id, 'commit')->assertNotDispatched(ReviewStagedRun::UPDATED);
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(SeedCategory::count())->toBe(0);
+
+    // …and nothing is staged for review.
+    $seed = Livewire::test(ReviewGenerateComponent::class);
+    AiGenerateAction::fakeEach([stagedImportResponse()]);
+
+    expect(fn () => $seed->callAction('reviewSeed'))
+        ->toThrow(RuntimeException::class, 'needs an application key (app.key)');
+
+    expect(SolarisBatchRun::count())->toBe(1);
+    AiGenerateAction::assertNotCalled();
+});
+
+it('does not load the source again on refine, approve or discard', function (string $finalOperation) {
+    ReviewGenerateComponent::$sourceResolved = 0;
+    actAsReviewer();
+    AiGenerateAction::fakeEach([stagedImportResponse()]);
+
+    $page = Livewire::test(ReviewGenerateComponent::class)->callAction('reviewCounted');
+    $run = SolarisBatchRun::sole();
+    $acme = stagedRow($run, 0);
+    $acme->addDraftComment('Shorter');
+
+    expect(ReviewGenerateComponent::$sourceResolved)->toBe(1);
+
+    AiGenerateAction::fake(['records' => [['_row' => $acme->id, 'name' => 'Acme', 'description' => 'Firm']], 'failed' => []]);
+
+    relayReview($page, $run->id, 'refine')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: true);
+    relayReview($page, $run->id, $finalOperation)
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: $finalOperation, ok: true);
+
+    expect(ReviewGenerateComponent::$sourceResolved)->toBe(1)
+        ->and(SeedCategory::count())->toBe($finalOperation === 'commit' ? 2 : 0)
+        ->and(SeedCategory::query()->where('name', 'Acme')->value('description'))->toBe($finalOperation === 'commit' ? 'Firm' : null);
+})->with(['approve' => 'commit', 'discard' => 'discard']);
 
 it('ignores a request for another run', function () {
     [$page, $run] = openImportReview();

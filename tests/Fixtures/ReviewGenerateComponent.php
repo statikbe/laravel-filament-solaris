@@ -14,6 +14,24 @@ use Statikbe\FilamentSolaris\Support\UserInput;
  */
 class ReviewGenerateComponent extends FormsComponent
 {
+    /** How many times the counted action's ->sourceRecords() closure ran. */
+    public static int $sourceResolved = 0;
+
+    public function reviewCountedAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('reviewCounted')
+            ->forModel(SeedCategory::class)
+            ->only(['name', 'description'])
+            ->sourceRecords(function (): array {
+                static::$sourceResolved++;
+
+                return [['name' => 'Acme'], ['name' => 'Bolt']];
+            })
+            ->prompt('Describe.')
+            ->createRecords()
+            ->withPreview();
+    }
+
     public function reviewImportAction(): AiGenerateAction
     {
         return AiGenerateAction::make('reviewImport')
@@ -27,6 +45,12 @@ class ReviewGenerateComponent extends FormsComponent
             ->userInput(UserInput::make()->fields([TextInput::make('tone')]))
             ->createRecords()
             ->withPreview();
+    }
+
+    /** A second action with a modal form on this page. */
+    public function reviewImportCopyAction(): AiGenerateAction
+    {
+        return $this->reviewImportAction()->name('reviewImportCopy');
     }
 
     public function reviewSeedAction(): AiGenerateAction
