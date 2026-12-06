@@ -16,6 +16,7 @@ use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\OtherReviewGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\OwnedReviewGenerateComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingStagedRunConfigurator;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewRowGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -737,6 +738,23 @@ it('refuses to resume a run id crafted by the client', function (array $attribut
     'another page' => [['page' => OtherReviewGenerateComponent::class]],
     'not staged' => [['status' => BatchRunStatus::Completed]],
 ]);
+
+it('neither lists nor resumes a run its stager may not review', function () {
+    actAsReviewer();
+    // Staged with a configurator whose config cannot be read: refused to everyone (it would 403).
+    $run = unfinishedRun(['meta' => ['userInput' => [], 'staging' => ['columns' => ['name', 'description'], 'turn' => 0], 'review' => ['configurator' => RecordingStagedRunConfigurator::class, 'restore' => [], 'blockers' => [], 'config' => null]]]);
+
+    expect($run->canReview(auth()->user()))->toBeFalse();
+
+    Livewire::test(ReviewGenerateComponent::class)
+        ->mountAction('reviewImport')
+        ->assertActionMounted([TestAction::make('reviewImport')])
+        ->assertActionNotMounted(resumeStepMounted())
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertActionNotMounted(overlayMounted());
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Staged);
+});
 
 it('discards a run from the list and keeps the step open', function () {
     actAsReviewer();

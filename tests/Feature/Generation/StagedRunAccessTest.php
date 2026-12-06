@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -213,13 +214,19 @@ it('attributes a colleague\'s refine turns to them, in the run\'s one conversati
     refineAccessRun($run, 'A2');
     $conversationId = $run->fresh()->conversation_id;
 
+    // A later turn gets later timestamps, so the message order below is the turn order.
+    test()->travel(1)->minutes();
     signInAccessUser(2);
     refineAccessRun($run, 'A3');
 
+    test()->travel(1)->minutes();
+    signInAccessUser(1);
+    refineAccessRun($run, 'A4');
+
     expect($run->fresh()->conversation_id)->toBe($conversationId)
         ->and(DB::table('agent_conversations')->count())->toBe(1)
-        ->and(DB::table('agent_conversation_messages')->where('conversation_id', $conversationId)->pluck('participant_id')->map(fn ($id): int => (int) $id)->sort()->values()->all())
-        ->toBe([1, 1, 2, 2]);
+        ->and(DB::table('agent_conversation_messages')->where('conversation_id', $conversationId)->orderBy('created_at')->orderByRaw("case role when 'user' then 0 else 1 end")->get(['participant_id', 'role'])->map(fn ($m): string => $m->participant_id.':'.$m->role)->all())
+        ->toBe(['1:user', '1:assistant', '2:user', '2:assistant', '1:user', '1:assistant']);
 });
 
 it('starts the run\'s conversation as the colleague who refines first', function () {
@@ -254,9 +261,26 @@ it('refuses everyone when the meta configurator differs from the encrypted one',
     'the configurator swapped' => [RecordingStagedRunConfigurator::class, AllowListStagedRunConfigurator::class],
 ]);
 
-it('falls back to the stager-only rule when the config cannot be read', function (mixed $config) {
+it('refuses everyone, the stager included, when a run staged with a configurator has a config that cannot be read', function (Closure $config) {
     AllowListStagedRunConfigurator::$allowed = ['1', '2'];
     $run = stageAccessRun();
+
+    $run->update(['meta' => [...$run->meta, 'review' => [...$run->meta['review'], 'config' => $config($run)]]]);
+    $run = $run->fresh();
+
+    expect(fn () => AiGenerator::stagedReviewConfigurator($run))->toThrow(InvalidArgumentException::class)
+        ->and($run->canReview(accessUser(1)))->toBeFalse()
+        ->and($run->canReview(accessUser(2)))->toBeFalse();
+})->with([
+    'removed' => [fn () => fn (SolarisBatchRun $run) => null],
+    'not encrypted' => [fn () => fn (SolarisBatchRun $run) => 'garbage'],
+    'encrypted with a rotated key' => [fn () => fn (SolarisBatchRun $run) => (new Encrypter(random_bytes(32), 'AES-256-CBC'))->encrypt(Crypt::decrypt($run->meta['review']['config']))],
+    'not a staging config' => [fn () => fn (SolarisBatchRun $run) => Crypt::encrypt(['configurator' => AllowListStagedRunConfigurator::class])],
+]);
+
+it('keeps the stager-only rule when a run staged without a configurator has a config that cannot be read', function (?string $config) {
+    AllowListStagedRunConfigurator::$allowed = ['1', '2'];
+    $run = stageAccessRun(configurator: null);
 
     $run->update(['meta' => [...$run->meta, 'review' => [...$run->meta['review'], 'config' => $config]]]);
     $run = $run->fresh();
@@ -264,11 +288,27 @@ it('falls back to the stager-only rule when the config cannot be read', function
     expect(AiGenerator::stagedReviewConfigurator($run))->toBeNull()
         ->and($run->canReview(accessUser(1)))->toBeTrue()
         ->and($run->canReview(accessUser(2)))->toBeFalse();
-})->with([
-    'missing' => [null],
-    'not encrypted' => ['garbage'],
-    'not a staging config' => [fn () => Crypt::encrypt(['configurator' => AllowListStagedRunConfigurator::class])],
-]);
+})->with(['removed' => [null], 'not encrypted' => ['garbage']]);
+
+it('refuses a config copied from another run', function () {
+    AllowListStagedRunConfigurator::$allowed = ['1', '2'];
+    $permissive = stageAccessRun();
+    $run = stageAccessRun(configurator: null);
+
+    $run->update(['meta' => [...$run->meta, 'review' => $permissive->meta['review']]]);
+    $run = $run->fresh();
+
+    expect(fn () => AiGenerator::stagedReviewConfigurator($run))->toThrow(InvalidArgumentException::class)
+        ->and($run->canReview(accessUser(2)))->toBeFalse()
+        ->and($run->canReview(accessUser(1)))->toBeFalse()
+        ->and(fn () => AiGenerator::fromStagedRun($run))->toThrow(InvalidArgumentException::class);
+});
+
+it('stores the run id in the encrypted config', function () {
+    $run = stageAccessRun();
+
+    expect(Crypt::decrypt($run->meta['review']['config'])->runId)->toBe($run->id);
+});
 
 it('reads the trusted configurator from the encrypted config', function () {
     $run = stageAccessRun();
@@ -312,11 +352,35 @@ it('forbids the review when the meta configurator was tampered with', function (
     Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])->assertForbidden();
 });
 
-it('refuses a run without a user in the review UI, even with a configurator', function () {
+it('lets a configurator open a run without a user to the review UI, refine keeping a conversation under the reviewer', function () {
     AllowListStagedRunConfigurator::$allowed = ['2'];
     auth()->logout();
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
     $run = accessGenerator(AllowListStagedRunConfigurator::class)->stageInline();
+    AiGeneratorFake::reset();
+
+    expect($run->user_id)->toBeNull();
+
+    Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])->assertForbidden();
+
+    signInAccessUser(3);
+    Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])->assertForbidden();
+
+    signInAccessUser(2);
+    Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])->assertOk();
+
+    refineAccessRun($run, 'A2');
+
+    $conversation = DB::table('agent_conversations')->where('id', $run->fresh()->conversation_id)->first();
+
+    expect($conversation)->not->toBeNull()
+        ->and((int) $conversation->participant_id)->toBe(2);
+});
+
+it('still refuses a run without a user in the review UI without a configurator', function () {
+    auth()->logout();
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+    $run = accessGenerator()->stageInline();
 
     signInAccessUser(2);
 

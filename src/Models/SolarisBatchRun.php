@@ -188,8 +188,9 @@ class SolarisBatchRun extends Model
      * - A run staged with a configurator ({@see AiGenerator::reviewUsing()}):
      *   its `canReview()` decides entirely — a typical implementation includes
      *   the stager. The configurator comes from the run's encrypted config
-     *   ({@see AiGenerator::stagedReviewConfigurator()}); a meta copy changed
-     *   after staging refuses everyone.
+     *   ({@see AiGenerator::stagedReviewConfigurator()}); a run whose meta names
+     *   a configurator that cannot be trusted (config missing, unreadable, from
+     *   another run, or a meta copy changed after staging) refuses everyone.
      * - Otherwise only the user it was staged for — the signed-in user, or the
      *   one a headless caller passes (`AiGenerator::forUser()`); users are
      *   compared by auth identifier, as `user_id` stores it.
@@ -197,7 +198,8 @@ class SolarisBatchRun extends Model
      * A run without a user (staged headless, nobody signed in) has no owner and
      * no conversation to protect: anyone may act on it without a configurator,
      * and with one a headless call without a user may (a signed-in user is
-     * still asked). The review UI refuses such runs ({@see self::ensureReviewer()}).
+     * still asked). The review UI refuses such runs unless a configurator
+     * decides ({@see self::ensureReviewer()}).
      */
     public function canReview(?Authenticatable $user): bool
     {
@@ -231,20 +233,34 @@ class SolarisBatchRun extends Model
     }
 
     /**
-     * Guard the review UI (spec 59): stricter than {@see self::ensureActingUser()},
-     * a run without a user is refused too — the UI only reviews a run staged for
-     * a user (by them, or by whom its configurator allows). The headless API
-     * keeps the lenient rule.
+     * Guard the review UI (spec 59, spec 60): stricter than
+     * {@see self::ensureActingUser()} — a signed-in user is required, and a run
+     * without a user is refused unless a trusted configurator decides who may
+     * review it. The headless API keeps the lenient rule.
      *
      * @throws StagedRunException
      */
     public function ensureReviewer(?Authenticatable $user): void
     {
-        if ($this->user_id === null) {
+        if ($this->user_id === null && ! $this->hasTrustedReviewConfigurator()) {
             throw StagedRunException::notReviewable();
         }
 
+        if ($user === null) {
+            throw StagedRunException::notOwner();
+        }
+
         $this->ensureActingUser($user);
+    }
+
+    /** Whether a configurator from the run's encrypted config decides who may review it. */
+    protected function hasTrustedReviewConfigurator(): bool
+    {
+        try {
+            return AiGenerator::stagedReviewConfigurator($this) !== null;
+        } catch (InvalidArgumentException) {
+            return false;
+        }
     }
 
     /**

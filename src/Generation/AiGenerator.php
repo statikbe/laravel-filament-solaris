@@ -689,8 +689,8 @@ class AiGenerator
      *
      * The rows go in chunks of the staging call size (`perCall()` rows; one with
      * one call per row; all at once from scratch), each chunk one exchange in the
-     * run's laravel/ai conversation with the refining user as participant (none for
-     * a run staged without a user: stateless), started on the first turn and its id stored on the run. Each
+     * run's laravel/ai conversation with the refining user as participant (none
+     * when nobody acts as a user: stateless), started on the first turn and its id stored on the run. Each
      * refine() call is one review turn: its number is kept in the run's
      * `meta.staging.turn` and stamped on the rows it changes (`changed_in_turn`).
      *
@@ -733,8 +733,8 @@ class AiGenerator
         $userInput = $this->resolveUserInput() ?: ($run->meta['userInput'] ?? []);
         // The conversation participant: the refining user (the stager, or a colleague
         // the run's configurator lets review — their turns are attributed to them in
-        // the run's one conversation); none for a run staged without a user (stateless).
-        $user = $run->user_id === null ? null : $this->actingUser();
+        // the run's one conversation); none when nobody acts as a user (stateless).
+        $user = $this->actingUser();
         $turn = (int) ($run->meta['staging']['turn'] ?? 0) + 1;
         $sanitizers = $this->resolveSanitizers();
         // `source` keeps the full input row (commit writes by it); the AI and the
@@ -1277,28 +1277,38 @@ class AiGenerator
      * The configurator a run was staged with, read from its encrypted config —
      * the trusted copy the access policy ({@see SolarisBatchRun::canReview()})
      * uses, without rebuilding the generator. `meta.review.configurator` is only
-     * a hint for listings. Null when the run has no stored config or it cannot
-     * be read (the default stager-only rule then applies, never wider access).
+     * a hint for listings. Null when the run records no configurator (the
+     * default stager-only rule then applies, even when its config cannot be read).
+     *
+     * Fails closed: it throws when the meta names a configurator but the config
+     * is missing or cannot be read (rotated key, garbage, stored on another run),
+     * and when the meta copy differs from the encrypted one.
      *
      * @return class-string<StagedRunConfigurator>|null
      *
-     * @throws InvalidArgumentException when the meta copy differs from the encrypted one (changed after staging), or the stored class is not a configurator
+     * @throws InvalidArgumentException when the configurator cannot be trusted
      */
     public static function stagedReviewConfigurator(SolarisBatchRun $run): ?string
     {
         $review = $run->meta['review'] ?? null;
 
-        if (! is_array($review) || ! is_string($review['config'] ?? null)) {
+        if (! is_array($review)) {
             return null;
         }
+
+        $hint = $review['configurator'] ?? null;
 
         try {
             $config = self::decryptStagedConfig($run);
-        } catch (InvalidArgumentException|UnexpectedValueException) {
-            return null;
+        } catch (InvalidArgumentException|UnexpectedValueException $e) {
+            if ($hint === null) {
+                return null;
+            }
+
+            throw new InvalidArgumentException("AiGenerator: run {$run->id} was staged with a configurator, but its stored config cannot be read; refusing to trust it.", 0, $e);
         }
 
-        if (($review['configurator'] ?? null) !== $config->configurator) {
+        if ($hint !== $config->configurator) {
             throw new InvalidArgumentException("AiGenerator: the configurator in run {$run->id}'s meta does not match the one it was staged with.");
         }
 
@@ -1497,6 +1507,7 @@ class AiGenerator
             configurator: $this->reviewConfigurator,
             restore: $gaps['restore'],
             blockers: $gaps['blockers'],
+            runId: $run->id,
         );
     }
 
@@ -1628,6 +1639,10 @@ class AiGenerator
 
         if (! $config instanceof StagedRunConfig) {
             throw new UnexpectedValueException("AiGenerator: the stored generator config of run {$run->id} is not a StagedRunConfig.");
+        }
+
+        if ($config->runId !== $run->id) {
+            throw new InvalidArgumentException("AiGenerator: the stored generator config of run {$run->id} was stored on another run; refusing it.");
         }
 
         return $config;

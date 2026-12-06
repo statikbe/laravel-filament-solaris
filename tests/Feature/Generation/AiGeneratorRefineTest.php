@@ -495,9 +495,7 @@ it('lets ->forUser() act as the run\'s owner from headless code', function () {
         ->and($run->fresh()->conversation_id)->toBeString();
 });
 
-it('refines a run without a user statelessly, storing no conversation', function () {
-    signInRefineUser(1);
-
+it('refines a run without a user statelessly when nobody acts as a user, storing no conversation', function () {
     $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
     $row = refineRowAt($run, 0);
 
@@ -508,6 +506,23 @@ it('refines a run without a user statelessly, storing no conversation', function
     expect($row->refresh()->proposed)->toBe(['name' => 'A2'])
         ->and($run->fresh()->conversation_id)->toBeNull()
         ->and(DB::table('agent_conversations')->count())->toBe(0);
+});
+
+it('refines a run without a user in a conversation of the acting user', function () {
+    signInRefineUser(1);
+
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
+    $row = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $row->id, 'name' => 'A2']], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    $conversation = DB::table('agent_conversations')->where('id', $run->fresh()->conversation_id)->first();
+
+    expect($row->refresh()->proposed)->toBe(['name' => 'A2'])
+        ->and($conversation)->not->toBeNull()
+        ->and((int) $conversation->participant_id)->toBe(1);
 });
 
 it('keeps only the schema fields of a returned record', function () {

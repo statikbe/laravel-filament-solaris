@@ -201,7 +201,7 @@ class AiGenerateAction extends SolarisAction
     {
         $result = parent::mount($parameters);
 
-        if ($this->shouldPreview() && $this->unfinishedReviews()->exists()) {
+        if ($this->shouldPreview() && $this->reviewableUnfinishedReviews()->isNotEmpty()) {
             $livewire = $this->getLivewire();
 
             // Keeps this action on the stack under the step, also when it has no form.
@@ -1507,10 +1507,28 @@ class AiGenerateAction extends SolarisAction
             ->latest('id');
     }
 
-    /** One unfinished review by a client-sent id, or null when it is not one of them. */
+    /**
+     * The unfinished reviews the signed-in user may still review
+     * ({@see SolarisBatchRun::canReview()}): a run whose configurator shuts its
+     * stager out is not listed, so Resume never leads to a refusal.
+     *
+     * @return EloquentCollection<int, SolarisBatchRun>
+     */
+    protected function reviewableUnfinishedReviews(): EloquentCollection
+    {
+        $user = auth()->user();
+
+        return $this->unfinishedReviews()->get()
+            ->filter(fn (SolarisBatchRun $run): bool => $run->canReview($user))
+            ->values();
+    }
+
+    /** One unfinished review by a client-sent id, or null when it is not one of them (or the user may not review it). */
     protected function findUnfinishedReview(mixed $runId): ?SolarisBatchRun
     {
-        return is_string($runId) ? $this->unfinishedReviews()->whereKey($runId)->first() : null;
+        $run = is_string($runId) ? $this->unfinishedReviews()->whereKey($runId)->first() : null;
+
+        return $run?->canReview(auth()->user()) ? $run : null;
     }
 
     /**
@@ -1526,12 +1544,13 @@ class AiGenerateAction extends SolarisAction
             ->modalIcon(Heroicon::OutlinedClock)
             ->modalWidth(Width::TwoExtraLarge)
             ->modalContent(function (Action $action): View {
-                $runs = $this->unfinishedReviews()->limit(self::UNFINISHED_REVIEWS_SHOWN)->get();
+                $reviewable = $this->reviewableUnfinishedReviews();
+                $runs = $reviewable->take(self::UNFINISHED_REVIEWS_SHOWN);
 
                 return view('filament-solaris::review.unfinished', [
                     'runs' => $runs,
                     'counts' => $runs->mapWithKeys(fn (SolarisBatchRun $run): array => [$run->id => $run->stagedRowCounts()])->all(),
-                    'more' => max(0, $this->unfinishedReviews()->count() - $runs->count()),
+                    'more' => max(0, $reviewable->count() - $runs->count()),
                     'resumeAction' => $action->getModalAction(self::RESUME_RUN_ACTION),
                     'discardAction' => $action->getModalAction(self::DISCARD_RUN_ACTION),
                 ]);

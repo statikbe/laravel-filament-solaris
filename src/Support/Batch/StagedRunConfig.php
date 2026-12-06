@@ -38,6 +38,7 @@ final readonly class StagedRunConfig
      * @param  class-string<StagedRunConfigurator>|null  $configurator  the trusted copy; `meta.review.configurator` must match it
      * @param  array<int, string>  $restore  the parts the configurator must restore (trusted copy of `meta.review.restore`)
      * @param  array<int, string>  $blockers  the parts nothing can restore (trusted copy of `meta.review.blockers`)
+     * @param  string|null  $runId  the run it was stored on; a config copied onto another run is refused
      */
     public function __construct(
         public BatchRunConfig $run,
@@ -54,5 +55,6 @@ final readonly class StagedRunConfig
         public ?string $configurator = null,
         public array $restore = [],
         public array $blockers = [],
+        public ?string $runId = null,
     ) {}
 }
