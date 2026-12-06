@@ -134,7 +134,7 @@ it('sends only the commented, non-excluded rows with their input, values and com
 
 it('leaves the model identity out of a model row\'s input', function () {
     $run = refineStagedRun([
-        ['source' => ['name' => 'x', '_model' => SeedCategory::class, '_key' => 5], 'proposed' => ['name' => 'X'], 'draft_comment' => 'c'],
+        ['source' => ['name' => 'x'], 'source_type' => SeedCategory::class, 'source_key' => '5', 'proposed' => ['name' => 'X'], 'draft_comment' => 'c'],
     ]);
 
     AiGenerator::fake(['records' => [], 'failed' => []]);
@@ -142,7 +142,8 @@ it('leaves the model identity out of a model row\'s input', function () {
     refineGenerator()->refine($run, null);
 
     AiGenerator::assertCalledWithRows(fn (array $rows): bool => $rows[0]['_input'] === ['name' => 'x']);
-    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, '## Reviewer message'));
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, '## Reviewer message')
+        && ! str_contains($prompt->prompt, 'SeedCategory'));
 });
 
 it('chunks the commented rows by the run\'s rows per call', function () {
@@ -540,4 +541,27 @@ it('keeps a failed row failed when the answer misses a required field', function
         ->and($row->reason)->toBe('incomplete answer: missing name')
         ->and($row->proposed)->toBeNull()
         ->and($row->comments[0])->toMatchArray(['outcome' => 'failed', 'changed' => [], 'reason' => 'incomplete answer: missing name']);
+});
+
+it('refuses to apply a refine answer once the run was taken out of review meanwhile', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A', 'description' => 'a'], 'draft_comment' => 'Longer please'],
+    ]);
+    $row = refineRowAt($run, 0);
+
+    // The run is approved (claimed by a commit) while the AI answers.
+    EchoGeneratorFake::using(function () use ($run, $row): array {
+        SolarisBatchRun::query()->whereKey($run->id)->update(['status' => BatchRunStatus::Processing]);
+
+        return ['records' => [['_row' => $row->id, 'name' => 'A2', 'description' => 'longer']], 'failed' => []];
+    });
+
+    expect(fn () => refineGenerator()->refine($run, null))
+        ->toThrow(StagedRunException::class, filament_solaris_trans('review.not_staged', ['status' => 'processing']));
+
+    $row->refresh();
+    expect($row->proposed)->toBe(['name' => 'A', 'description' => 'a'])
+        ->and($row->draft_comment)->toBe('Longer please')
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Processing)
+        ->and($run->fresh()->meta['staging'])->not->toHaveKey('turn');
 });

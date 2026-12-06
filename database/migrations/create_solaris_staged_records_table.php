@@ -16,6 +16,9 @@ return new class extends Migration
                 ->cascadeOnDelete();
             $table->unsignedInteger('position');
             $table->json('source')->nullable();
+            // The source model's identity, set only by the staging writer for a model row (never from row data).
+            $table->string('source_type')->nullable();
+            $table->string('source_key')->nullable();
             $table->json('proposed')->nullable();
             $table->string('status')->default('ready');
             $table->text('reason')->nullable();

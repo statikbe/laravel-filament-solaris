@@ -25,10 +25,13 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * open in its chunk (made up, already written, or another chunk's) — is not a
  * source row, so it is placed after the run's rows rather than on top of one.
  *
- * `source` is the input row: a plain array as given; for a model, the
- * attributes the prompt showed the AI ({@see BatchPromptBuilder::contextForRow()})
- * plus `_model` (its morph class) and `_key`, so the review can show it and a
- * commit can re-fetch each model, whatever its class. `proposed` is the
+ * `source` is the input row as the review shows it: a plain array as given,
+ * or a model's attributes the prompt showed the AI
+ * ({@see BatchPromptBuilder::contextForRow()}). A model row's identity — its
+ * morph class and key — goes in the separate `source_type` / `source_key`
+ * columns, set here only when the input really is a model, so a commit can
+ * re-fetch it whatever its class; row data can never claim one (an array
+ * row's own `_model` / `_key` keys are dropped). `proposed` is the
  * sanitized output, narrowed to the response schema's fields — what an approve writes.
  *
  * @internal
@@ -112,9 +115,9 @@ final class StagingWriter implements BatchSink, RowTerminal
     }
 
     /**
-     * The input row as stored in `source`: an array as is, a model as the
-     * attributes the prompt showed plus `_model` (morph class) and `_key`,
-     * null on the from-scratch path.
+     * The input row as stored in `source`: an array as given (without any
+     * `_model` / `_key` keys, which once carried model identity), a model as
+     * the attributes the prompt showed, null on the from-scratch path.
      *
      * @param  array<string, mixed>|Model|null  $input
      * @return array<string, mixed>|null
@@ -122,25 +125,10 @@ final class StagingWriter implements BatchSink, RowTerminal
     public function describeSource(array|Model|null $input): ?array
     {
         if ($input instanceof Model) {
-            return [...$this->context->contextForRow($input), '_model' => $input->getMorphClass(), '_key' => $input->getKey()];
+            return $this->context->contextForRow($input);
         }
 
-        return $input;
-    }
-
-    /**
-     * The model a stored `source` stands for — [morph class, key] — or null for
-     * an array or from-scratch row ({@see describeSource()}).
-     *
-     * @param  array<string, mixed>|null  $source
-     * @return array{0: string, 1: int|string}|null
-     */
-    public static function sourceIdentity(?array $source): ?array
-    {
-        $class = $source['_model'] ?? null;
-        $key = $source['_key'] ?? null;
-
-        return is_string($class) && (is_int($key) || is_string($key)) ? [$class, $key] : null;
+        return $input === null ? null : array_diff_key($input, array_flip(['_model', '_key']));
     }
 
     /**
@@ -154,6 +142,8 @@ final class StagingWriter implements BatchSink, RowTerminal
         return $this->run->stagedRecords()->create([
             'position' => $position,
             'source' => $this->describeSource($input),
+            'source_type' => $input instanceof Model ? $input->getMorphClass() : null,
+            'source_key' => $input instanceof Model ? (string) $input->getKey() : null,
             'proposed' => $proposed,
             'status' => $status,
             'reason' => $reason,

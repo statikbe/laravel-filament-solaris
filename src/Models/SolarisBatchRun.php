@@ -132,6 +132,28 @@ class SolarisBatchRun extends Model
     }
 
     /**
+     * Save the run's changed attributes only if it is still `Staged` in the
+     * database — one conditional update, so a review step (refine, approve,
+     * discard) racing another one that already took the run out of review
+     * saves nothing. Returns whether it saved.
+     */
+    public function saveWhileStaged(): bool
+    {
+        $saved = static::query()
+            ->whereKey($this->getKey())
+            ->where('status', BatchRunStatus::Staged)
+            ->update([...$this->getDirty(), $this->getUpdatedAtColumn() => $this->freshTimestampString()]);
+
+        if ($saved === 0) {
+            return false;
+        }
+
+        $this->syncOriginal();
+
+        return true;
+    }
+
+    /**
      * Guard a review action on this run (spec 59: refine, commit, discard): a run
      * staged for a user can only be acted on as that user — the signed-in user,
      * or the one a headless caller passes (`AiGenerator::forUser()`). A run without

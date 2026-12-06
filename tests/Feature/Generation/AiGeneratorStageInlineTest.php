@@ -70,6 +70,18 @@ function stagedRows(SolarisBatchRun $run): array
         ->all();
 }
 
+/**
+ * Each staged row's model identity ([source_type, source_key]), by position.
+ *
+ * @return array<int, array{0: string, 1: string}|null>
+ */
+function stagedIdentities(SolarisBatchRun $run): array
+{
+    return $run->stagedRecords()->orderBy('position')->get()
+        ->map(fn (SolarisStagedRecord $row): ?array => $row->sourceIdentity())
+        ->all();
+}
+
 // ── Records loop ────────────────────────────────────────────────
 
 it('stages a batched create run instead of writing it', function () {
@@ -151,11 +163,16 @@ it('stages a batched update at the source positions, with the model key and cont
     $rows = stagedRows($run);
 
     expect($rows)->toBe([
-        ['position' => 0, 'status' => 'ready', 'source' => ['name' => 'a', '_model' => SeedCategory::class, '_key' => $a->id], 'proposed' => ['description' => 'about a'], 'reason' => null],
-        ['position' => 1, 'status' => 'failed', 'source' => ['name' => 'b', '_model' => SeedCategory::class, '_key' => $b->id], 'proposed' => null, 'reason' => 'no response from AI'],
-        ['position' => 2, 'status' => 'ready', 'source' => ['name' => 'c', '_model' => SeedCategory::class, '_key' => $c->id], 'proposed' => ['description' => 'about c'], 'reason' => null],
+        ['position' => 0, 'status' => 'ready', 'source' => ['name' => 'a'], 'proposed' => ['description' => 'about a'], 'reason' => null],
+        ['position' => 1, 'status' => 'failed', 'source' => ['name' => 'b'], 'proposed' => null, 'reason' => 'no response from AI'],
+        ['position' => 2, 'status' => 'ready', 'source' => ['name' => 'c'], 'proposed' => ['description' => 'about c'], 'reason' => null],
     ])
-        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['description']])
+        ->and(stagedIdentities($run))->toBe([
+            [SeedCategory::class, (string) $a->id],
+            [SeedCategory::class, (string) $b->id],
+            [SeedCategory::class, (string) $c->id],
+        ])
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['description'], 'source_types' => [SeedCategory::class]])
         ->and(SeedCategory::query()->whereNotNull('description')->count())->toBe(0);
 });
 
@@ -226,7 +243,7 @@ it('stages a from-scratch run, its failures after the generated rows', function 
         ['position' => 2, 'status' => 'failed', 'source' => null, 'proposed' => null, 'reason' => 'ran out of ideas'],
     ])
         ->and($run->fresh()->total)->toBe(3)
-        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'slug']])
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'slug'], 'source_types' => []])
         ->and(SeedCategory::query()->count())->toBe(0);
 });
 
@@ -272,9 +289,10 @@ it('stages a one-call-per-row update at the source positions', function () {
         ->stageInline();
 
     expect(stagedRows($run))->toBe([
-        ['position' => 0, 'status' => 'ready', 'source' => ['name' => 'a', '_model' => SeedCategory::class, '_key' => $models[0]->id], 'proposed' => ['description' => 'about a'], 'reason' => null],
-        ['position' => 1, 'status' => 'ready', 'source' => ['name' => 'b', '_model' => SeedCategory::class, '_key' => $models[1]->id], 'proposed' => ['description' => 'about b'], 'reason' => null],
+        ['position' => 0, 'status' => 'ready', 'source' => ['name' => 'a'], 'proposed' => ['description' => 'about a'], 'reason' => null],
+        ['position' => 1, 'status' => 'ready', 'source' => ['name' => 'b'], 'proposed' => ['description' => 'about b'], 'reason' => null],
     ])
+        ->and(stagedIdentities($run))->toBe([[SeedCategory::class, (string) $models[0]->id], [SeedCategory::class, (string) $models[1]->id]])
         ->and($models[0]->fresh()->description)->toBeNull();
 });
 
@@ -433,8 +451,8 @@ it('maps batched update keys to positions across chunks', function () {
     expect(array_column($rows, 'position'))->toBe([0, 1, 2, 3, 4])
         ->and(array_map(fn (array $row): ?string => $row['proposed']['description'] ?? null, $rows))
         ->toBe(['about d', 'about c', 'about b', 'about a', null])
-        ->and(array_map(fn (array $row): mixed => $row['source']['_key'] ?? null, $rows))
-        ->toBe([$models[3]->id, $models[2]->id, $models[1]->id, $models[0]->id, null])
+        ->and(array_map(fn (?array $identity): ?string => $identity[1] ?? null, stagedIdentities($run)))
+        ->toBe([(string) $models[3]->id, (string) $models[2]->id, (string) $models[1]->id, (string) $models[0]->id, null])
         ->and($rows[4]['reason'])->toBe('made up');
 });
 
@@ -452,8 +470,9 @@ it('keeps each model row\'s own class in its source', function () {
 
     $sources = array_column(stagedRows($run), 'source');
 
-    expect($sources[0])->toBe(['name' => 'cat', '_model' => SeedCategory::class, '_key' => $category->id])
-        ->and($sources[1])->toBe(['name' => 'other', '_model' => StagedOtherCategory::class, '_key' => $other->id]);
+    expect($sources)->toBe([['name' => 'cat'], ['name' => 'other']])
+        ->and(stagedIdentities($run))->toBe([[SeedCategory::class, (string) $category->id], [StagedOtherCategory::class, (string) $other->id]])
+        ->and($run->fresh()->meta['staging']['source_types'])->toBe([SeedCategory::class, StagedOtherCategory::class]);
 });
 
 class StagedOtherCategory extends SeedCategory {}

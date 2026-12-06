@@ -69,18 +69,14 @@ final class StagedRowRefinement
     }
 
     /**
-     * The row's input as the prompt showed it, without the `_model` / `_key`
-     * identity a model row carries; null on a from-scratch row.
+     * The row's input as the prompt showed it (a model row's identity lives in
+     * its own columns, never in `source`); null on a from-scratch row.
      *
      * @return array<string, mixed>|null
      */
     public static function input(SolarisStagedRecord $row): ?array
     {
-        if ($row->source === null) {
-            return null;
-        }
-
-        return array_diff_key($row->source, array_flip(['_model', '_key']));
+        return $row->source;
     }
 
     /**

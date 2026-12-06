@@ -15,7 +15,9 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
  * @property int $id
  * @property string $batch_run_id
  * @property int $position
- * @property ?array $source
+ * @property ?array $source the input row as the prompt showed it (no model identity)
+ * @property ?string $source_type a model row's morph class, set by the staging writer only
+ * @property ?string $source_key a model row's key, set by the staging writer only
  * @property ?array $proposed
  * @property StagedRecordStatus $status
  * @property ?string $reason
@@ -47,6 +49,17 @@ class SolarisStagedRecord extends Model
     public function getTable(): string
     {
         return FilamentSolaris::config()->getBatchStagedRecordsTable();
+    }
+
+    /**
+     * The source model this row was staged from — [morph class, key] — or null
+     * for an array or from-scratch row. Set by the staging writer only.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    public function sourceIdentity(): ?array
+    {
+        return $this->source_type === null || $this->source_key === null ? null : [$this->source_type, $this->source_key];
     }
 
     /** @return BelongsTo<SolarisBatchRun, $this> */

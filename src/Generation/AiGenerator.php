@@ -615,7 +615,7 @@ class AiGenerator
         $rows = $rows === null ? null : collect($rows)->values()->all();
 
         // Before the run exists: a schema that fails to resolve leaves no run behind.
-        $staging = $this->stagingMeta();
+        $staging = $this->stagingMeta($rows);
 
         $run = $this->createTrackedRun($rows === null ? null : count($rows));
         $run->update(['meta' => [...($run->meta ?? []), 'staging' => $staging]]);
@@ -729,7 +729,13 @@ class AiGenerator
             // Kept before the answer is parsed: the conversation moved on even if the answer is unusable.
             $run->conversation_id = $response->conversationId ?? $run->conversation_id;
             $run->meta = [...($run->meta ?? []), 'staging' => [...($run->meta['staging'] ?? []), 'turn' => $turn]];
-            $run->save();
+            // Only while the run is still in review: an approve / discard that took it
+            // meanwhile wins, and this answer is not applied (the drafts stay).
+            if (! $run->saveWhileStaged()) {
+                $run->refresh();
+
+                throw StagedRunException::notStaged($run);
+            }
 
             SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
 
@@ -777,33 +783,41 @@ class AiGenerator
 
         $this->validateRun(queued: false, options: $options);
 
+        $this->runOptions = $options;
+
+        // Everything that can fail on configuration is built before the run is
+        // claimed, so such an error leaves it Staged with nothing written.
+        $meta = $run->meta ?? [];
+        $terminal = $this->buildTerminal($run, sanitize: false);
+        $completionHandlers = $options?->getCompletionHandlers() ?? ($meta['completionHandlers'] ?? []);
+        $userInput = $this->resolveUserInput() ?: ($meta['userInput'] ?? []);
+        $allowedTypes = $this->allowedSourceTypes($meta['staging']['source_types'] ?? []);
+
         $staged = $run->stagedRecords()
             ->where('status', '!=', StagedRecordStatus::Excluded)
             ->orderBy('position')
             ->get();
 
-        $meta = $run->meta ?? [];
         if ($options !== null) {
             $meta['completionHandlers'] = $options->getCompletionHandlers();
             $meta['attach_failure_report'] = $options->attachesFailureReport();
         }
+        $meta['staged_total'] = $run->total;
 
         $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'total' => $staged->count(), 'meta' => $meta]);
-
-        $this->runOptions = $options;
 
         try {
             $summary = (new InlineRunner)->runStaged(
                 actionName: $this->sourceName,
-                chunks: (function () use ($staged): Generator {
+                chunks: (function () use ($staged, $allowedTypes): Generator {
                     foreach ($staged->chunk($this->refineChunkSize()) as $chunk) {
-                        yield $this->stagedChunk($chunk->values()->all());
+                        yield $this->stagedChunk($chunk->values()->all(), $allowedTypes);
                     }
                 })(),
-                terminal: $this->buildTerminal($run, sanitize: false),
+                terminal: $terminal,
                 run: $run,
-                completionHandlers: $options?->getCompletionHandlers() ?? ($meta['completionHandlers'] ?? []),
-                userInput: $this->resolveUserInput() ?: ($meta['userInput'] ?? []),
+                completionHandlers: $completionHandlers,
+                userInput: $userInput,
                 completionMessage: $options?->getCompletionMessage(),
             );
         } catch (Throwable $e) {
@@ -849,14 +863,10 @@ class AiGenerator
     protected function claimStagedRun(SolarisBatchRun $run, array $attributes): void
     {
         $run->fill($attributes);
-        $claimed = SolarisBatchRun::query()
-            ->whereKey($run->getKey())
-            ->where('status', BatchRunStatus::Staged)
-            ->update([...$run->getDirty(), 'updated_at' => now()]);
 
-        $run->refresh();
+        if (! $run->saveWhileStaged()) {
+            $run->refresh();
 
-        if ($claimed === 0) {
             throw StagedRunException::notStaged($run);
         }
     }
@@ -864,16 +874,18 @@ class AiGenerator
     /**
      * One commit chunk: the rows to write — [identifier, input, staged values,
      * position, row files] — and the rows that fail (still `failed` when staged,
-     * a source model that no longer exists, per-row files that fail to resolve).
-     * The identifier is the model key on an Update run (as a live update run
-     * has it), the staged position otherwise.
+     * a source type that is not allowed, a source model that no longer exists,
+     * per-row files that fail to resolve). The identifier is the primary key on
+     * an Update run (the model's, or the array row's — as a live update run has
+     * it), the staged position otherwise.
      *
      * @param  array<int, SolarisStagedRecord>  $chunk
+     * @param  array<string, class-string<Model>>  $allowedTypes  source type => model class ({@see allowedSourceTypes()})
      * @return array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4: array<int, File>}>, 1: array<int, FailedRecord>}
      */
-    protected function stagedChunk(array $chunk): array
+    protected function stagedChunk(array $chunk, array $allowedTypes): array
     {
-        $models = $this->refetchStagedSources($chunk);
+        $models = $this->refetchStagedSources($chunk, $allowedTypes);
         $resolver = $this->destination instanceof Handle && $this->inputRows instanceof PerRowSource
             ? $this->inputRows->getAttachmentsResolver()
             : null;
@@ -883,9 +895,9 @@ class AiGenerator
 
         foreach ($chunk as $staged) {
             $source = $staged->source;
-            $identity = StagingWriter::sourceIdentity($source);
-            $input = $identity === null ? $source : ($models[$identity[0]][(string) $identity[1]] ?? null);
-            $identifier = $this->destination instanceof Update ? ($identity[1] ?? $staged->position) : $staged->position;
+            $identity = $staged->sourceIdentity();
+            $input = $identity === null ? $source : ($models[$identity[0]][$identity[1]] ?? null);
+            $identifier = $this->stagedIdentifier($staged, $input);
 
             if ($staged->status === StagedRecordStatus::Failed) {
                 $failures[] = new FailedRecord($identifier, (string) $staged->reason, $input ?? $source);
@@ -893,8 +905,14 @@ class AiGenerator
                 continue;
             }
 
+            if ($identity !== null && ! isset($allowedTypes[$identity[0]])) {
+                $failures[] = new FailedRecord($identifier, 'source type not allowed: '.$identity[0], $source);
+
+                continue;
+            }
+
             if ($identity !== null && $input === null) {
-                $failures[] = new FailedRecord($identifier, 'source record no longer exists: '.$identity[0].' '.json_encode($identity[1]), $source);
+                $failures[] = new FailedRecord($identifier, 'source record no longer exists: '.$identity[0].' '.$identity[1], $source);
 
                 continue;
             }
@@ -914,34 +932,80 @@ class AiGenerator
     }
 
     /**
-     * The chunk's model source rows, fresh from the database — one query per
-     * class, each row by the class it was staged with (a morph alias resolved
-     * through the morph map) — as [stored class => [key => model]].
-     *
-     * @param  array<int, SolarisStagedRecord>  $chunk
-     * @return array<string, array<string, Model>>
+     * @param  array<string, mixed>|Model|null  $input
      */
-    protected function refetchStagedSources(array $chunk): array
+    protected function stagedIdentifier(SolarisStagedRecord $staged, array|Model|null $input): mixed
     {
-        $keysByClass = [];
-        foreach ($chunk as $staged) {
-            $identity = StagingWriter::sourceIdentity($staged->source);
-
-            if ($identity !== null) {
-                $keysByClass[$identity[0]][] = $identity[1];
-            }
+        if (! $this->destination instanceof Update) {
+            return $staged->position;
         }
 
-        $models = [];
-        foreach ($keysByClass as $alias => $keys) {
-            $class = Relation::getMorphedModel($alias) ?? $alias;
+        return $input instanceof Model
+            ? $input->getKey()
+            : ($staged->source[$this->resolveIdentifierKey()] ?? $staged->position);
+    }
+
+    /**
+     * The source types a commit may re-fetch, as type => model class: the
+     * classes the run's model rows had when staged (`meta.staging.source_types`)
+     * and the generator's own model class, each resolved through the morph map.
+     * An Update run only ever writes its own model class. Anything else — a
+     * class that is not a model, an unknown morph alias — is left out, and a row
+     * claiming it fails.
+     *
+     * @param  array<int, mixed>  $stagedTypes
+     * @return array<string, class-string<Model>>
+     */
+    protected function allowedSourceTypes(array $stagedTypes): array
+    {
+        $types = array_values(array_filter($stagedTypes, 'is_string'));
+
+        if ($this->modelClass !== null) {
+            $types[] = $this->modelClass;
+            $types[] = (new ($this->modelClass)())->getMorphClass();
+        }
+
+        $allowed = [];
+        foreach (array_unique($types) as $type) {
+            $class = Relation::getMorphedModel($type) ?? $type;
 
             if (! is_subclass_of($class, Model::class)) {
                 continue;
             }
 
-            foreach ((new $class)->newQuery()->whereKey($keys)->get() as $model) {
-                $models[$alias][(string) $model->getKey()] = $model;
+            if ($this->destination instanceof Update && $this->modelClass !== null && ! is_a($class, $this->modelClass, true)) {
+                continue;
+            }
+
+            $allowed[$type] = $class;
+        }
+
+        return $allowed;
+    }
+
+    /**
+     * The chunk's allowed model source rows, fresh from the database — one
+     * query per source type — as [source type => [key => model]].
+     *
+     * @param  array<int, SolarisStagedRecord>  $chunk
+     * @param  array<string, class-string<Model>>  $allowedTypes
+     * @return array<string, array<string, Model>>
+     */
+    protected function refetchStagedSources(array $chunk, array $allowedTypes): array
+    {
+        $keysByType = [];
+        foreach ($chunk as $staged) {
+            $identity = $staged->sourceIdentity();
+
+            if ($identity !== null && isset($allowedTypes[$identity[0]])) {
+                $keysByType[$identity[0]][] = $identity[1];
+            }
+        }
+
+        $models = [];
+        foreach ($keysByType as $type => $keys) {
+            foreach ((new $allowedTypes[$type])->newQuery()->whereKey($keys)->get() as $model) {
+                $models[$type][(string) $model->getKey()] = $model;
             }
         }
 
@@ -1055,17 +1119,28 @@ class AiGenerator
 
     /**
      * What the review needs to render a staged run without this generator:
-     * `columns` — the response schema's field names, in schema order. A model
-     * source row carries its own class and key in its staged `source`.
+     * `columns` — the response schema's field names, in schema order — and
+     * `source_types` — the morph classes of the model source rows, the only
+     * types (besides the generator's model class) a commit re-fetches. Each
+     * model row keeps its own type and key in its `source_type` / `source_key`.
      *
-     * @return array{columns: array<int, string>}
+     * @param  array<int, array<string, mixed>|Model>|null  $rows
+     * @return array{columns: array<int, string>, source_types: array<int, string>}
      */
-    protected function stagingMeta(): array
+    protected function stagingMeta(?array $rows): array
     {
         $schemaResolver = $this->resolveSingleCallSchemaResolver();
 
+        $types = [];
+        foreach ($rows ?? [] as $row) {
+            if ($row instanceof Model) {
+                $types[$row->getMorphClass()] = true;
+            }
+        }
+
         return [
             'columns' => $schemaResolver === null ? [] : array_map('strval', array_keys($schemaResolver(new JsonSchemaTypeFactory))),
+            'source_types' => array_map('strval', array_keys($types)),
         ];
     }
 

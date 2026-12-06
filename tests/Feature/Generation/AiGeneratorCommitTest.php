@@ -22,6 +22,7 @@ use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnBatchCompletion;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingHandler;
@@ -523,4 +524,153 @@ it('keeps an excluded failed row out of the failures', function () {
         ->and(SolarisBatchProblem::query()->count())->toBe(0);
 });
 
+// ── Fix round 1: model identity out of row data ─────────────────
+
+it('does not re-fetch an array row that carries _model / _key keys as a model', function () {
+    $victim = SeedCategory::create(['name' => 'victim']);
+    $received = [];
+
+    $generator = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(commitVerdictSchema())
+        ->inputRows(Rows::from([['name' => 'a', '_model' => SeedCategory::class, '_key' => $victim->id]]))
+        ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
+            $received[] = $row->source;
+        }));
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []]);
+    $run = $generator->stageInline();
+
+    $staged = commitRowAt($run, 0);
+    expect($staged->source)->toBe(['name' => 'a'])
+        ->and($staged->source_type)->toBeNull()
+        ->and($staged->source_key)->toBeNull();
+
+    $generator->commit($run);
+
+    expect($received)->toBe([['name' => 'a']]);
+});
+
+it('updates an array row by its own primary key only, keyed on it', function () {
+    $a = SeedCategory::create(['name' => 'a']);
+    $other = SeedCategory::create(['name' => 'other']);
+
+    $generator = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['description'])
+        ->inputRows(Rows::from([
+            ['id' => $a->id, 'name' => 'a', '_model' => SeedCategory::class, '_key' => $other->id],
+            ['id' => 999, 'name' => 'gone'],
+        ])->onePerCall())
+        ->resultsTo(Update::records());
+
+    // Array rows update one call per row (a batched update takes models).
+    AiGenerator::fakeEach([['description' => 'about a'], ['description' => 'about gone']]);
+    $run = $generator->stageInline();
+
+    $summary = $generator->commit($run);
+
+    expect($a->fresh()->description)->toBe('about a')
+        ->and($other->fresh()->description)->toBeNull()
+        ->and($summary->succeeded)->toBe(1)
+        ->and($summary->failed)->toBe(1)
+        ->and(SolarisBatchProblem::query()->sole()->identifier)->toBe('999');
+});
+
+it('fails a row whose source type is not one the run was staged with', function (string $type) {
+    $category = SeedCategory::create(['name' => 'cat']);
+    SeedCategory::create(['name' => 'b']);
+    signInCommitUser(1);
+    auth()->logout();
+    $received = [];
+
+    $generator = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(commitVerdictSchema())
+        ->inputRows(Rows::from(SeedCategory::query()->orderBy('id')))
+        ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
+            $received[] = $row->source;
+        }));
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'ok'], ['_index' => 1, 'verdict' => 'ok']], 'failed' => []]);
+    $run = $generator->stageInline();
+
+    commitRowAt($run, 0)->update(['source_type' => $type, 'source_key' => '1']);
+
+    $summary = $generator->commit($run);
+
+    expect($received)->toHaveCount(1)
+        ->and($received[0]->name)->toBe('b')
+        ->and($summary->failed)->toBe(1)
+        ->and(SolarisBatchProblem::query()->sole()->reason)->toContain('source type not allowed');
+})->with([
+    'another model class' => [User::class],
+    'an unknown morph alias' => ['nope'],
+]);
+
+it('refuses an update row whose model is not the generator\'s model class', function () {
+    $a = SeedCategory::create(['name' => 'a']);
+    $user = signInCommitUser(1);
+    auth()->logout();
+
+    $generator = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['description'])
+        ->inputRows(Rows::from(SeedCategory::query()))
+        ->resultsTo(Update::records());
+
+    AiGenerator::fake(['records' => [['id' => $a->id, 'description' => 'about a']], 'failed' => []]);
+    $run = $generator->stageInline();
+
+    // Even if the run's allow-list named it, Update writes only its own model class.
+    $run->update(['meta' => [...$run->meta, 'staging' => [...$run->meta['staging'], 'source_types' => [SeedCategory::class, User::class]]]]);
+    commitRowAt($run, 0)->update(['source_type' => User::class, 'source_key' => (string) $user->id]);
+
+    $summary = $generator->commit($run->fresh());
+
+    expect($summary->failed)->toBe(1)
+        ->and($a->fresh()->description)->toBeNull()
+        ->and(SolarisBatchProblem::query()->sole()->reason)->toContain('source type not allowed');
+});
+
+it('keeps the staged count when the commit sets total to the committed rows', function () {
+    $generator = commitCreateGenerator([['name' => 'a'], ['name' => 'b'], ['name' => 'c']]);
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B'], ['_index' => 2, 'name' => 'C']], 'failed' => []]);
+    $run = $generator->stageInline();
+    commitRowAt($run, 0)->exclude();
+
+    $generator->commit($run);
+    $run->refresh();
+
+    expect($run->total)->toBe(2)
+        ->and($run->meta['staged_total'])->toBe(3);
+});
+
+it('leaves the run staged when building the writer fails', function () {
+    $generator = (new CommitThrowingTerminalGenerator)
+        ->prompt('Name.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records());
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+    $run = $generator->stageInline();
+
+    expect(fn () => $generator->commit($run))->toThrow(RuntimeException::class, 'misconfigured');
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and($run->stagedRecords()->count())->toBe(1)
+        ->and(SeedCategory::query()->count())->toBe(0);
+});
+
 class CommitOtherCategory extends SeedCategory {}
+
+class CommitThrowingTerminalGenerator extends AiGenerator
+{
+    protected function buildTerminal(?SolarisBatchRun $run, bool $sanitize = true): RowTerminal
+    {
+        throw new RuntimeException('misconfigured');
+    }
+}
