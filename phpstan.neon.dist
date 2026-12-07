@@ -10,6 +10,15 @@ parameters:
     ignoreErrors:
         - '#Unsafe usage of new static#'
         - '#Trait .* is used zero times and is not analysed#'
+        # Larastan 3.16+ checks view names, but can't see the package's own
+        # `filament-solaris::` namespace, which the service provider registers at runtime.
+        -
+            message: '#^Parameter \#1 \$view of function view expects view-string\|null, string given\.$#'
+            identifier: argument.type
+            paths:
+                - src/Actions/AiGenerateAction.php
+                - src/Livewire/ReviewStagedRun.php
+            reportUnmatched: false
         -
             identifier: larastan.noEnvCallsOutsideOfConfig
             path: config/filament-solaris.php

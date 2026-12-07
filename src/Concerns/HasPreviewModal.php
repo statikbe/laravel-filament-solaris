@@ -27,9 +27,12 @@ trait HasPreviewModal
      */
     protected function hasPreviewData(): bool
     {
+        // Filament 5.12.5+ resolves the schema of a nested (repeater item) action
+        // before its Livewire component is attached.
         $livewire = $this->getLivewire();
 
-        return property_exists($livewire, 'solarisPreviewData') && $livewire->solarisPreviewData !== null;
+        return $livewire !== null
+            && property_exists($livewire, 'solarisPreviewData') && $livewire->solarisPreviewData !== null;
     }
 
     /**

@@ -23,7 +23,7 @@ final class BackedEnumType
             return null;
         }
 
-        $type = $reflection->getBackingType()?->getName() === 'int' ? $schema->integer() : $schema->string();
+        $type = $reflection->getBackingType()->getName() === 'int' ? $schema->integer() : $schema->string();
 
         /** @var class-string<\BackedEnum> $enum */
         return $type->enum($enum);
