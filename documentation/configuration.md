@@ -281,7 +281,7 @@ php artisan migrate
 
 The review's refine turns also store their conversation in laravel/ai's conversation tables (`php artisan vendor:publish --tag=ai-migrations`).
 
-A run still being staged on the queue (`Staging`) is never pruned by either window.
+A run still being staged on the queue (`Staging`) is never pruned by either window. A run that gets stuck there (a worker killed hard before the batch finished, a queue nobody works) stays `Staging` for good, and the Reviews index and its review page keep polling while it is listed: delete such runs yourself (their staged rows cascade), or set them `Failed` with `finished_at` so `--days` prunes them. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
 
 ## Review pages
 
@@ -301,18 +301,18 @@ $panel->plugin(
 
 - **Call `->reviews()` on the plugin before `$panel->plugin(...)` gets it** (as above, in one chain). Filament registers the plugin's pages, and builds the panel's routes from them, when the plugin is added.
 - `reviewsNavigationGroup()` (string, enum or closure), `reviewsNavigationLabel()` (string or closure), `reviewsNavigationIcon()` and `reviewsNavigationSort()` style the navigation item. `reviewsNavigationVisible(false)` (or a closure) hides only the navigation item: the pages stay reachable, for example from the "ready for review" notification.
-- The plugin's [visibility gate](#per-panel-configuration-plugin) (`->visible()` / `->disabled()`) also closes both pages. A guest gets a 403.
+- The plugin's [visibility gate](#per-panel-configuration-plugin) (`->visible()` / `->disabled()`) also closes both pages. A guest gets a 403. The "ready for review" link is built in the queue worker, where the gate is not evaluated (it may depend on the request): a recipient the gate shuts out gets a 403 from that link. Resume, which runs in a request, checks the gate (see below).
 - The routes are `filament.{panel}.pages.solaris-reviews` (index, `/solaris-reviews`) and `filament.{panel}.pages.solaris-reviews.review` (`/solaris-reviews/{run}`).
 
 **The Reviews index** lists, newest first, the runs you may review: runs being prepared on the queue ("Preparing…"), runs awaiting review ("Awaiting review") and approved runs still being written on the queue ("Writing…"), with the action, who started it, when, and the ready and failed rows. Each row opens the review page.
 
-- Candidates are your own runs plus runs whose meta names a configurator; each is then checked against the run's access policy and tenant (its configurator's `canReview()`, see [AiGenerator › Who may review](ai-generator.md#who-may-review-canreview)). Runs the page cannot rebuild (closures without a configurator, a blocker) are left out: they are reviewed in the action's overlay.
+- Candidates are your own runs plus runs whose meta names a configurator; each is then checked against the run's access policy and tenant (its configurator's `canReview()`, see [AiGenerator › Who may review](ai-generator.md#who-may-review-canreview)). A run whose check throws (a faulty configurator, a config that no longer resolves) is reported and left out, so one bad run does not break the index. Runs the page cannot rebuild (closures without a configurator, a blocker) are left out: they are reviewed in the action's overlay.
 - Each of the two candidate queries checks at most the 500 most recent runs per request (`Reviews::$candidateLimit`); when one is cut off, a note above the table says so. Every candidate decrypts its config and asks the configurator once per request.
 - The table polls (every 10 seconds) only while a listed run is preparing or writing.
 
-**The review page** shows the run by its state: preparing (polls every 5 seconds until the run is ready), the review itself (the same component as the overlay: comments, exclusions, refine, approve, discard), writing after a queued approve (polls, with the progress), completed (counts, problems, failure report), failed (read-only: the failure, the first problems and the CSV / XLSX failure report; nothing can be approved), and closed. A run the page cannot rebuild shows "Continue it from the action that started it". The page is bound to the run and to the user who opened it; access is checked on every request (403), a missing or never-staged run is a 404.
+**The review page** shows the run by its state: preparing (polls every 5 seconds until the run is ready), the review itself (the same component as the overlay: comments, exclusions, refine, approve, discard), writing after a queued approve (polls, with the progress), completed (counts, problems, failure report), failed (read-only: the failure, the first problems and the CSV / XLSX failure report; nothing can be approved), and closed. Colleagues may see the problems, so a reason that carries an exception's message (`job failed: …`, `write error: …`, a hook error and the like) is shown as "An error occurred while processing this row." unless `app.debug` is on; AI failure reasons are shown as recorded, and the downloadable failure report keeps every reason as recorded. A run the page cannot rebuild shows "Continue it from the action that started it". The page is bound to the run and to the user who opened it; access is checked on every request (403), a missing or never-staged run is a 404.
 
-Approve runs the way the run was staged: an inline-staged run is written inline, a queued-staged run on the queue. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
+Approve runs the way the run was staged: an inline-staged run is written inline, a queued-staged run on the queue, where the completion notification goes to the run's user and to whoever approved it. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
 
 ### Ready notifications and their link
 
@@ -336,7 +336,7 @@ StagedRunReviewUrl::resolveUsing(fn (SolarisBatchRun $run): ?string => route('re
 
 A resolver that returns `null` gives no link; one that throws is reported and gives no link. `resolveUsing(null)` removes your resolver and goes back to the plugin page. A run no panel can show (no panel with `->reviews()`, or a run the page cannot rebuild) gets no link.
 
-The same URL drives **Resume** in an action's unfinished-reviews step: it goes to the review page when the page can rebuild the run and a review page URL resolves (a custom resolver returning `null` keeps the overlay).
+The same URL drives **Resume** in an action's unfinished-reviews step: it goes to the review page when the page can rebuild the run and a review page URL resolves (a custom resolver returning `null` keeps the overlay). Without a custom resolver, Resume only picks a panel the signed-in user may open: one whose plugin `->visible()` gate is open and, for a `FilamentUser`, whose `canAccessPanel()` allows them; with none it keeps the overlay. A custom resolver is used as it is: its own access rules apply.
 
 ### Tenancy
 
