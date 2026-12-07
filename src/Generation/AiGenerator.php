@@ -1170,7 +1170,7 @@ class AiGenerator
 
         // The workers rebuild the generator from the run: a run they could not rebuild is not claimed.
         $config = self::decryptStagedConfig($run);
-        AiGenerator::fromStagedRun($run);
+        $worker = AiGenerator::fromStagedRun($run);
 
         $meta = $run->meta ?? [];
 
@@ -1184,7 +1184,13 @@ class AiGenerator
         }
 
         $meta['staged_total'] = $run->total;
-        $meta['staging'] = [...($meta['staging'] ?? []), 'committing' => true];
+        // The approver hears how the writing ended too (the run's user may be someone else).
+        $approver = $this->actingUser()?->getAuthIdentifier();
+        $meta['staging'] = [
+            ...($meta['staging'] ?? []),
+            'committing' => true,
+            'approved_by' => is_int($approver) || is_string($approver) ? (string) $approver : null,
+        ];
 
         $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'meta' => $meta]);
 
@@ -1200,7 +1206,8 @@ class AiGenerator
 
             $run->update(['total' => count($ids)]);
 
-            $chunkSize = $this->refineChunkSize();
+            // The workers chunk by the stored config's call size (the staging one), not this caller's.
+            $chunkSize = $worker->refineChunkSize();
             $perJob = $chunkSize >= self::COMMIT_ROWS_PER_JOB ? $chunkSize : $chunkSize * intdiv(self::COMMIT_ROWS_PER_JOB, $chunkSize);
 
             $jobs = array_map(

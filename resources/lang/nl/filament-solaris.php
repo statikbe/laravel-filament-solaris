@@ -216,6 +216,7 @@ return [
             'completed_heading' => 'Goedgekeurd en weggeschreven',
             'completed_description' => 'Weggeschreven: :succeeded · Mislukt: :failed.',
             'problems_heading' => 'Problemen',
+            'problem_error' => 'Er is een fout opgetreden bij het verwerken van deze rij.',
             'problems_more' => '+:count meer in het rapport',
             'download_csv' => 'Rapport downloaden (CSV)',
             'download_xlsx' => 'Rapport downloaden (Excel)',

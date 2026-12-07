@@ -21,6 +21,7 @@ use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
+use Throwable;
 use UnitEnum;
 
 /**
@@ -235,7 +236,12 @@ class Reviews extends Page implements HasTable
             ->orderByDesc('id');
     }
 
-    /** Whether the user may open the run's review page (tenant included), and the page can rebuild its generator. */
+    /**
+     * Whether the user may open the run's review page (tenant included), and
+     * the page can rebuild its generator. A run whose access check throws (a
+     * faulty configurator, a config that no longer resolves) is reported and
+     * left out, so one bad run never breaks the index.
+     */
     protected static function reviewable(SolarisBatchRun $run, Authenticatable $user): bool
     {
         if (! ReviewRun::canBeReviewedHere($run)) {
@@ -245,6 +251,10 @@ class Reviews extends Page implements HasTable
         try {
             $run->ensureReviewer($user);
         } catch (StagedRunException) {
+            return false;
+        } catch (Throwable $e) {
+            report($e);
+
             return false;
         }
 

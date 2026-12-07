@@ -3,6 +3,7 @@
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Laravel\Ai\Prompts\AgentPrompt;
@@ -361,6 +362,57 @@ it('resumes in the overlay when the review page cannot host the run', function (
 
     expect(SeedCategory::count())->toBe(2)
         ->and($run->fresh()->status)->toBe(BatchRunStatus::Completed);
+});
+
+it('leaves out and reports an unfinished review whose configurator throws, listing the others', function () {
+    qrSignIn();
+    RecordingStagedRunConfigurator::$reviewers = ['1'];
+    RecordingStagedRunConfigurator::$configure = fn (AiGenerator $generator): AiGenerator => $generator->prompt('Describe the categories.');
+    AiGenerateAction::fakeEach([qrSeedResponse(), qrSeedResponse()]);
+    Livewire::test(QueuedReviewGenerateComponent::class)->callAction('configuredImport');
+    $faulty = SolarisBatchRun::sole();
+    Livewire::test(QueuedReviewGenerateComponent::class)
+        ->mountAction('configuredImport')
+        ->callMountedAction();
+    $fine = SolarisBatchRun::query()->whereKeyNot($faulty->id)->sole();
+
+    RecordingStagedRunConfigurator::$canReviewUsing = fn ($user, SolarisBatchRun $run): bool => $run->id === $faulty->id
+        ? throw new RuntimeException('configurator exploded')
+        : true;
+    Exceptions::fake();
+
+    Livewire::test(QueuedReviewGenerateComponent::class)
+        ->mountAction('configuredImport')
+        ->assertActionMounted([TestAction::make('configuredImport'), TestAction::make(AiGenerateAction::RESUME_ACTION)])
+        ->assertMountedActionModalSeeHtml($fine->id)
+        ->assertMountedActionModalDontSeeHtml($faulty->id)
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $faulty->id])
+        ->assertNotified((string) filament_solaris_trans('review.notifications.not_found'));
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'configurator exploded');
+});
+
+it('resumes in the overlay when the panel visibility gate shuts the user out of the review page', function () {
+    qrSignIn();
+    AiGenerateAction::fakeEach([qrSeedResponse()]);
+    Livewire::test(QueuedReviewGenerateComponent::class)->callAction('queuedSeed');
+    $run = SolarisBatchRun::sole();
+
+    // The review pages' panels hide Solaris from this user; the action runs on a panel without the plugin.
+    foreach (['reviews', 'reviews-b'] as $id) {
+        Filament::getPanel($id)->getPlugin('filament-solaris')->visible(false);
+    }
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+    Livewire::test(QueuedReviewGenerateComponent::class)
+        ->mountAction('queuedSeed')
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertNoRedirect()
+        ->assertActionMounted([TestAction::make('queuedSeed'), TestAction::make(AiGenerateAction::REVIEW_ACTION)])
+        ->assertSet('mountedActions.1.arguments.runId', $run->id);
+
+    // A notification built without a viewer (a queue worker) still links to the page.
+    expect(StagedRunReviewUrl::for($run))->toBe(qrReviewUrl($run));
 });
 
 it('tells the user the rows are being written when the overlay approves a queued-staged run on the queue', function () {

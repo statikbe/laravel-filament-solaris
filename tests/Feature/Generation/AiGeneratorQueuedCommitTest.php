@@ -23,6 +23,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnBatchCompletion;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
@@ -192,6 +193,47 @@ it('approves a queued create review on the queue: refined values written, exclud
         ->and($problem->identifier)->toBe('3')
         ->and($problem->reason)->toBe('not a category')
         ->and($problem->input)->toBe(['name' => 'd']);
+});
+
+it('tells both the stager and a colleague who approved a queued review how the writing ended', function (bool $ownerless) {
+    $stager = qcStager();
+    $approver = NotifiableUser::create(['name' => 'Approver', 'email' => 'qc-approver@x.test', 'password' => 'x']);
+    RecordingStagedRunConfigurator::$reviewers = [(string) $stager->getKey(), (string) $approver->getKey()];
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->prompt('Name the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->forUser($ownerless ? null : $stager)
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
+        ->resultsTo(Create::records())
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->stageQueued(Queued::make()->onCompletion([NotifyOnBatchCompletion::class]));
+
+    $stagerNotifications = $stager->notifications()->count();
+
+    qcApprove($run, $approver);
+    $fresh = $run->fresh();
+
+    expect($fresh->status)->toBe(BatchRunStatus::Completed)
+        ->and($fresh->meta['staging']['approved_by'])->toBe((string) $approver->getKey())
+        ->and($approver->notifications()->count())->toBe(1)
+        ->and($stager->notifications()->count())->toBe($ownerless ? 0 : $stagerNotifications + 1);
+})->with(['owned run' => false, 'ownerless run' => true]);
+
+it('tells the stager once when they approve their own queued review', function () {
+    $user = qcStager();
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = qcStageCreate($user, [['name' => 'a']], options: Queued::make()->onCompletion([NotifyOnBatchCompletion::class]));
+    $before = $user->notifications()->count();
+
+    qcApprove($run, $user);
+
+    expect($run->fresh()->meta['staging']['approved_by'])->toBe((string) $user->getKey())
+        ->and($user->notifications()->count())->toBe($before + 1);
 });
 
 it('approves a queued update review through the re-fetched models', function () {
@@ -402,6 +444,28 @@ it('claims the run and dispatches commit jobs over the non-excluded staged rows,
         && $batch->jobs[0] instanceof CommitStagedChunkJob
         && $batch->jobs[0]->stagedIds === $ids
         && $batch->jobs[0]->queue === 'reviews');
+});
+
+it('slices the commit jobs by the staged call size, not the approving caller\'s', function () {
+    $user = qcStager();
+    $rows = array_map(fn (int $i): array => ['name' => 'r'.$i], range(0, 99));
+
+    AiGenerator::fake(['records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => 'R'.$i], range(0, 99)), 'failed' => []]);
+    $run = qcStageCreate($user, $rows, 100);
+
+    Bus::fake();
+
+    // A caller configured with another call size: 3 rows per call would make 99-row jobs.
+    AiGenerator::make()
+        ->prompt('Name the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->forUser($user)
+        ->inputRows(Rows::from($rows)->perCall(3))
+        ->resultsTo(Create::records())
+        ->commit($run->fresh());
+
+    Bus::assertBatched(fn ($batch) => $batch->jobs->count() === 1 && count($batch->jobs[0]->stagedIds) === 100);
 });
 
 it('keeps an inline-staged run on the inline commit', function () {

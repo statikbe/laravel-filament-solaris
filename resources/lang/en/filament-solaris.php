@@ -220,6 +220,7 @@ return [
             'completed_heading' => 'Approved and written',
             'completed_description' => 'Written: :succeeded · Failed: :failed.',
             'problems_heading' => 'Problems',
+            'problem_error' => 'An error occurred while processing this row.',
             'problems_more' => '+:count more in the report',
             'download_csv' => 'Download report (CSV)',
             'download_xlsx' => 'Download report (Excel)',

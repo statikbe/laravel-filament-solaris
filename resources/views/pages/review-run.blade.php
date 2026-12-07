@@ -75,7 +75,7 @@
                         @foreach ($problems as $problem)
                             <li class="flex flex-wrap gap-3 py-2" wire:key="solaris-problem-{{ $problem->id }}">
                                 <span class="font-mono text-gray-500 dark:text-gray-400">{{ $problem->identifier ?? '—' }}</span>
-                                <span class="text-gray-950 dark:text-white">{{ $problem->reason }}</span>
+                                <span class="text-gray-950 dark:text-white">{{ $problem->displayReason() }}</span>
                             </li>
                         @endforeach
                     </ul>

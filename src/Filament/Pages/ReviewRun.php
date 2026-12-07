@@ -8,6 +8,7 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Panel;
 use Filament\Support\Components\Attributes\Unexposed;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Route;
@@ -192,8 +193,15 @@ class ReviewRun extends Page
      * (`FilamentUser::canAccessPanel()`), else the first one. A user model
      * that is not a `FilamentUser` cannot be asked; panels in their registry
      * order are used then.
+     *
+     * Without a `$viewer` (a notification built in a queue worker) the panel's
+     * visibility gate ({@see FilamentSolarisPlugin::visible()}) is not
+     * evaluated — it may depend on the request — so a gate that shuts the
+     * recipient out makes the link a 403. With a `$viewer` (the signed-in user
+     * of a real request, e.g. Resume) only panels whose gate is open and that
+     * the viewer may access count, so the link never leads to a refusal.
      */
-    public static function urlFor(SolarisBatchRun $run): ?string
+    public static function urlFor(SolarisBatchRun $run, ?Authenticatable $viewer = null): ?string
     {
         if (! static::canBeReviewedHere($run)) {
             return null;
@@ -227,6 +235,10 @@ class ReviewRun extends Page
                 continue;
             }
 
+            if ($viewer !== null && (! $plugin->isVisible() || ($viewer instanceof FilamentUser && ! $viewer->canAccessPanel($panel)))) {
+                continue;
+            }
+
             $fits = $panel->hasTenancy()
                 ? $tenantModel !== null && is_a($tenantModel, (string) $panel->getTenantModel())
                 : $tenantModel === null;
@@ -240,7 +252,7 @@ class ReviewRun extends Page
             return null;
         }
 
-        $user = $run->getUser();
+        $user = $viewer ?? $run->getUser();
         $panel = $user instanceof FilamentUser
             ? (collect($candidates)->first(fn (Panel $panel): bool => $user->canAccessPanel($panel)) ?? $candidates[0])
             : $candidates[0];

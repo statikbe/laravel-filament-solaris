@@ -5,6 +5,7 @@ use Filament\Panel;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
@@ -35,6 +36,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\PanelUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingStagedRunConfigurator;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewTeam;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingStagedRunConfigurator;
 
 uses(WithReviewsPanel::class);
 
@@ -295,6 +297,22 @@ it('lists only the runs the signed-in user may review', function () {
         ->assertCanNotSeeTableRecords([$own, $colleagueAllowed, $ownerlessAllowed, $tampered, $ownerlessPlain]);
 });
 
+it('leaves out and reports a run whose configurator throws, listing the others', function () {
+    $me = rpUser(1);
+    $own = rpStage($me);
+    $faulty = rpStage($me, ThrowingStagedRunConfigurator::class);
+
+    rpSignIn(1);
+    Exceptions::fake();
+
+    Livewire::test(Reviews::class)
+        ->assertOk()
+        ->assertCanSeeTableRecords([$own])
+        ->assertCanNotSeeTableRecords([$faulty]);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'configurator exploded');
+});
+
 it('leaves out staged runs the page cannot rebuild', function () {
     $me = rpSignIn(1);
     $run = rpStage($me);
@@ -479,10 +497,13 @@ it('shows a failed run read-only with its failure report', function () {
     $run->update(['status' => BatchRunStatus::Failed, 'failed' => 1]);
     SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '1', 'reason' => 'job failed: boom', 'input' => ['name' => 'b']]);
 
+    config()->set('app.debug', false);
+
     rpPage($run)
         ->assertSeeHtml('data-state="failed"')
         ->assertSee('This run failed')
-        ->assertSee('job failed: boom')
+        ->assertSee((string) filament_solaris_trans('reviews.page.problem_error'))
+        ->assertDontSee('boom')
         ->assertSeeHtml(e(BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Csv)))
         ->assertSeeHtml(e(BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Xlsx)))
         ->assertDontSeeLivewire(ReviewStagedRun::class)
@@ -491,6 +512,29 @@ it('shows a failed run read-only with its failure report', function () {
         ->assertNotified('This run is not awaiting review (status: failed).');
 
     expect(SeedCategory::query()->count())->toBe(0);
+});
+
+it('shows an AI failure reason as recorded, and an exception message only in debug mode', function () {
+    $me = rpSignIn(1);
+    $run = rpStage($me);
+    $run->update(['status' => BatchRunStatus::Failed, 'failed' => 3]);
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '0', 'reason' => 'not a category', 'input' => ['name' => 'a']]);
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '1', 'reason' => 'write error: SQLSTATE[23000] secret_table', 'input' => ['name' => 'b']]);
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'hook_error', 'identifier' => '2', 'reason' => 'row hook error: /var/www/secret.php', 'input' => ['name' => 'c']]);
+
+    config()->set('app.debug', false);
+
+    rpPage($run)
+        ->assertSee('not a category')
+        ->assertDontSee('secret_table')
+        ->assertDontSee('secret.php');
+
+    config()->set('app.debug', true);
+
+    rpPage($run)
+        ->assertSee('not a category')
+        ->assertSee('write error: SQLSTATE[23000] secret_table')
+        ->assertSee('row hook error: /var/www/secret.php');
 });
 
 // ── Notification link ────────────────────────────────────────────

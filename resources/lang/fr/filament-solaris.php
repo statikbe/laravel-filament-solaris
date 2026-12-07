@@ -216,6 +216,7 @@ return [
             'completed_heading' => 'Approuvé et écrit',
             'completed_description' => 'Écrites : :succeeded · Échouées : :failed.',
             'problems_heading' => 'Problèmes',
+            'problem_error' => 'Une erreur s\'est produite lors du traitement de cette ligne.',
             'problems_more' => '+:count de plus dans le rapport',
             'download_csv' => 'Télécharger le rapport (CSV)',
             'download_xlsx' => 'Télécharger le rapport (Excel)',

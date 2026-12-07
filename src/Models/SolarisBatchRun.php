@@ -292,12 +292,48 @@ class SolarisBatchRun extends Model
      */
     public function getUser(): ?Model
     {
+        return static::findUser($this->user_id);
+    }
+
+    /**
+     * The user who approved this run on the queue (spec 60,
+     * `meta.staging.approved_by`, recorded at the claim) — another user than
+     * {@see self::getUser()} when a colleague approved it — resolved like it.
+     */
+    public function getApprover(): ?Model
+    {
+        $id = $this->meta['staging']['approved_by'] ?? null;
+
+        return is_string($id) || is_int($id) ? static::findUser((string) $id) : null;
+    }
+
+    /**
+     * The users to tell how the run ended: its user and, for a run approved on
+     * the queue by someone else, its approver — each once. An ownerless run
+     * goes to its approver alone.
+     *
+     * @return array<int, Model>
+     */
+    public function getNotifiables(): array
+    {
+        $users = array_filter([$this->getUser(), $this->getApprover()]);
+        $unique = [];
+
+        foreach ($users as $user) {
+            $unique[$user::class.'|'.$user->getKey()] = $user;
+        }
+
+        return array_values($unique);
+    }
+
+    protected static function findUser(?string $id): ?Model
+    {
         $userModel = config('auth.providers.users.model');
 
-        if ($this->user_id === null || ! is_string($userModel) || ! is_subclass_of($userModel, Model::class)) {
+        if ($id === null || ! is_string($userModel) || ! is_subclass_of($userModel, Model::class)) {
             return null;
         }
 
-        return $userModel::find($this->user_id);
+        return $userModel::find($id);
     }
 }

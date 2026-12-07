@@ -1598,16 +1598,15 @@ class AiGenerateAction extends SolarisAction
      * ({@see SolarisBatchRun::canReview()}): a run whose configurator shuts its
      * stager out is not listed, so Resume never leads to a refusal; neither is
      * a run staged in another Filament tenant. Includes the runs still being
-     * prepared or written ({@see unfinishedReviews()}).
+     * prepared or written ({@see unfinishedReviews()}). A run whose access
+     * check throws is reported and left out ({@see unfinishedReviewAllowed()}).
      *
      * @return EloquentCollection<int, SolarisBatchRun>
      */
     protected function reviewableUnfinishedReviews(): EloquentCollection
     {
-        $user = auth()->user();
-
         return $this->unfinishedReviews(inProgress: true)->get()
-            ->filter(fn (SolarisBatchRun $run): bool => $run->belongsToCurrentTenant() && $run->canReview($user))
+            ->filter(fn (SolarisBatchRun $run): bool => $this->unfinishedReviewAllowed($run))
             ->values();
     }
 
@@ -1616,7 +1615,24 @@ class AiGenerateAction extends SolarisAction
     {
         $run = is_string($runId) ? $this->unfinishedReviews()->whereKey($runId)->first() : null;
 
-        return $run !== null && $run->belongsToCurrentTenant() && $run->canReview(auth()->user()) ? $run : null;
+        return $run !== null && $this->unfinishedReviewAllowed($run) ? $run : null;
+    }
+
+    /**
+     * Whether the signed-in user may review the run in the current tenant. A
+     * check that throws (a faulty configurator, a config that no longer
+     * resolves) is reported and counts as no: one bad run never blocks the
+     * action.
+     */
+    protected function unfinishedReviewAllowed(SolarisBatchRun $run): bool
+    {
+        try {
+            return $run->belongsToCurrentTenant() && $run->canReview(auth()->user());
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
     }
 
     /**
@@ -1712,8 +1728,10 @@ class AiGenerateAction extends SolarisAction
         $this->validateConfiguration();
 
         // Only a run the review page can rebuild goes there (an app resolver may
-        // give a URL for any run); the page does its own access checks.
-        if (ReviewRun::canBeReviewedHere($run) && ($url = StagedRunReviewUrl::for($run)) !== null) {
+        // give a URL for any run), and only on a panel this user may open (its
+        // visibility gate included); the page does its own access checks.
+        $user = auth()->user();
+        if (ReviewRun::canBeReviewedHere($run) && $user !== null && ($url = StagedRunReviewUrl::for($run, $user)) !== null) {
             $this->getLivewire()->redirect($url);
 
             return;

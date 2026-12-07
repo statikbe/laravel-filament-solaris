@@ -15,8 +15,9 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 /**
  * Framework-default completion handler: a Filament notification summarising the
  * run. Inline (a live request) flashes a session toast; queued (worker, no
- * session) sends a database notification to the initiating user, defensively
- * falling back to a log line when no notifiable can be resolved.
+ * session) sends a database notification to the initiating user — and to the
+ * user who approved a queued review, when that is someone else (spec 60) —
+ * defensively falling back to a log line when no notifiable can be resolved.
  */
 final class NotifyOnBatchCompletion implements BatchCompletionHandler
 {
@@ -98,13 +99,16 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
     protected function sendToRunUser(Notification $notification, BatchSummary $summary): void
     {
         try {
-            $notifiable = $summary->run()?->getUser();
+            // The run's user, and the colleague who approved a queued review (spec 60).
+            $notifiables = $summary->run()?->getNotifiables() ?? [];
 
-            if ($notifiable === null) {
+            if ($notifiables === []) {
                 throw new \RuntimeException('no resolvable notifiable for run '.$summary->runId);
             }
 
-            $notification->sendToDatabase($notifiable);
+            foreach ($notifiables as $notifiable) {
+                $notification->sendToDatabase($notifiable);
+            }
         } catch (\Throwable $e) {
             // Only the queued path relies on database delivery; inline still flashes.
             if ($summary->queued) {

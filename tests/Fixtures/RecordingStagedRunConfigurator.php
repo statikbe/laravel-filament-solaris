@@ -22,8 +22,12 @@ class RecordingStagedRunConfigurator implements StagedRunConfigurator
     /** @var array<int, string> ids of the users canReview() lets in (none by default) */
     public static array $reviewers = [];
 
+    /** @var (Closure(Authenticatable, SolarisBatchRun): bool)|null replaces the check when set */
+    public static ?Closure $canReviewUsing = null;
+
     public static function reset(): void
     {
+        self::$canReviewUsing = null;
         self::$configure = null;
         self::$configuredRuns = [];
         self::$reviewers = [];
@@ -38,6 +42,10 @@ class RecordingStagedRunConfigurator implements StagedRunConfigurator
 
     public function canReview(Authenticatable $user, SolarisBatchRun $run): bool
     {
+        if (self::$canReviewUsing !== null) {
+            return (self::$canReviewUsing)($user, $run);
+        }
+
         return self::$reviewers !== [] && in_array((string) $user->getAuthIdentifier(), self::$reviewers, true);
     }
 }

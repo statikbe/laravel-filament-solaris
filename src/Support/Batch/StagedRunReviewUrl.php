@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Closure;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Statikbe\FilamentSolaris\Filament\Pages\ReviewRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Throwable;
@@ -31,10 +32,15 @@ final class StagedRunReviewUrl
      * The run's review URL from the app's resolver, else the plugin's review
      * page, or null when neither gives one. A resolver that throws is reported
      * and gives none: a missing link never stops the notification.
+     *
+     * With a `$viewer` (the signed-in user of a real request, e.g. Resume) the
+     * plugin's page is only used on a panel that user may open — its
+     * visibility gate included ({@see ReviewRun::urlFor()}); an app resolver
+     * owns its own access rules.
      */
-    public static function for(SolarisBatchRun $run): ?string
+    public static function for(SolarisBatchRun $run, ?Authenticatable $viewer = null): ?string
     {
-        $resolver = self::$resolver ?? ReviewRun::urlFor(...);
+        $resolver = self::$resolver ?? fn (SolarisBatchRun $run): ?string => ReviewRun::urlFor($run, $viewer);
 
         try {
             $url = $resolver($run);
