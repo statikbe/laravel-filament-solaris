@@ -336,6 +336,8 @@ StagedRunReviewUrl::resolveUsing(fn (SolarisBatchRun $run): ?string => route('re
 
 A resolver that returns `null` gives no link; one that throws is reported and gives no link. `resolveUsing(null)` removes your resolver and goes back to the plugin page. A run no panel can show (no panel with `->reviews()`, or a run the page cannot rebuild) gets no link.
 
+The same URL drives **Resume** in an action's unfinished-reviews step: it goes to the review page when the page can rebuild the run and a review page URL resolves (a custom resolver returning `null` keeps the overlay).
+
 ### Tenancy
 
 A run is bound to the Filament tenant it was staged in (stored with its encrypted config):
