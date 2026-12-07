@@ -138,11 +138,13 @@ final class StagedRowRefinement
             $row->proposed = $proposed;
             $row->status = StagedRecordStatus::Ready;
             $row->reason = null;
+            $row->is_error = false;
             $entry['changed'] = self::changedFields($before, $proposed);
         } elseif ($outcome === self::FAILED) {
             assert(is_string($answer));
             $row->status = StagedRecordStatus::Failed;
             $row->reason = $answer;
+            $row->is_error = false; // the AI's own reason (or a missing-field note), not an exception
             $entry['changed'] = [];
             $entry['reason'] = $answer;
         } else {

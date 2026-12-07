@@ -1270,6 +1270,7 @@ class AiGenerator
                     $this->destination instanceof Update && $row->sourceIdentity() !== null ? $row->sourceIdentity()[1] : $this->stagedIdentifier($row, null),
                     'job failed: '.$e->getMessage(),
                     $row->source,
+                    isError: true,
                 ),
             )->all()));
 
@@ -1360,7 +1361,7 @@ class AiGenerator
             $identifier = $this->stagedIdentifier($staged, $input);
 
             if ($staged->status === StagedRecordStatus::Failed) {
-                $failures[] = new FailedRecord($identifier, (string) $staged->reason, $input ?? $source);
+                $failures[] = new FailedRecord($identifier, (string) $staged->reason, $input ?? $source, $staged->is_error);
 
                 continue;
             }
@@ -1380,7 +1381,7 @@ class AiGenerator
             try {
                 $files = $resolver === null || $input === null ? [] : $this->normalizeRowFiles($resolver($input));
             } catch (Throwable $e) {
-                $failures[] = new FailedRecord($identifier, 'attachments error: '.$e->getMessage(), $input);
+                $failures[] = new FailedRecord($identifier, 'attachments error: '.$e->getMessage(), $input, isError: true);
 
                 continue;
             }

@@ -200,6 +200,46 @@ it('opens a row on click, showing source, proposed values, reason and history', 
         ->assertMountedActionModalSee(['Row 4', 'Source', 'Proposed', 'not a category', 'It is a category', 'still not', 'Turn 1']);
 });
 
+it('flags the rows of a failed AI call as errors and shows them generically in the tooltip and the row modal, raw only in debug mode', function (bool $debug) {
+    config()->set('app.debug', $debug);
+    signInReviewer();
+    AiGenerator::fakeError('provider at 10.0.0.7 refused');
+
+    $run = ReviewHostComponent::generator()->stageInline();
+    AiGeneratorFake::reset();
+
+    $row = reviewRow($run, 0);
+    $generic = (string) filament_solaris_trans('reviews.page.problem_error');
+
+    expect($row->status)->toBe(StagedRecordStatus::Failed)
+        ->and($row->is_error)->toBeTrue()
+        ->and($row->reason)->toContain('10.0.0.7');
+
+    $component = reviewComponent($run);
+    $tooltip = $component->instance()->getTable()->getColumn('status')->record($row)->getTooltip();
+
+    expect($tooltip)->toBe($debug ? $row->reason : $generic);
+
+    $component->mountTableAction('review', $row);
+    $debug
+        ? $component->assertMountedActionModalSee('10.0.0.7')
+        : $component->assertMountedActionModalSee($generic)->assertMountedActionModalDontSee('10.0.0.7');
+})->with(['production' => [false], 'debug' => [true]]);
+
+it('keeps an AI failure reason as written in the tooltip and the row modal', function () {
+    config()->set('app.debug', false);
+    $run = stageReviewRun();
+    $row = reviewRow($run, 3);
+
+    expect($row->is_error)->toBeFalse();
+
+    $component = reviewComponent($run);
+
+    expect($component->instance()->getTable()->getColumn('status')->record($row)->getTooltip())->toBe('not a category');
+
+    $component->mountTableAction('review', $row)->assertMountedActionModalSee('not a category');
+});
+
 it('adds a draft comment from the row modal, appending to an existing draft', function () {
     $run = stageReviewRun();
     $a = reviewRow($run, 0);

@@ -606,6 +606,36 @@ it('fails the run and keeps its staged rows when a commit job fails', function (
         ->and(RecordingHandler::$received[0]->status)->toBe(BatchRunStatus::Failed);
 });
 
+it('flags the rows of a failed commit job as errors', function () {
+    $user = qcStager();
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => 'ok']], 'failed' => []]);
+    RecordingStagedRunConfigurator::$configure = fn (AiGenerator $generator): AiGenerator => $generator->resultsTo(Handle::using(fn () => null));
+
+    $run = AiGenerator::make()
+        ->prompt('Check.')
+        ->schema(qcVerdictSchema())
+        ->forUser($user)
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(fn () => null))
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->stageQueued();
+
+    Bus::fake();
+    qcApprove($run, $user);
+    RecordingStagedRunConfigurator::$configure = fn (): never => throw new RuntimeException('tenant settings missing');
+
+    Bus::assertBatched(function ($batch) {
+        expect(fn () => $batch->jobs[0]->handle())->toThrow(RuntimeException::class);
+
+        return true;
+    });
+
+    $problem = SolarisBatchProblem::query()->where('batch_run_id', $run->id)->sole();
+
+    expect($problem->reason)->toBe('job failed: tenant settings missing')
+        ->and($problem->is_error)->toBeTrue();
+});
+
 it('fails the run on the sync queue when a commit job throws, writing nothing', function () {
     $user = qcStager();
     $calls = 0;

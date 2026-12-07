@@ -17,6 +17,7 @@ return new class extends Migration
             $table->string('type')->index();
             $table->string('identifier')->nullable();
             $table->text('reason');
+            $table->boolean('is_error')->default(false); // also added by add_is_error_… for upgrades
             $table->text('description')->nullable();
             $table->json('input')->nullable();
             $table->timestamps();

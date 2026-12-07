@@ -182,7 +182,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                         StagedRecordStatus::Failed => 'danger',
                         StagedRecordStatus::Excluded => 'gray',
                     })
-                    ->tooltip(fn (SolarisStagedRecord $record): ?string => $record->reason),
+                    ->tooltip(fn (SolarisStagedRecord $record): ?string => $record->displayReason()),
                 IconColumn::make('draft')
                     ->label((string) filament_solaris_trans('review.columns.draft'))
                     ->state(fn (SolarisStagedRecord $record): bool => $record->hasDraftComment())

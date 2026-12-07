@@ -92,7 +92,7 @@ final class QueuedRunner
             try {
                 $rowAttachments = $serializeRowFiles($row);
             } catch (\Throwable $e) {
-                $sink->record(new BatchOutcome(0, [new FailedRecord($offset, 'attachments error: '.$e->getMessage(), $row)]));
+                $sink->record(new BatchOutcome(0, [new FailedRecord($offset, 'attachments error: '.$e->getMessage(), $row, isError: true)]));
 
                 continue;
             }

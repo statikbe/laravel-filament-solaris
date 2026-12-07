@@ -495,6 +495,37 @@ it('finalises a failed staging run as Failed with the failure report, and no com
         ]]);
 });
 
+it('flags a failed chunk\'s staged rows as errors and the AI\'s own failures not, and keeps the flags in the failure report of a failed staging', function () {
+    $user = queuedStager();
+
+    EchoGeneratorFake::using(function (array $rows): array {
+        if ($rows[0]['name'] === 'c') {
+            throw new RuntimeException('provider at 10.0.0.7 down');
+        }
+
+        return ['records' => [['_index' => 1, 'name' => 'B']], 'failed' => [['identifier' => '0', 'reason' => 'unsure']]];
+    });
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->forUser($user)
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Create::records())
+        ->stageQueued();
+
+    $flags = $run->stagedRecords()->orderBy('position')->pluck('is_error')->map(fn ($flag): bool => (bool) $flag)->all();
+
+    expect($flags)->toBe([false, false, true]);
+
+    // Had the staging failed, its staged failures become problems with their flags.
+    $run->fresh()->update(['status' => BatchRunStatus::Staging]);
+    (new FinalizeRun($run->id, $run->action_name, hasFailures: true))->handle();
+
+    expect(SolarisBatchProblem::query()->where('batch_run_id', $run->id)->orderBy('identifier')->get()->map(fn ($p): array => [$p->identifier, $p->is_error])->all())
+        ->toBe([['0', false], ['2', true]]);
+});
+
 it('does nothing when a staging job runs against a run no longer staging', function (BatchRunStatus $status) {
     Bus::fake([ProcessChunkJob::class]);
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);

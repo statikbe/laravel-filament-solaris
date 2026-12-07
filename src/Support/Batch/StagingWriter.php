@@ -109,6 +109,7 @@ final class StagingWriter implements BatchSink, RowTerminal
                 null,
                 StagedRecordStatus::Failed,
                 $failure->reason,
+                $failure->isError,
             );
         }
     }
@@ -172,7 +173,7 @@ final class StagingWriter implements BatchSink, RowTerminal
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>|null  $proposed
      */
-    private function stage(int $position, array|Model|null $input, ?array $proposed, StagedRecordStatus $status, ?string $reason): SolarisStagedRecord
+    private function stage(int $position, array|Model|null $input, ?array $proposed, StagedRecordStatus $status, ?string $reason, bool $isError = false): SolarisStagedRecord
     {
         $this->nextFreePosition = max($this->nextFreePosition, $position + 1);
 
@@ -186,6 +187,7 @@ final class StagingWriter implements BatchSink, RowTerminal
             'proposed' => $proposed,
             'status' => $status,
             'reason' => $reason,
+            'is_error' => $isError,
         ]);
     }
 

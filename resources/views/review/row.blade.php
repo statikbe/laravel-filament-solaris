@@ -15,7 +15,7 @@
     </div>
 
     @if (filled($record->reason))
-        <x-filament::callout color="danger" :heading="filament_solaris_trans('review.row.reason')" :description="$record->reason" />
+        <x-filament::callout color="danger" :heading="filament_solaris_trans('review.row.reason')" :description="$record->displayReason()" />
     @endif
 
     <div class="grid gap-6 md:grid-cols-2">

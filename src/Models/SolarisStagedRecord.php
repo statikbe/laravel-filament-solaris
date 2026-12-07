@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Models\Concerns\HasDisplayReason;
 
 /**
  * One generated row of a Staged run, waiting for review before it is written
@@ -23,12 +24,15 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
  * @property ?array $proposed
  * @property StagedRecordStatus $status
  * @property ?string $reason
+ * @property bool $is_error the reason is a caught exception's message ({@see HasDisplayReason})
  * @property ?string $draft_comment
  * @property array<int, array<string, mixed>> $comments history: text, sent at, changed fields
  * @property ?int $changed_in_turn
  */
 class SolarisStagedRecord extends Model
 {
+    use HasDisplayReason;
+
     protected $fillable = [
         'batch_run_id',
         'position',
@@ -38,6 +42,7 @@ class SolarisStagedRecord extends Model
         'proposed',
         'status',
         'reason',
+        'is_error',
         'draft_comment',
         'comments',
         'changed_in_turn',
@@ -49,6 +54,7 @@ class SolarisStagedRecord extends Model
     protected $attributes = [
         'status' => 'ready',
         'comments' => '[]',
+        'is_error' => false,
     ];
 
     protected $casts = [
@@ -58,6 +64,7 @@ class SolarisStagedRecord extends Model
         'status' => StagedRecordStatus::class,
         'comments' => 'array',
         'changed_in_turn' => 'integer',
+        'is_error' => 'boolean',
     ];
 
     public function getTable(): string

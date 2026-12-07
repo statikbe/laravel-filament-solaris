@@ -144,11 +144,20 @@ class ReviewRun extends Page
         return $this->run()->problems()->orderBy('id')->limit(self::PROBLEMS_SHOWN)->get();
     }
 
-    /** @return array<string, string> format => signed download URL, empty when the run has no problems */
+    /**
+     * The failure report links, for the run's user only: the report keeps
+     * every reason as recorded (exception messages included), so colleagues
+     * reviewing the run get the page's generic reasons, not the report.
+     *
+     * @return array<string, string> format => signed download URL, empty when the run has no problems or the viewer did not start it
+     */
     #[Unexposed]
     public function reportUrls(): array
     {
-        if (! $this->run()->problems()->exists()) {
+        $run = $this->run();
+        $viewer = auth()->id();
+
+        if ($run->user_id === null || $viewer === null || (string) $viewer !== $run->user_id || ! $run->problems()->exists()) {
             return [];
         }
 

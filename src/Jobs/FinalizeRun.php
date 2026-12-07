@@ -135,7 +135,7 @@ class FinalizeRun implements ShouldQueue
             ->orderBy('id')
             ->chunk(500, function ($rows) use ($sink): void {
                 $sink->record(new BatchOutcome(0, $rows->map(
-                    fn (SolarisStagedRecord $row): FailedRecord => new FailedRecord($row->position, (string) $row->reason, $row->source),
+                    fn (SolarisStagedRecord $row): FailedRecord => new FailedRecord($row->position, (string) $row->reason, $row->source, $row->is_error),
                 )->all()));
             });
     }

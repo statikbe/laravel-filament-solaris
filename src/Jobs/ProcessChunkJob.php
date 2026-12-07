@@ -322,7 +322,7 @@ class ProcessChunkJob implements ShouldQueue
             $reason = 'job failed: '.$e->getMessage();
 
             $failures = $this->rowDescriptors === []
-                ? [new FailedRecord(null, $reason, null)]
+                ? [new FailedRecord(null, $reason, null, isError: true)]
                 : $this->failedRows($reason);
 
             (new DatabaseBatchSink($this->config->runId))->record(new BatchOutcome(0, $failures));
@@ -347,7 +347,7 @@ class ProcessChunkJob implements ShouldQueue
                 default => $descriptor[$this->config->identifierKey] ?? null,
             };
 
-            $failures[] = new FailedRecord($identifier, $reason, $this->describedRow($descriptor));
+            $failures[] = new FailedRecord($identifier, $reason, $this->describedRow($descriptor), isError: true);
         }
 
         return $failures;
@@ -363,7 +363,7 @@ class ProcessChunkJob implements ShouldQueue
         try {
             $response = $this->generate();
         } catch (BatchGenerationException $e) {
-            $sink->record(new BatchOutcome(0, [new FailedRecord(null, $e->getMessage(), null)], []));
+            $sink->record(new BatchOutcome(0, [new FailedRecord(null, $e->getMessage(), null, isError: true)], []));
 
             return;
         }

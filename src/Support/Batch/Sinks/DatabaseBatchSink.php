@@ -39,6 +39,7 @@ final class DatabaseBatchSink implements BatchSink
                     'type' => 'failure',
                     'identifier' => $failure->identifier === null ? null : (string) $failure->identifier,
                     'reason' => $failure->reason,
+                    'is_error' => $failure->isError,
                     'input' => $this->encode($failure->input),
                     'created_at' => $now,
                     'updated_at' => $now,
@@ -54,6 +55,7 @@ final class DatabaseBatchSink implements BatchSink
                     'type' => 'discard',
                     'identifier' => isset($discard->record['_index']) ? (string) $discard->record['_index'] : null,
                     'reason' => $discard->reason,
+                    'is_error' => false,
                     'input' => $this->encode($discard->record),
                     'created_at' => $now,
                     'updated_at' => $now,
@@ -68,6 +70,7 @@ final class DatabaseBatchSink implements BatchSink
                 'type' => 'hook_error',
                 'identifier' => $hookError->identifier === null ? null : (string) $hookError->identifier,
                 'reason' => $hookError->reason,
+                'is_error' => true, // always a caught exception's message
                 'input' => $this->encode($hookError->input),
                 'created_at' => $now,
                 'updated_at' => $now,

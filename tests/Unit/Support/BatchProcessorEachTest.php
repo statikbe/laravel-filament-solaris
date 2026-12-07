@@ -119,7 +119,7 @@ it('fails only the row whose attachments throw and skips its call', function () 
         ->and(array_column($terminal->writes, 0))->toBe([0, 2])
         ->and($sink->succeeded())->toBe(2)
         ->and($sink->failures())->toHaveCount(1)
-        ->and($sink->failures()[0])->toEqual(new FailedRecord(1, 'attachments error: file missing', ['n' => 'b']));
+        ->and($sink->failures()[0])->toEqual(new FailedRecord(1, 'attachments error: file missing', ['n' => 'b'], isError: true));
 });
 
 it('fails only the row whose call throws', function () {
@@ -140,7 +140,7 @@ it('fails only the row whose call throws', function () {
 
     expect(array_column($terminal->writes, 0))->toBe([1])
         ->and($sink->succeeded())->toBe(1)
-        ->and($sink->failures())->toEqual([new FailedRecord(0, 'AI call error: boom', ['n' => 'a'])]);
+        ->and($sink->failures())->toEqual([new FailedRecord(0, 'AI call error: boom', ['n' => 'a'], isError: true)]);
 });
 
 it('fails the row whose call returns a non-array', function () {

@@ -495,7 +495,7 @@ it('shows a failed run read-only with its failure report', function () {
     $me = rpSignIn(1);
     $run = rpStage($me);
     $run->update(['status' => BatchRunStatus::Failed, 'failed' => 1]);
-    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '1', 'reason' => 'job failed: boom', 'input' => ['name' => 'b']]);
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '1', 'reason' => 'job failed: boom', 'is_error' => true, 'input' => ['name' => 'b']]);
 
     config()->set('app.debug', false);
 
@@ -514,27 +514,48 @@ it('shows a failed run read-only with its failure report', function () {
     expect(SeedCategory::query()->count())->toBe(0);
 });
 
-it('shows an AI failure reason as recorded, and an exception message only in debug mode', function () {
-    $me = rpSignIn(1);
-    $run = rpStage($me);
+it('shows a colleague exception reasons as a generic text and no failure report; the stager gets the report; debug shows them raw', function () {
+    $me = rpUser(1);
+    rpUser(2);
+    AllowListStagedRunConfigurator::$allowed = ['1', '2'];
+    $run = rpStage($me, AllowListStagedRunConfigurator::class);
     $run->update(['status' => BatchRunStatus::Failed, 'failed' => 3]);
     SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '0', 'reason' => 'not a category', 'input' => ['name' => 'a']]);
-    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '1', 'reason' => 'write error: SQLSTATE[23000] secret_table', 'input' => ['name' => 'b']]);
-    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'hook_error', 'identifier' => '2', 'reason' => 'row hook error: /var/www/secret.php', 'input' => ['name' => 'c']]);
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => '1', 'reason' => 'write error: SQLSTATE[23000] secret_table', 'is_error' => true, 'input' => ['name' => 'b']]);
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'hook_error', 'identifier' => '2', 'reason' => 'row hook error: /var/www/secret.php', 'is_error' => true, 'input' => ['name' => 'c']]);
+    // A bare exception message without any prefix (ProcessChunkJob's from-scratch failure) is hidden by its flag alone.
+    SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => 'failure', 'identifier' => null, 'reason' => 'cURL error 7: db.internal:5432', 'is_error' => true, 'input' => null]);
+    $csv = e(BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Csv));
+    $xlsx = e(BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Xlsx));
 
     config()->set('app.debug', false);
+    rpSignIn(2);
 
     rpPage($run)
         ->assertSee('not a category')
+        ->assertSee((string) filament_solaris_trans('reviews.page.problem_error'))
         ->assertDontSee('secret_table')
-        ->assertDontSee('secret.php');
+        ->assertDontSee('secret.php')
+        ->assertDontSee('db.internal')
+        ->assertDontSeeHtml($csv)
+        ->assertDontSeeHtml($xlsx);
+
+    rpSignIn(1);
+
+    rpPage($run)
+        ->assertDontSee('secret_table')
+        ->assertSeeHtml($csv)
+        ->assertSeeHtml($xlsx);
 
     config()->set('app.debug', true);
+    rpSignIn(2);
 
     rpPage($run)
         ->assertSee('not a category')
         ->assertSee('write error: SQLSTATE[23000] secret_table')
-        ->assertSee('row hook error: /var/www/secret.php');
+        ->assertSee('row hook error: /var/www/secret.php')
+        ->assertSee('cURL error 7: db.internal:5432')
+        ->assertDontSeeHtml($csv);
 });
 
 // ── Notification link ────────────────────────────────────────────

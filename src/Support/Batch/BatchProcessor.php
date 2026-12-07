@@ -40,7 +40,7 @@ final class BatchProcessor
             try {
                 $outcome = $this->reconcile($batch, ($this->generateResponse)($batch), $offset);
             } catch (BatchGenerationException $e) {
-                $outcome = new BatchOutcome(0, $this->markFailed($batch, $e->getMessage(), $offset), []);
+                $outcome = new BatchOutcome(0, $this->markFailed($batch, $e->getMessage(), $offset, isError: true), []);
             }
 
             $this->sink->record($outcome);
@@ -89,7 +89,7 @@ final class BatchProcessor
         try {
             $files = $resolveAttachments($row);
         } catch (\Throwable $e) {
-            return new BatchOutcome(0, [new FailedRecord($identifier, 'attachments error: '.$e->getMessage(), $row)]);
+            return new BatchOutcome(0, [new FailedRecord($identifier, 'attachments error: '.$e->getMessage(), $row, isError: true)]);
         }
 
         try {
@@ -105,7 +105,7 @@ final class BatchProcessor
             // so this row is never also counted as a per-row failure.
             throw $e;
         } catch (\Throwable $e) {
-            return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row)]);
+            return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row, isError: true)]);
         }
 
         [$succeeded, $failures, $hookErrors, $results] = $this->writeRows([[$identifier, $row, $attrs, $row, $identifier, $files]]);
@@ -267,7 +267,7 @@ final class BatchProcessor
             try {
                 $produced = $this->terminal->writeRow($identifier, $input, $attrs, $tuple[5] ?? []);
             } catch (\Throwable $e) {
-                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput);
+                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput, isError: true);
 
                 continue;
             }
@@ -292,7 +292,7 @@ final class BatchProcessor
             $this->terminal->commitChunk($produced);
         } catch (\Throwable $e) {
             foreach ($written as [$identifier, , , $failureInput]) {
-                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput);
+                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput, isError: true);
             }
 
             return [0, $failures, $hookErrors, []];
@@ -338,11 +338,11 @@ final class BatchProcessor
      * @param  array<int, array<string, mixed>|Model>  $batch
      * @return array<int, FailedRecord>
      */
-    private function markFailed(array $batch, string $reason, int $offset): array
+    private function markFailed(array $batch, string $reason, int $offset, bool $isError = false): array
     {
         $failures = [];
         foreach ($batch as $index => $row) {
-            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($this->identifierFor($index, $row), $offset), reason: $reason, input: $row);
+            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($this->identifierFor($index, $row), $offset), reason: $reason, input: $row, isError: $isError);
         }
 
         return $failures;

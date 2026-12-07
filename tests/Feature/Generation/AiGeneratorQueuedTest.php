@@ -568,3 +568,38 @@ it('does not send userInput to the worker for a write-back run', function () {
         ->and($job->config->handler)->toBeNull()
         ->and($job->config->customSchema)->toBeNull();
 });
+
+it('flags the bare message of a failed from-scratch AI call on the queue as an error, and an AI-reported failure not', function () {
+    config()->set('queue.default', 'sync');
+    config()->set('app.debug', false);
+
+    AiGenerator::fakeError('provider at 10.0.0.7 refused');
+
+    $failed = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::generate(1))
+        ->prompt('Generate a category')
+        ->resultsTo(Create::records())
+        ->runQueued();
+
+    $problem = SolarisBatchProblem::query()->where('batch_run_id', $failed->id)->sole();
+
+    expect($problem->reason)->toContain('10.0.0.7')
+        ->and($problem->is_error)->toBeTrue()
+        ->and($problem->displayReason())->toBe((string) filament_solaris_trans('reviews.page.problem_error'));
+
+    AiGeneratorFake::reset();
+    AiGenerator::fake(['records' => [], 'failed' => [['identifier' => 'line 1', 'reason' => 'not a category']]]);
+
+    $reported = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->inputRows(Rows::generate(1))
+        ->prompt('Generate a category')
+        ->resultsTo(Create::records())
+        ->runQueued();
+
+    $problem = SolarisBatchProblem::query()->where('batch_run_id', $reported->id)->sole();
+
+    expect($problem->is_error)->toBeFalse()
+        ->and($problem->displayReason())->toBe('not a category');
+});

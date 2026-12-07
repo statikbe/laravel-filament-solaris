@@ -1,9 +1,11 @@
 <?php
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 
@@ -189,6 +191,30 @@ it('ends with one conversation_id column whatever order the runs migrations run 
     'create then add' => [['create_solaris_batch_runs_table', 'add_conversation_id_to_solaris_batch_runs_table']],
     'add then create' => [['add_conversation_id_to_solaris_batch_runs_table', 'create_solaris_batch_runs_table']],
 ]);
+
+it('adds is_error to a problems table created without it, idempotently, and leaves a fresh one as is', function () {
+    $problems = FilamentSolaris::config()->getBatchProblemsTable();
+    $migration = dirname(__DIR__, 3).'/database/migrations/add_is_error_to_solaris_batch_problems_table.php';
+
+    // A fresh install: the create stub has it; the add migration is a no-op.
+    expect(Schema::hasColumn($problems, 'is_error'))->toBeTrue();
+    (include $migration)->up();
+    expect(array_filter(Schema::getColumnListing($problems), fn (string $c) => $c === 'is_error'))->toHaveCount(1);
+
+    // An upgrade from a release without it: added once, defaulting to false.
+    Schema::table($problems, fn ($table) => $table->dropColumn('is_error'));
+    expect(Schema::hasColumn($problems, 'is_error'))->toBeFalse();
+
+    (include $migration)->up();
+    (include $migration)->up();
+
+    expect(array_filter(Schema::getColumnListing($problems), fn (string $c) => $c === 'is_error'))->toHaveCount(1);
+
+    $run = SolarisBatchRun::start('x', null, null, 1, [], [], false, false, null);
+    DB::table($problems)->insert(['batch_run_id' => $run->id, 'type' => 'failure', 'reason' => 'old', 'created_at' => now(), 'updated_at' => now()]);
+
+    expect(SolarisBatchProblem::query()->sole()->is_error)->toBeFalse();
+});
 
 it('adds conversation_id when upgrading a runs table created without it', function () {
     $runs = FilamentSolaris::config()->getBatchRunsTable();

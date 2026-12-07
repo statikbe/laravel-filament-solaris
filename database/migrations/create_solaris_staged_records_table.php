@@ -22,6 +22,7 @@ return new class extends Migration
             $table->json('proposed')->nullable();
             $table->string('status')->default('ready');
             $table->text('reason')->nullable();
+            $table->boolean('is_error')->default(false); // the reason is a caught exception's message
             $table->text('draft_comment')->nullable();
             $table->json('comments')->nullable();
             $table->unsignedInteger('changed_in_turn')->nullable();

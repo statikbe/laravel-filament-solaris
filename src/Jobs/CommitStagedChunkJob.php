@@ -123,6 +123,7 @@ class CommitStagedChunkJob implements ShouldQueue
                     $row->sourceIdentity() === null ? $row->position : $row->sourceIdentity()[1],
                     'job failed: '.$e->getMessage(),
                     $row->source,
+                    isError: true,
                 ),
             )->all()));
         } catch (Throwable $internal) {
