@@ -142,13 +142,13 @@ function qrRun(string $action, BatchRunStatus $status, array $meta = []): Solari
 
 // ── Queued staging from the action ───────────────────────────────
 
-it('stages a queued preview, says it is preparing, notifies with the page link, and approves on the page', function (string $action) {
+it('stages a queued preview (staged on return on sync: no preparing message), notifies with the page link, and approves on the page', function (string $action) {
     $me = qrSignIn();
     AiGenerateAction::fakeEach([qrSeedResponse()]);
 
     Livewire::test(QueuedReviewGenerateComponent::class)
         ->callAction($action)
-        ->assertNotified((string) filament_solaris_trans('notifications.staging_queued'))
+        ->assertNotNotified((string) filament_solaris_trans('notifications.staging_queued'))
         // No overlay: the review happens on the review page.
         ->assertSet('mountedActions', []);
 
@@ -206,7 +206,7 @@ it('forwards ->reviewUsing() to the queued staging: closures are accepted and th
 
     Livewire::test(QueuedReviewGenerateComponent::class)
         ->callAction('configuredImport')
-        ->assertNotified((string) filament_solaris_trans('notifications.staging_queued'));
+        ->assertHasNoErrors();
 
     $run = SolarisBatchRun::sole();
 
@@ -264,7 +264,7 @@ it('binds a queued review staged on a row to that row\'s record', function () {
 
     Livewire::test(ReviewRowGenerateComponent::class)
         ->callAction(TestAction::make('queuedRow')->table($alpha))
-        ->assertNotified((string) filament_solaris_trans('notifications.staging_queued'));
+        ->assertHasNoErrors();
 
     $run = SolarisBatchRun::sole();
 
@@ -383,6 +383,68 @@ it('tells the user the rows are being written when the overlay approves a queued
     Bus::assertBatched(fn ($batch) => $batch->jobs->first() instanceof CommitStagedChunkJob);
     expect($run->fresh()->status)->toBe(BatchRunStatus::Processing)
         ->and(SeedCategory::count())->toBe(0);
+});
+
+it('resumes in the overlay a run the review page cannot rebuild, even when a URL resolves', function (bool $appResolver) {
+    qrSignIn();
+    if ($appResolver) {
+        // An app resolver returns a URL for every run, rebuildable or not.
+        StagedRunReviewUrl::resolveUsing(fn (SolarisBatchRun $run): string => 'https://app.test/reviews/'.$run->id);
+    }
+    AiGenerateAction::fakeEach([qrSeedResponse()]);
+    Livewire::test(QueuedReviewGenerateComponent::class)->callAction('inlineImport');
+    $run = SolarisBatchRun::sole();
+
+    expect(ReviewRun::canBeReviewedHere($run))->toBeFalse();
+
+    Livewire::test(QueuedReviewGenerateComponent::class)
+        ->mountAction('inlineImport')
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
+        ->assertNoRedirect()
+        ->assertActionMounted([TestAction::make('inlineImport'), TestAction::make(AiGenerateAction::REVIEW_ACTION)])
+        ->assertSet('mountedActions.1.arguments.runId', $run->id);
+})->with(['app resolver' => true, 'plugin page' => false]);
+
+it('sends no preparing message when the run is already staged on return (sync queue)', function () {
+    qrSignIn();
+    AiGenerateAction::fakeEach([qrSeedResponse()]);
+
+    Livewire::test(QueuedReviewGenerateComponent::class)
+        ->callAction('queuedSeed')
+        ->assertNotNotified((string) filament_solaris_trans('notifications.staging_queued'));
+
+    expect(SolarisBatchRun::sole()->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('says the review is being prepared while the run is still staging', function () {
+    qrSignIn();
+    Bus::fake();
+
+    Livewire::test(QueuedReviewGenerateComponent::class)
+        ->callAction('queuedSeed')
+        ->assertNotified((string) filament_solaris_trans('notifications.staging_queued'))
+        ->assertSet('mountedActions', []);
+
+    expect(SolarisBatchRun::sole()->status)->toBe(BatchRunStatus::Staging);
+});
+
+it('stages a failed AI call on the queue as a failed row: nothing thrown, no stray state', function () {
+    $me = qrSignIn();
+    AiGenerateAction::fakeError('provider down');
+
+    Livewire::test(QueuedReviewGenerateComponent::class)
+        ->callAction('queuedSeed')
+        ->assertHasNoErrors()
+        ->assertSet('mountedActions', [])
+        ->assertNotNotified((string) filament_solaris_trans('notifications.staging_queued'));
+
+    $run = SolarisBatchRun::sole();
+
+    // The worker records the AI failure on the staged run; its ready notification counts it.
+    expect($run->status)->toBe(BatchRunStatus::Staged)
+        ->and($run->stagedRowCounts()['failed'])->toBeGreaterThan(0)
+        ->and(SeedCategory::count())->toBe(0)
+        ->and($me->fresh()->notifications()->count())->toBe(1);
 });
 
 it('discards a queued-staged run from the step as before', function () {

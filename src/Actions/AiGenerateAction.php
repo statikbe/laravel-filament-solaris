@@ -36,6 +36,7 @@ use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\ReviewOperation;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Filament\Pages\ReviewRun;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
@@ -1292,7 +1293,15 @@ class AiGenerateAction extends SolarisAction
      */
     protected function stageForReviewOnQueue(array $userInput, bool $onePerCall): void
     {
-        $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageQueued($this->queuedRunOptions($userInput));
+        try {
+            $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageQueued($this->queuedRunOptions($userInput));
+        } catch (BatchGenerationException $e) {
+            // As inline. An AI failure on the worker is staged as a failed row instead;
+            // stageQueued() has already marked a run it created Failed.
+            $this->notifyCallFailure($e);
+
+            return;
+        }
 
         // Bind the run to the record the action is mounted on. A single JSON key
         // update: a worker may already be writing to the run.
@@ -1300,8 +1309,9 @@ class AiGenerateAction extends SolarisAction
             SolarisBatchRun::query()->whereKey($run->getKey())->update(['meta->review_record' => $record]);
         }
 
-        // A run that failed on the spot (sync queue) has sent its failure notification.
-        if ($run->refresh()->status !== BatchRunStatus::Failed) {
+        // Only while it is still being prepared: a run that finished on the spot
+        // (sync queue) has already sent its ready or failure notification.
+        if ($run->refresh()->status === BatchRunStatus::Staging) {
             Notification::make()
                 ->title((string) filament_solaris_trans('notifications.staging_queued'))
                 ->info()
@@ -1701,8 +1711,9 @@ class AiGenerateAction extends SolarisAction
         // only if this action could stage it now.
         $this->validateConfiguration();
 
-        // The page does its own access checks and rebuilds the generator from the run.
-        if (($url = StagedRunReviewUrl::for($run)) !== null) {
+        // Only a run the review page can rebuild goes there (an app resolver may
+        // give a URL for any run); the page does its own access checks.
+        if (ReviewRun::canBeReviewedHere($run) && ($url = StagedRunReviewUrl::for($run)) !== null) {
             $this->getLivewire()->redirect($url);
 
             return;

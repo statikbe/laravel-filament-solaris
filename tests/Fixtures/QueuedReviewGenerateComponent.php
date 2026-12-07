@@ -53,6 +53,12 @@ class QueuedReviewGenerateComponent extends FormsComponent
         return $this->queuedImportAction()->name('queuedImportGated')->queued(fn (): bool => true);
     }
 
+    /** Inline, closure prompt, no configurator: only the overlay (rebuilding from the action) can host its review. */
+    public function inlineImportAction(): AiGenerateAction
+    {
+        return $this->queuedImportAction()->name('inlineImport')->queued(false);
+    }
+
     public function configuredImportAction(): AiGenerateAction
     {
         return $this->queuedImportAction()->name('configuredImport')->reviewUsing(RecordingStagedRunConfigurator::class);
