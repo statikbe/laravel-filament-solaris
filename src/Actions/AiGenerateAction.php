@@ -1279,7 +1279,33 @@ class AiGenerateAction extends SolarisAction
             $run->forceFill(['meta' => [...($run->meta ?? []), 'review_record' => $record]])->save();
         }
 
+        if ($this->redirectToReviewPage($run)) {
+            return;
+        }
+
         $this->openReview((string) $run->getKey());
+    }
+
+    /**
+     * Send the user to the review page when one can host the run (spec 60 — a
+     * panel with the plugin's review pages, or the app's own review URL): it
+     * keeps the panel's navigation and gives the review a URL. Only a run the
+     * page can rebuild goes there (an app resolver may give a URL for any
+     * run), and only on a panel this user may open (its visibility gate
+     * included); the page does its own access checks. False when the overlay
+     * has to host it.
+     */
+    protected function redirectToReviewPage(SolarisBatchRun $run): bool
+    {
+        $user = auth()->user();
+
+        if (! ReviewRun::canBeReviewedHere($run) || $user === null || ($url = StagedRunReviewUrl::for($run, $user)) === null) {
+            return false;
+        }
+
+        $this->getLivewire()->redirect($url);
+
+        return true;
     }
 
     /**
@@ -1727,13 +1753,7 @@ class AiGenerateAction extends SolarisAction
         // only if this action could stage it now.
         $this->validateConfiguration();
 
-        // Only a run the review page can rebuild goes there (an app resolver may
-        // give a URL for any run), and only on a panel this user may open (its
-        // visibility gate included); the page does its own access checks.
-        $user = auth()->user();
-        if (ReviewRun::canBeReviewedHere($run) && $user !== null && ($url = StagedRunReviewUrl::for($run, $user)) !== null) {
-            $this->getLivewire()->redirect($url);
-
+        if ($this->redirectToReviewPage($run)) {
             return;
         }
 

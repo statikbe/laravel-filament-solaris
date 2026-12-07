@@ -172,13 +172,11 @@ it('stages a queued preview (staged on return on sync: no preparing message), no
         ->and($run->fresh()->status)->toBe(BatchRunStatus::Completed);
 })->with(['queued' => 'queuedSeed', 'closure-gated queued' => 'queuedSeedGated']);
 
-it('keeps inline previews in the overlay', function () {
+it('keeps inline previews staged inline', function () {
     qrSignIn();
     AiGenerateAction::fakeEach([qrSeedResponse()]);
 
-    Livewire::test(QueuedReviewGenerateComponent::class)
-        ->callAction('inlineSeed')
-        ->assertActionMounted([TestAction::make('inlineSeed'), TestAction::make(AiGenerateAction::REVIEW_ACTION)]);
+    Livewire::test(QueuedReviewGenerateComponent::class)->callAction('inlineSeed');
 
     $run = SolarisBatchRun::sole();
     expect($run->status)->toBe(BatchRunStatus::Staged)
@@ -238,11 +236,10 @@ it('forwards ->reviewUsing() to an inline preview too', function () {
     RecordingStagedRunConfigurator::$reviewers = ['1'];
     AiGenerateAction::fakeEach([qrSeedResponse()]);
 
-    Livewire::test(QueuedReviewGenerateComponent::class)
-        ->callAction('configuredInlineImport')
-        ->assertActionMounted([TestAction::make('configuredInlineImport'), TestAction::make(AiGenerateAction::REVIEW_ACTION)]);
+    $page = Livewire::test(QueuedReviewGenerateComponent::class)->callAction('configuredInlineImport');
 
     $run = SolarisBatchRun::sole();
+    $page->assertRedirect(qrReviewUrl($run));
 
     expect($run->status)->toBe(BatchRunStatus::Staged)
         ->and($run->meta['review']['configurator'])->toBe(RecordingStagedRunConfigurator::class)
@@ -339,6 +336,31 @@ it('resumes an inline-staged run on the review page when a panel has the review 
         ->mountAction('inlineSeed')
         ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])
         ->assertRedirect(qrReviewUrl($run));
+});
+
+it('opens a fresh inline-staged run on the review page when a panel has the review pages', function () {
+    qrSignIn();
+    AiGenerateAction::fakeEach([qrSeedResponse()]);
+
+    $page = Livewire::test(QueuedReviewGenerateComponent::class)->callAction('inlineSeed');
+    $run = SolarisBatchRun::sole();
+
+    $page->assertRedirect(qrReviewUrl($run));
+
+    expect($run->status)->toBe(BatchRunStatus::Staged);
+});
+
+it('opens a fresh inline-staged run in the overlay when the review page cannot host it', function () {
+    qrSignIn();
+    StagedRunReviewUrl::resolveUsing(fn (): ?string => null);
+    AiGenerateAction::fakeEach([qrSeedResponse()]);
+
+    $page = Livewire::test(QueuedReviewGenerateComponent::class)->callAction('inlineSeed');
+    $run = SolarisBatchRun::sole();
+
+    $page->assertNoRedirect()
+        ->assertActionMounted([TestAction::make('inlineSeed'), TestAction::make(AiGenerateAction::REVIEW_ACTION)])
+        ->assertSet('mountedActions.1.arguments.runId', $run->id);
 });
 
 it('resumes in the overlay when the review page cannot host the run', function () {
