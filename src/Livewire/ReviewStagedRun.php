@@ -98,6 +98,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     /** @var array{ready: int, failed: int, excluded: int, commented: int, drafts: int}|null per request, reset by edits */
     protected ?array $loadedCounts = null;
 
+    /** @var list<string>|null the table's row keys, in its order, for the row modal's previous / next */
+    protected ?array $loadedRowKeys = null;
+
     public function mount(string $runId): void
     {
         $this->runId = $runId;
@@ -479,7 +482,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->label((string) filament_solaris_trans('review.actions.open'))
             ->icon(Heroicon::Eye)
             ->iconButton()
-            ->modalHeading(fn (SolarisStagedRecord $record): string => (string) filament_solaris_trans('review.row.heading', ['position' => $record->position + 1]))
+            ->modalHeading(fn (SolarisStagedRecord $record): string => $this->rowHeading($record))
             ->modalWidth(Width::FiveExtraLarge)
             ->modalContent(fn (SolarisStagedRecord $record): View => view('filament-solaris::review.row', [
                 'record' => $record,
@@ -494,13 +497,123 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ] : [])
             ->modalSubmitActionLabel((string) filament_solaris_trans('review.actions.add_comment'))
             ->modalSubmitAction(fn (Action $action): Action => $action->visible($this->isOpen()))
-            ->extraModalFooterActions(fn (): array => [
-                $this->excludeRowAction('excludeInModal')->cancelParentActions(),
-                $this->includeRowAction('includeInModal')->cancelParentActions(),
-            ])
+            // Filament builds these once per request, bound to the record the modal had then; after
+            // Previous / Next the same modal shows another row, so they follow its current record.
+            ->extraModalFooterActions(fn (Action $action): array => array_map(
+                fn (Action $footerAction): Action => $footerAction->record(fn (): ?Model => $action->getRecord()),
+                [
+                    $this->navigateRowAction('previousRow', -1),
+                    $this->navigateRowAction('nextRow', 1),
+                    $this->moveOnAfter($this->excludeRowAction('excludeInModal')),
+                    $this->moveOnAfter($this->includeRowAction('includeInModal')),
+                ],
+            ))
             ->action(fn (SolarisStagedRecord $record, array $data) => $this->whileOpen(
                 fn () => $record->addDraftComment((string) ($data['comment'] ?? '')),
             ));
+    }
+
+    /**
+     * Previous / next in the row modal: the neighbour in the table as it is
+     * shown (filters, search, sort, across pages). A comment typed but not
+     * added is kept as the row's draft first — drafts only reach the AI on
+     * Submit review.
+     */
+    protected function navigateRowAction(string $name, int $step): Action
+    {
+        return Action::make($name)
+            ->label((string) filament_solaris_trans('review.actions.'.($step < 0 ? 'previous' : 'next')))
+            ->icon($step < 0 ? Heroicon::ChevronLeft : Heroicon::ChevronRight)
+            ->color('gray')
+            ->disabled(fn (SolarisStagedRecord $record): bool => $this->neighbourKey($record, $step) === null)
+            ->action(function (SolarisStagedRecord $record) use ($step): void {
+                $key = $this->neighbourKey($record, $step);
+
+                if ($key === null) {
+                    return;
+                }
+
+                $this->keepTypedComment($record);
+                $this->openRow($key);
+            });
+    }
+
+    /**
+     * After excluding / including in the modal: on to the next row in the
+     * table, or close the modal on the last one. The neighbour is taken
+     * before the change, so a filter the row no longer matches does not lose
+     * the place.
+     */
+    protected function moveOnAfter(Action $action): Action
+    {
+        $next = null;
+
+        return $action
+            ->before(function (SolarisStagedRecord $record) use (&$next): void {
+                $next = $this->neighbourKey($record, 1);
+            })
+            ->after(function () use (&$next): void {
+                $next === null ? $this->unmountAction(cancelParentActions: true) : $this->openRow($next);
+            });
+    }
+
+    protected function openRow(string $key): void
+    {
+        $this->replaceMountedAction('review', context: ['table' => true, 'recordKey' => $key]);
+    }
+
+    /** Save the row modal's typed comment (if any) as the row's draft, while the review is open. */
+    protected function keepTypedComment(SolarisStagedRecord $record): void
+    {
+        $comment = trim((string) (collect($this->mountedActions)->firstWhere('name', 'review')['data']['comment'] ?? ''));
+
+        if ($comment !== '' && $this->isOpen()) {
+            $record->addDraftComment($comment);
+        }
+    }
+
+    /** "Row 3 · 1 of 2": the row's number, and where it is in the table as shown. */
+    protected function rowHeading(SolarisStagedRecord $record): string
+    {
+        $keys = $this->tableRowKeys();
+        $index = array_search((string) $record->getKey(), $keys, true);
+
+        return $index === false
+            ? (string) filament_solaris_trans('review.row.heading', ['position' => $record->position + 1])
+            : (string) filament_solaris_trans('review.row.heading_in_table', [
+                'position' => $record->position + 1,
+                'index' => $index + 1,
+                'total' => count($keys),
+            ]);
+    }
+
+    /** The key of the row $step places from $record in the table as shown; null past either end, or when the row is not in it. */
+    protected function neighbourKey(SolarisStagedRecord $record, int $step): ?string
+    {
+        $keys = $this->tableRowKeys();
+        $index = array_search((string) $record->getKey(), $keys, true);
+
+        return $index === false ? null : ($keys[$index + $step] ?? null);
+    }
+
+    /**
+     * The keys of every row the table shows, in its order (filters, search,
+     * sort), across pages; once per request.
+     *
+     * @return list<string>
+     */
+    protected function tableRowKeys(): array
+    {
+        if ($this->loadedRowKeys !== null) {
+            return $this->loadedRowKeys;
+        }
+
+        $query = $this->getFilteredSortedTableQuery() ?? $this->rows()->orderBy('position');
+
+        return $this->loadedRowKeys = $query->pluck($query->getModel()->getQualifiedKeyName())
+            ->map(fn (mixed $key): string => (string) $key)
+            ->values()
+            ->all();
     }
 
     protected function excludeRowAction(string $name): Action

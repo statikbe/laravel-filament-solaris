@@ -130,6 +130,8 @@ return [
             'add_comment' => 'Add comment',
             'exclude' => 'Exclude',
             'include' => 'Include',
+            'previous' => 'Previous',
+            'next' => 'Next',
             'clear_draft' => 'Clear draft comment',
             'submit' => 'Submit review',
             'approve' => '{1} Approve & write :count row|[0,*] Approve & write :count rows',
@@ -143,6 +145,7 @@ return [
         ],
         'row' => [
             'heading' => 'Row :position',
+            'heading_in_table' => 'Row :position · :index of :total',
             'source' => 'Source',
             'proposed' => 'Proposed',
             'reason' => 'Reason',

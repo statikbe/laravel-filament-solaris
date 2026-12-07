@@ -126,6 +126,8 @@ return [
             'add_comment' => 'Commentaar toevoegen',
             'exclude' => 'Uitsluiten',
             'include' => 'Opnemen',
+            'previous' => 'Vorige',
+            'next' => 'Volgende',
             'clear_draft' => 'Conceptcommentaar wissen',
             'submit' => 'Review versturen',
             'approve' => '{1} Goedkeuren & :count rij wegschrijven|[0,*] Goedkeuren & :count rijen wegschrijven',
@@ -139,6 +141,7 @@ return [
         ],
         'row' => [
             'heading' => 'Rij :position',
+            'heading_in_table' => 'Rij :position · :index van :total',
             'source' => 'Bron',
             'proposed' => 'Voorstel',
             'reason' => 'Reden',

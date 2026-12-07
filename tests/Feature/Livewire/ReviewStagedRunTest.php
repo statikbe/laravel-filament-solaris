@@ -338,6 +338,112 @@ it('excludes and includes a row from its modal', function () {
     expect($a->refresh()->status)->toBe(StagedRecordStatus::Ready);
 });
 
+// ── Row navigation ───────────────────────────────────────────────
+
+it('moves to the next and the previous row from the row modal', function () {
+    $run = stageReviewRun();
+    [$a, $b] = [reviewRow($run, 0), reviewRow($run, 1)];
+
+    reviewComponent($run)
+        ->mountAction(TestAction::make('review')->table($a))
+        ->callAction(TestAction::make('nextRow'))
+        ->assertActionMounted(TestAction::make('review')->table($b))
+        ->callAction(TestAction::make('previousRow'))
+        ->assertActionMounted(TestAction::make('review')->table($a));
+});
+
+it('shows where the row is in the table in the heading, and disables previous on the first row and next on the last', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->mountAction(TestAction::make('review')->table(reviewRow($run, 0)))
+        ->assertMountedActionModalSee('Row 1 · 1 of 4')
+        ->assertActionDisabled(TestAction::make('previousRow'))
+        ->assertActionEnabled(TestAction::make('nextRow'));
+
+    reviewComponent($run)
+        ->mountAction(TestAction::make('review')->table(reviewRow($run, 3)))
+        ->assertMountedActionModalSee('Row 4 · 4 of 4')
+        ->assertActionEnabled(TestAction::make('previousRow'))
+        ->assertActionDisabled(TestAction::make('nextRow'));
+});
+
+it('follows the table\'s filter and sort, across pages', function () {
+    $run = stageReviewRun();
+    [$a, $b, $c] = [reviewRow($run, 0), reviewRow($run, 1), reviewRow($run, 2)];
+    $b->exclude();
+
+    reviewComponent($run)
+        ->filterTable('state', 'ready')
+        ->sortTable('position', 'desc')
+        ->set('tableRecordsPerPage', 1)
+        ->mountAction(TestAction::make('review')->table($c))
+        ->assertMountedActionModalSee('Row 3 · 1 of 2')
+        ->callAction(TestAction::make('nextRow'))
+        ->assertActionMounted(TestAction::make('review')->table($a));
+});
+
+it('keeps a typed comment as the row\'s draft when moving on', function () {
+    $run = stageReviewRun();
+    [$a, $b] = [reviewRow($run, 0), reviewRow($run, 1)];
+
+    reviewComponent($run)
+        ->mountAction(TestAction::make('review')->table($a))
+        ->fillForm(['comment' => 'Shorter please'])
+        ->callAction(TestAction::make('nextRow'))
+        ->assertActionMounted(TestAction::make('review')->table($b));
+
+    expect($a->refresh()->draft_comment)->toBe('Shorter please')
+        ->and($b->refresh()->draft_comment)->toBeNull();
+});
+
+it('moves on to the next row after excluding from the modal, and closes on the last row', function () {
+    $run = stageReviewRun();
+    [$a, $b, $d] = [reviewRow($run, 0), reviewRow($run, 1), reviewRow($run, 3)];
+
+    reviewComponent($run)
+        ->mountAction(TestAction::make('review')->table($a))
+        ->callAction(TestAction::make('excludeInModal'))
+        ->assertActionMounted(TestAction::make('review')->table($b))
+        ->assertActionVisible(TestAction::make('excludeInModal'))
+        ->assertActionHidden(TestAction::make('includeInModal'));
+
+    expect($a->refresh()->status)->toBe(StagedRecordStatus::Excluded);
+
+    reviewComponent($run)
+        ->mountAction(TestAction::make('review')->table($d))
+        ->callAction(TestAction::make('excludeInModal'))
+        ->assertSet('mountedActions', []);
+
+    expect($d->refresh()->status)->toBe(StagedRecordStatus::Excluded);
+});
+
+it('keeps its place when the excluded row leaves the filtered table', function () {
+    $run = stageReviewRun();
+    [$a, $b] = [reviewRow($run, 0), reviewRow($run, 1)];
+
+    reviewComponent($run)
+        ->filterTable('state', 'ready')
+        ->mountAction(TestAction::make('review')->table($a))
+        ->callAction(TestAction::make('excludeInModal'))
+        ->assertActionMounted(TestAction::make('review')->table($b));
+});
+
+it('shows the next row\'s own exclude / include action after moving on from an excluded row', function () {
+    $run = stageReviewRun();
+    [$a, $b] = [reviewRow($run, 0), reviewRow($run, 1)];
+    $a->exclude();
+
+    reviewComponent($run)
+        ->mountAction(TestAction::make('review')->table($a))
+        ->assertActionVisible(TestAction::make('includeInModal'))
+        ->assertActionHidden(TestAction::make('excludeInModal'))
+        ->callAction(TestAction::make('nextRow'))
+        ->assertActionMounted(TestAction::make('review')->table($b))
+        ->assertActionVisible(TestAction::make('excludeInModal'))
+        ->assertActionHidden(TestAction::make('includeInModal'));
+});
+
 // ── Bulk actions ─────────────────────────────────────────────────
 
 it('appends a bulk comment to each selected row\'s draft', function () {

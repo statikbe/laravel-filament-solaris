@@ -24,6 +24,10 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ## Unreleased
 
+### Changed
+
+- Review row modal: **Previous** / **Next** step through the rows in the table's order (filter, search, sort, across pages), with "Row N · i of n" in the heading; a typed comment is kept as the row's draft when moving on. Exclude / include in the modal move on to the next row instead of closing it.
+
 ### Fixed
 
 - A review (`->withPreview()`, `stageInline()`, `stageQueued()`) whose every row failed with an error — the AI provider refused every call, e.g. out of credits — is no longer staged as a table of failed rows with nothing to do: the run ends `Failed`, inline with the AI error notification (`stageInline()` throws a `BatchGenerationException`), on the queue with the "Preparing the review failed" notification and failure report. Rows the AI itself failed are still staged. New `SolarisBatchRun::stagedRunError()`.

@@ -126,6 +126,8 @@ return [
             'add_comment' => 'Ajouter le commentaire',
             'exclude' => 'Exclure',
             'include' => 'Inclure',
+            'previous' => 'Précédente',
+            'next' => 'Suivante',
             'clear_draft' => 'Effacer le brouillon de commentaire',
             'submit' => 'Envoyer la revue',
             'approve' => '{0,1} Approuver & écrire :count ligne|[2,*] Approuver & écrire :count lignes',
@@ -139,6 +141,7 @@ return [
         ],
         'row' => [
             'heading' => 'Ligne :position',
+            'heading_in_table' => 'Ligne :position · :index sur :total',
             'source' => 'Source',
             'proposed' => 'Proposition',
             'reason' => 'Raison',
