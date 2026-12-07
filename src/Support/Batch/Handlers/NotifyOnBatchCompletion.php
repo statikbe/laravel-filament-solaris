@@ -16,8 +16,8 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
  * Framework-default completion handler: a Filament notification summarising the
  * run. Inline (a live request) flashes a session toast; queued (worker, no
  * session) sends a database notification to the initiating user — and to the
- * user who approved a queued review, when that is someone else (spec 60) —
- * defensively falling back to a log line when no notifiable can be resolved.
+ * user who approved a queued review, when that is someone else (spec 60;
+ * without the failure-report links, which stay with the run's user) — defensively falling back to a log line when no notifiable can be resolved.
  */
 final class NotifyOnBatchCompletion implements BatchCompletionHandler
 {
@@ -40,7 +40,7 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
         }
     }
 
-    protected function buildNotification(BatchSummary $summary): Notification
+    protected function buildNotification(BatchSummary $summary, bool $withReport = true): Notification
     {
         if ($summary->status === BatchRunStatus::Failed) {
             // "X of Y not processed" — Y is succeeded+failed (total()); discarded
@@ -64,7 +64,7 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
                 ->success();
         }
 
-        if ($this->shouldAttachReport($summary)) {
+        if ($withReport && $this->shouldAttachReport($summary)) {
             $runId = (string) $summary->runId;
             $notification->actions([
                 Action::make('download_failures_csv')
@@ -100,14 +100,28 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
     {
         try {
             // The run's user, and the colleague who approved a queued review (spec 60).
-            $notifiables = $summary->run()?->getNotifiables() ?? [];
+            $run = $summary->run();
+            $notifiables = $run?->getNotifiables() ?? [];
 
-            if ($notifiables === []) {
+            if ($run === null || $notifiables === []) {
                 throw new \RuntimeException('no resolvable notifiable for run '.$summary->runId);
             }
 
+            $runUser = $run->getUser();
+            $colleagueNotification = null;
+
             foreach ($notifiables as $notifiable) {
-                $notification->sendToDatabase($notifiable);
+                if ($runUser !== null && $notifiable->is($runUser)) {
+                    $notification->sendToDatabase($notifiable);
+
+                    continue;
+                }
+
+                // A colleague who approved: same summary, but no failure-report
+                // links — the report carries raw error details meant for the
+                // run's user only (spec 60).
+                $colleagueNotification ??= $this->buildNotification($summary, withReport: false);
+                $colleagueNotification->sendToDatabase($notifiable);
             }
         } catch (\Throwable $e) {
             // Only the queued path relies on database delivery; inline still flashes.

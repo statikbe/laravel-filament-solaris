@@ -223,6 +223,39 @@ it('tells both the stager and a colleague who approved a queued review how the w
         ->and($stager->notifications()->count())->toBe($ownerless ? 0 : $stagerNotifications + 1);
 })->with(['owned run' => false, 'ownerless run' => true]);
 
+it('keeps the failure-report links for the stager, not the colleague who approved', function (bool $ownerless) {
+    $stager = qcStager();
+    $approver = NotifiableUser::create(['name' => 'Approver', 'email' => 'qc-approver@x.test', 'password' => 'x']);
+    RecordingStagedRunConfigurator::$reviewers = [(string) $stager->getKey(), (string) $approver->getKey()];
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => [['identifier' => '1', 'reason' => 'not a category']]]);
+
+    $run = AiGenerator::make()
+        ->prompt('Name the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->forUser($ownerless ? null : $stager)
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
+        ->resultsTo(Create::records())
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->stageQueued(Queued::make()->onCompletion([NotifyOnBatchCompletion::class]));
+
+    $stagerBefore = $stager->notifications()->pluck('id')->all();
+
+    qcApprove($run, $approver);
+
+    $actionNames = fn ($notification): array => array_column($notification->data['actions'] ?? [], 'name');
+
+    expect($run->fresh()->failed)->toBe(1)
+        ->and($actionNames($approver->notifications()->sole()))->not->toContain('download_failures_csv')
+        ->and($actionNames($approver->notifications()->sole()))->not->toContain('download_failures_xlsx');
+
+    if (! $ownerless) {
+        $stagerCompletion = $stager->notifications()->whereNotIn('id', $stagerBefore)->sole();
+        expect($actionNames($stagerCompletion))->toContain('download_failures_csv', 'download_failures_xlsx');
+    }
+})->with(['owned run' => false, 'ownerless run' => true]);
+
 it('tells the stager once when they approve their own queued review', function () {
     $user = qcStager();
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
