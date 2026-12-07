@@ -281,6 +281,72 @@ php artisan migrate
 
 The review's refine turns also store their conversation in laravel/ai's conversation tables (`php artisan vendor:publish --tag=ai-migrations`).
 
+A run still being staged on the queue (`Staging`) is never pruned by either window.
+
+## Review pages
+
+Two plugin pages review staged runs outside the action's overlay: a **Reviews** index of the runs you may review, and a **review page** per run. They are off by default; enable them per panel:
+
+```php
+$panel->plugin(
+    FilamentSolarisPlugin::make()
+        ->reviews()                                   // call it before the plugin is added to the panel
+        ->reviewsNavigationGroup('AI')
+        ->reviewsNavigationLabel('Checks')            // default: "Reviews" (translated)
+        ->reviewsNavigationIcon('heroicon-o-check')   // default: Heroicon::OutlinedClipboardDocumentCheck
+        ->reviewsNavigationSort(5)
+        ->reviewsNavigationVisible(fn () => auth()->user()->isEditor())
+);
+```
+
+- **Call `->reviews()` on the plugin before `$panel->plugin(...)` gets it** (as above, in one chain). Filament registers the plugin's pages, and builds the panel's routes from them, when the plugin is added.
+- `reviewsNavigationGroup()` (string, enum or closure), `reviewsNavigationLabel()` (string or closure), `reviewsNavigationIcon()` and `reviewsNavigationSort()` style the navigation item. `reviewsNavigationVisible(false)` (or a closure) hides only the navigation item: the pages stay reachable, for example from the "ready for review" notification.
+- The plugin's [visibility gate](#per-panel-configuration-plugin) (`->visible()` / `->disabled()`) also closes both pages. A guest gets a 403.
+- The routes are `filament.{panel}.pages.solaris-reviews` (index, `/solaris-reviews`) and `filament.{panel}.pages.solaris-reviews.review` (`/solaris-reviews/{run}`).
+
+**The Reviews index** lists, newest first, the runs you may review: runs being prepared on the queue ("Preparing…"), runs awaiting review ("Awaiting review") and approved runs still being written on the queue ("Writing…"), with the action, who started it, when, and the ready and failed rows. Each row opens the review page.
+
+- Candidates are your own runs plus runs whose meta names a configurator; each is then checked against the run's access policy and tenant (its configurator's `canReview()`, see [AiGenerator › Who may review](ai-generator.md#who-may-review-canreview)). Runs the page cannot rebuild (closures without a configurator, a blocker) are left out: they are reviewed in the action's overlay.
+- Each of the two candidate queries checks at most the 500 most recent runs per request (`Reviews::$candidateLimit`); when one is cut off, a note above the table says so. Every candidate decrypts its config and asks the configurator once per request.
+- The table polls (every 10 seconds) only while a listed run is preparing or writing.
+
+**The review page** shows the run by its state: preparing (polls every 5 seconds until the run is ready), the review itself (the same component as the overlay: comments, exclusions, refine, approve, discard), writing after a queued approve (polls, with the progress), completed (counts, problems, failure report), failed (read-only: the failure, the first problems and the CSV / XLSX failure report; nothing can be approved), and closed. A run the page cannot rebuild shows "Continue it from the action that started it". The page is bound to the run and to the user who opened it; access is checked on every request (403), a missing or never-staged run is a 404.
+
+Approve runs the way the run was staged: an inline-staged run is written inline, a queued-staged run on the queue. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
+
+### Ready notifications and their link
+
+```php
+'batch_tracking' => [
+    'review' => [
+        'notify' => true,  // tell the stager when a queued review is ready (or failed to prepare)
+    ],
+],
+```
+
+`batch_tracking.review.notify` (default `true`) switches the "ready for review" and "preparing failed" database notifications of queued staging. It is independent of `batch_tracking.completion.notify`, which keeps switching the completion notification of the approve.
+
+The ready notification links to the review page. The URL comes from `StagedRunReviewUrl`: by default the plugin's review page on a panel that has `->reviews()` (the current panel first, then the first one the run's user may access), worked out in the queue worker too. Register your own resolver to link elsewhere, from a service provider so it also runs in the worker:
+
+```php
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
+
+StagedRunReviewUrl::resolveUsing(fn (SolarisBatchRun $run): ?string => route('reviews.show', $run));
+```
+
+A resolver that returns `null` gives no link; one that throws is reported and gives no link. `resolveUsing(null)` removes your resolver and goes back to the plugin page. A run no panel can show (no panel with `->reviews()`, or a run the page cannot rebuild) gets no link.
+
+### Tenancy
+
+A run is bound to the Filament tenant it was staged in (stored with its encrypted config):
+
+- On a panel with tenancy, the index lists only the current tenant's runs, and the page, refine, approve and discard refuse a run of another tenant (404 on the page).
+- On a panel without tenancy, only runs staged without a tenant are reviewable.
+- A run staged by a command or a job has no Filament tenant, so it can only be reviewed on a panel without tenancy. There is no headless way to set a tenant yet.
+- The default notification link puts the run's own tenant in the URL, also from the worker. If you use your own resolver on tenant panels, it must build the tenant URL itself (the worker has no current tenant).
+
+The headless API (`refine()`, `commit()`, `discard()`) does not check the tenant.
+
 ## Per-Preset Provider Overrides
 
 Route specific preset types to different providers, models, and timeouts. Useful for sending cheap tasks (classification) to cheaper/faster models while using capable models for complex tasks (generation).
@@ -347,8 +413,9 @@ Available setters (every Tier-1/2 config key has one):
 - **Tone:** `defaultTone()`
 - **Preset overrides:** `presetProvider()` (single, repeatable) and `presetProviders()` (bulk merge)
 - **Visibility gate:** `visible(bool|Closure)` and `disabled()`
+- **Review pages:** `reviews()`, `reviewsNavigationGroup()`, `reviewsNavigationLabel()`, `reviewsNavigationIcon()`, `reviewsNavigationSort()`, `reviewsNavigationVisible()` (see [Review pages](#review-pages))
 
-**Visibility gate (`->visible(...)` / `->disabled()`).** Set a single panel-wide predicate; Solaris registers `->hidden(...)` on every Solaris action with the negated check, so it hard-AND's with whatever the consuming action sets via its own `->visible(...)`. Users can't accidentally show an action on a disabled panel.
+**Visibility gate (`->visible(...)` / `->disabled()`).** Set a single panel-wide predicate; Solaris registers `->hidden(...)` on every Solaris action with the negated check, so it hard-AND's with whatever the consuming action sets via its own `->visible(...)`. Users can't accidentally show an action on a disabled panel. The gate also closes the [review pages](#review-pages).
 
 **preset_providers merge semantics.** `presetProvider()` overrides one entry from `config/filament-solaris.php` at a time; entries you don't override stay live. `presetProviders([...])` merges with any prior `presetProvider()` calls on the same plugin.
 

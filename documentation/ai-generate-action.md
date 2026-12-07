@@ -416,7 +416,7 @@ What happens on `->queued()`:
 **Requirements & limits:**
 
 - Your queue must support **batching** — `->queued()` uses `Bus::batch`, which needs Laravel's `job_batches` table (`php artisan queue:batches-table` if it isn't already in your migrations) and a batch-capable queue connection. The package ships no migration for this; it's the standard Laravel batch requirement.
-- Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler (`->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)`) with `->sourceRecords()`; a custom `->outputSchema()` is fine with a class handler. A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws.
+- Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler (`->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)`) with `->sourceRecords()`; a custom `->outputSchema()` is fine with a class handler. A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws, unless the action has a [`->reviewUsing()` configurator](#configurators--reviewusing) that restores it on the worker. `->tools()` are dropped on the worker without a configurator, and restored by one.
 - Queued mode **always persists a run** (the run row is how per-chunk outcomes are aggregated across jobs), regardless of `->trackBatchRuns()`.
 - **Job retries:** each un-throttled `ProcessChunkJob` runs with `tries = 1`; a throttled one instead gets a retry window for its rate-limit releases (a real exception still fails it at once, see [throttle](ai-generator.md#queue-connection-and-throttle)). `createRecords` is **not** idempotent — a retried chunk would re-create rows — so job-level retries are off by default (retrying a failed AI call or handler *in place* is safe: see [Retries](#retries-retries-handlertries-handlerbackoff)). `updateRecords` (update-by-primary-key) is naturally retry-safe.
 - **Source serialization:** `updateRecords` rows travel as their primary key and are re-fetched fresh on the worker (so the write hits current DB state; a row deleted mid-run becomes a recorded failure). Array/`createRecords` rows travel as plain-array snapshots.
@@ -617,7 +617,7 @@ AiGenerateAction::make('importCompanies')
    - **Row:** click a row to see its input next to the generated values, the failure reason and the comment history. Add a comment there, or exclude / include the row.
    - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
 3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed.
-4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay, unless the write fails (the run is then `Failed` and keeps its staged rows).
+4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay, unless the write fails: the run is then `Failed` and keeps the rows it did not write (each chunk's rows are deleted once written).
 
 ### What a refine turn sends
 
@@ -640,16 +640,45 @@ The conversation is stored by laravel/ai under the signed-in user, so run larave
 
 ### Not supported in this version
 
-These throw an `InvalidArgumentException` when the action runs, before any AI call or run row:
-
-- `->withPreview()` with `->queued()` (a static flag at validation, a closure-gated one once it is resolved): rows are staged by an inline run.
-- `->withPreview()` on the single-call path (a custom `->outputSchema()` without `->sourceRecords()`): there are no rows to review. `->forModel()` generating from scratch is fine.
+`->withPreview()` on the single-call path (a custom `->outputSchema()` without `->sourceRecords()`) throws an `InvalidArgumentException` when the action runs, before any AI call or run row: there are no rows to review. `->forModel()` generating from scratch is fine.
 
 `->withPreview()` also needs an application key (`app.key`): the overlay is bound to its run with an HMAC, and without a key the action throws a `RuntimeException` before staging.
 
+### Queued previews
+
+With `->queued()` as well, the rows are staged on the queue, and the review happens on the plugin's [review page](configuration.md#review-pages) instead of the overlay:
+
+```php
+AiGenerateAction::make('importCompanies')
+    ->forModel(Company::class)
+    ->prompt(fn (array $rows) => 'Normalise each company row: legal name, VAT number, country.')
+    ->sourceRecords(fn (array $userInput) => parseCsv($userInput['csv']))
+    ->batchSize(20)
+    ->withPreview()
+    ->queued()                               // static, or a closure deciding per run
+    ->reviewUsing(CompanyImportReview::class) // restores the prompt closure and the tools; lets the team review
+    ->createRecords();
+```
+
+1. **Preparing.** Clicking the action dispatches the staging jobs (same queue, connection, throttle, retries, completion handlers, failure report and completion message as a plain `->queued()` run) and shows "Preparing your review in the background. You will be notified when it is ready." No overlay opens. On the `sync` queue the run is already staged when the action returns, so that message is skipped.
+2. **Ready.** The user gets a database notification, "Your review is ready: N rows to review." (with the failed count when there are failures), linking to the review page. A staging that fails sends "Preparing the review failed" with the failure report instead. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
+3. **Review** on the page, exactly as in the overlay: comments, exclusions, refine turns (always inline).
+4. **Approve** writes on the queue: the page shows "Approved. The rows are being written; you will be notified when it is done." and polls until the run is done; the usual completion notification follows. A queued-staged run resumed in the overlay (when no review page is available) is approved on the queue too, and the overlay closes with the same message.
+
+The queue and the review page rebuild the generator from the run, not from the action. A closure (`->prompt(fn ...)` over rows, `->handleUsing(fn ...)`, a closure sanitizer or write hook), `->tools()` or local attachments therefore need a [configurator](ai-generator.md#configurators-reviewusing): without `->reviewUsing()` such a queued preview throws an `InvalidArgumentException` naming the parts and pointing to `->reviewUsing()`. The check happens **when the action runs** (a closure-gated `->queued()` is only known then), still before any run row or AI call. A prompt closure over the rows is rendered in the request for the staging calls; the configurator's prompt is only used for refines. Some things cannot be rebuilt at all: see [What can't be rebuilt](ai-generator.md#what-cant-be-rebuilt).
+
+#### Configurators: `->reviewUsing()`
+
+`->reviewUsing(class-string<StagedRunConfigurator>)` passes the configurator to the generator of every run of the action: inline and queued staging, the overlay's refine and approve, plain `->queued()` runs and inline runs. It does two things (see [AiGenerator › Configurators](ai-generator.md#configurators-reviewusing)):
+
+- `configure()` restores the closures and tools on the queue and on the review page. On a plain `->queued()` action this also means `->tools()` reach the worker, and closure handlers, sanitizers and write hooks are accepted.
+- `canReview()` decides who may review the action's runs on the review page and the Reviews index (colleagues, a team). Without it only the user who staged the run may.
+
+An invalid class throws an `InvalidArgumentException` where `->reviewUsing()` is called.
+
 ### Who can review
 
-- Only the user who staged the run can review it, refine it, approve it or discard it. Another signed-in user is refused ("This review belongs to another user.").
+- Without a configurator, only the user who staged the run can review it, refine it, approve it or discard it. Another signed-in user is refused ("This review belongs to another user."). With a `->reviewUsing()` configurator its `canReview()` decides on the review page; the overlay and the unfinished-reviews step stay the stager's own (see below), so colleagues review from the [Reviews index](configuration.md#review-pages).
 - A guest cannot review: without a signed-in user the action throws a `RuntimeException` before staging, so no run is staged that nobody could open.
 - The overlay is bound to the run, the action, the page class, the user that staged it and the record it belongs to: for a record action (a per-row table action, an action on a record page) the record it was clicked on, and on a relation manager the owner record (a header action under owner A is not owner B's). A request for another run, or from another action, page, record or owner, is ignored.
 
@@ -665,9 +694,9 @@ When the run is no longer in review (approved or discarded in another tab, say),
 
 ### Resuming an unfinished review
 
-When you click the action and you have `Staged` runs of **this action on this page**, a step comes first, before the action's form (or, for an action without a form, before anything is staged). It lists your unfinished reviews, newest first: when each was started and its rows (total, ready, failed). Five are shown; if there are more, a line says how many.
+When you click the action and you have unfinished runs of **this action on this page**, a step comes first, before the action's form (or, for an action without a form, before anything is staged). It lists your unfinished reviews, newest first: when each was started and its rows (total, ready, failed). Five are shown; if there are more, a line says how many. Runs still being prepared on the queue (`Staging`) and approved runs still being written show a "Preparing…" or "Writing…" badge instead of the buttons. Only runs you may review are listed (a run whose configurator refuses you, or from another tenant, is not).
 
-- **Resume** opens the review overlay on that run, as it was left: rows, draft comments and comment history. The next Submit review continues the same laravel/ai conversation, so the AI still has the earlier turns. Resuming makes no AI call. If the action was changed since in a way that rules out a review (now `->queued()`, say), Resume throws like staging would.
+- **Resume** opens that run as it was left: rows, draft comments and comment history. When a panel has the [review page](configuration.md#review-pages) and the page can rebuild the run (its config is stored, it has no blocker, and any closures have a configurator), Resume goes to the review page, for inline-staged runs too. Otherwise it opens the review overlay, also for a queued-staged run; its approve then still writes on the queue. The next Submit review continues the same laravel/ai conversation, so the AI still has the earlier turns. Resuming makes no AI call. If the action was changed since in a way that rules out a review (the single-call path, say), Resume throws like staging would.
 - **Discard** discards that run (after a confirmation) and keeps the list open.
 - **Start a new run anyway** goes on as usual: the action's form, or staging straight away when the action has no form. The unfinished runs stay as they are.
 

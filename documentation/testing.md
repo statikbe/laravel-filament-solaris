@@ -251,6 +251,46 @@ it('refines a commented row before writing', function () {
 - Through the action, the overlay's buttons reach the action through a browser event. In a Livewire test, call the review component's actions on `Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])` for row edits, and call the mounted overlay on the page for refine, approve and discard: `->callMountedAction(['reviewRunId' => $run->id, 'reviewOperation' => 'refine', 'reviewMessage' => 'Be brief.'])` (or `'commit'` / `'discard'`).
 - When the signed-in user already has a `Staged` run of the action on the page, mounting the action shows the unfinished reviews step (`AiGenerateAction::RESUME_ACTION`) first, so `->callAction()` would press "Start a new run anyway" instead of submitting your form. Mount the action, then `->callMountedAction()` to get past the step, or `->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id])` to resume a run. The overlay's close confirmation is `AiGenerateAction::CLOSE_REVIEW_ACTION` (`->callMountedAction()` keeps the review for later; `->call('mountAction', AiGenerateAction::DISCARD_ON_CLOSE_ACTION)` discards it).
 
+### Queued reviews
+
+Run queued staging and the queued approve on the `sync` queue: the staging jobs, the finalizer and the commit jobs then run inside the call, so a test can stage, review and approve in one go. The fakes answer the workers' calls as they answer inline ones: `AiGenerateAction::fake()` / `fakeEach()` for a `->withPreview()->queued()` action (the jobs carry the action's class), `AiGenerator::fake()` / `fakeEach()` for `stageQueued()`.
+
+```php
+use Livewire\Livewire;
+use Statikbe\FilamentSolaris\Filament\Pages\ReviewRun;
+use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
+
+beforeEach(function () {
+    config()->set('queue.default', 'sync');
+    config()->set('queue.batching.database', config('database.default'));  // needs Laravel's job_batches table
+});
+
+it('stages an import on the queue and approves it on the review page', function () {
+    $this->actingAs($user = User::factory()->create());
+
+    AiGenerateAction::fakeEach([['records' => [['_index' => 0, 'name' => 'Acme']], 'failed' => []]]);
+
+    Livewire::test(ImportCompanies::class)->callAction('importCompanies');
+
+    $run = SolarisBatchRun::sole();
+    expect($run->status)->toBe(BatchRunStatus::Staged)
+        ->and($user->notifications)->toHaveCount(1);  // "Your review is ready"
+
+    Livewire::test(ReviewRun::class, ['run' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'commit', message: null)
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'commit', ok: true);
+
+    expect(Company::count())->toBe(1)
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Completed);
+});
+```
+
+- **The review page** is a plugin page: the test's panel needs `FilamentSolarisPlugin::make()->reviews()`, and it must be the current panel (`Filament::setCurrentPanel(...)`). Refine on the page with `operation: 'refine'` and a `message`, as in the overlay. A headless test can call `AiGenerator::fromStagedRun($run)->forUser($user)->commit($run, AiGenerator::stagedRunOptions($run))` instead.
+- **While preparing or writing.** To see a `Staging` run or a queued approve in progress, call `Bus::fake()` first: nothing runs, the run stays `Staging` (or `Processing`), and `Bus::assertBatched(fn ($batch) => $batch->jobs->first() instanceof CommitStagedChunkJob)` checks that the approve was dispatched.
+- **Configurators** are resolved from the container. Give a test configurator static state (what `configure()` adds, which user ids `canReview()` lets in) and reset it in `beforeEach()`, or bind a test double with `app()->bind(CompanyImportReview::class, ...)`. `assertPrompted()` on a worker's or a refine's prompt shows whether the restored tools arrived.
+- **The notification link** comes from `StagedRunReviewUrl`, which is static: reset it in `beforeEach()` with `StagedRunReviewUrl::resolveUsing(null)` when a test registers a resolver.
+- **On the `sync` queue a failing job rolls back** inside the batch's transaction: the run still ends `Failed`, but its problems and the failure notification are lost. Test those by running the job and `FinalizeRun` by hand, or on a database queue.
+
 ## AiGenerator (headless runs)
 
 Fake a generator that runs outside a Filament action with `AiGenerator::fake()`, `fakeEach()` or `fakeError()`. They take the same responses as the `AiGenerateAction` fakes and answer inline runs and runs on the `sync` queue:

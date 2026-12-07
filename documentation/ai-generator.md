@@ -155,7 +155,20 @@ $run = $generator->runQueued(
 Queued runs need a `Create` / `Update` destination or a `Handle` destination with a class handler, and a closure sanitizer cannot be
 serialised to the worker: use a `Sanitizer` class instead.
 
-> **Known limitation:** `tools()` are not carried to the worker. A queued run makes its AI calls without the generator's tools; run inline when the call needs them.
+**Tools and closures on the worker.** `tools()` cannot be serialised, so without help a queued run makes its AI calls without the generator's tools. Register a [configurator](#configurators-reviewusing) with `->reviewUsing()` and every job rebuilds the generator and calls its `configure()`, which restores the tools:
+
+```php
+$run = AiGenerator::make()
+    ->prompt('Enrich each company.')
+    ->forModel(Company::class)
+    ->tools([new LookupVat])
+    ->inputRows(Rows::from($companies)->perCall(20))
+    ->resultsTo(Update::records())
+    ->reviewUsing(CompanyEnrichment::class)   // configure() adds ->tools([new LookupVat])
+    ->runQueued();
+```
+
+With a configurator, `runQueued()` also accepts a closure sanitizer, a closure `afterWritten` / `afterChunkWritten` hook, a closure handler and a closure `retryWhen`: the configurator must restore each one, and a job whose rebuilt generator misses one fails before its AI call (see [What the restore check checks](#what-the-restore-check-checks)). A closure `completionMessage()` is still rejected. The prompts, rows and files are still prepared in the request and travel in the jobs; only the generator's tools, sanitizers and destination come from the rebuild. Without a configurator nothing changes: tools are dropped and closures are rejected.
 
 ### Queue, connection and throttle
 
@@ -520,7 +533,7 @@ class ProposalsReadyMessage implements CompletionMessage
 
 ### Mistakes that throw
 
-All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler, closure `retryWhen`, closure `completionMessage()`), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
+All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler or closure `retryWhen` without a configurator; a closure `completionMessage()` always), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
 `Rows::generate()` below 1 and the `Handle::using()` / `Handle::bulk()` class validation, at the setter or construction itself):
 
 - `resultsTo()` or `inputRows()` called twice: a run has one destination and one set of rows.
@@ -532,14 +545,16 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `runInline(Inline::make())` on a single call (no `resultsTo()`).
 - `runQueued()` without a `Create` / `Update` / `Handle` destination.
 - `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
-- `completionMessage()` with a class that does not implement `CompletionMessage`; `runQueued()` with a closure `completionMessage()` (a `RuntimeException`).
-- `runQueued()` with a closure sanitizer, closure write hook, closure handler, closure `retryWhen` or closure `completionMessage()` (a `RuntimeException`, not an `InvalidArgumentException`).
+- `completionMessage()` with a class that does not implement `CompletionMessage`; `runQueued()` with a closure `completionMessage()` (a `RuntimeException`, with or without a configurator).
+- `runQueued()` without a `->reviewUsing()` configurator and with a closure sanitizer, closure write hook, closure handler or closure `retryWhen` (a `RuntimeException`, not an `InvalidArgumentException`).
+- `reviewUsing()` with a class that does not implement `StagedRunConfigurator`.
+- `stageQueued()`, and `runQueued()` with a configurator, when the generator's config cannot be stored (see [What can't be rebuilt](#what-cant-be-rebuilt)).
 - `perCall()` or `Rows::generate()` below 1.
 - `onePerCall()` after an explicit `perCall()`.
 
 ## Review before writing
 
-A batch run can be staged instead of written: the rows are generated as usual but stored for review, the AI revises the rows a reviewer commented on, and only an approve writes them. This is the engine behind [`AiGenerateAction::withPreview()`](ai-generate-action.md#review-before-writing); the four calls below work without Filament too.
+A batch run can be staged instead of written: the rows are generated as usual but stored for review, the AI revises the rows a reviewer commented on, and only an approve writes them. This is the engine behind [`AiGenerateAction::withPreview()`](ai-generate-action.md#review-before-writing); the calls below work without Filament too. Runs can also be staged on the queue, reviewed on the plugin's review page, and shared with colleagues through a [configurator](#configurators-reviewusing).
 
 ```php
 $generator = fn () => AiGenerator::make()
@@ -565,35 +580,43 @@ $summary = $generator()->commit($run, $options);                 // BatchSummary
 |---|---|
 | `stageInline(?Inline $options = null): SolarisBatchRun` | Runs like `runInline()` (the same rows, chunks, prompts, retries, sanitizers, one call per row, from scratch) but writes nothing. Every generated row, and every failed one with its reason, becomes a `SolarisStagedRecord`. The run is always tracked, whatever `Inline::track()` says, and ends `Staged`. No completion handler, notification or collected result runs yet. Needs `resultsTo()`: a single call has no rows to review. If staging throws, the run is marked `Failed` and the exception is rethrown. |
 | `refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): SolarisBatchRun` | One review turn. It sends the general message and every non-excluded row with a draft comment, in chunks of the staging call size, through the run's laravel/ai conversation. Each row goes in a `## Records` block as `_row`, `_input`, its current values, `_reason` (failed rows only) and `_comment`. Returned rows are sanitized, merged over their values and become ready; rows in `failed` get the AI's reason; each comment moves to the row's history. `$options` brings the AI-call retries. A failing AI call throws; chunks already applied stay applied and the rest keep their drafts. |
-| `commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary` | Writes every ready, non-excluded row through the destination, inline: write hooks, handler retries, collected results, problems, completion message, completion handlers and notification, as on a normal run. Still-failed rows are failures; excluded rows are skipped. No AI call is made, and the staged values are written as stored. The staged rows are deleted and the run ends `Completed` (`Failed` if the commit throws). `$options` brings the completion handlers, failure report and completion message; without it the handlers stored at staging apply. |
+| `stageQueued(?Queued $options = null): SolarisBatchRun` | Stages on the queue: see [Queued staging and approve](#queued-staging-and-approve). |
+| `commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary\|SolarisBatchRun` | Writes every ready, non-excluded row through the destination: write hooks, handler retries, collected results, problems, completion message, completion handlers and notification, as on a normal run. Still-failed rows are failures; excluded rows are skipped. No AI call is made, and the staged values are written as stored. A run staged inline is written inline and `commit()` returns a `BatchSummary`; a run staged with `stageQueued()` is written on the queue and `commit()` returns the run (see below). The staged rows are deleted chunk by chunk as they are written, and the run ends `Completed`; if the commit throws it ends `Failed` and keeps only the rows it did not write. `$options` brings the completion handlers, failure report and completion message; without it the handlers stored at staging apply. |
 | `discard(SolarisBatchRun $run): void` | Writes nothing, deletes the staged rows, and ends the run `Discarded` with `finished_at` set. |
 
-**Pass the same `Inline` to all four calls, and call each on a generator configured like the one that staged the run** (prompt, schema, destination, sanitizers, provider, tools, per-call size). Nothing is kept in memory between the calls; each rebuilds what it needs from the generator and the run. The completion message is not stored on the run, so it only applies when `commit()` gets it. `refine()` and `commit()` do not use the source rows themselves, only their per-call size, context columns and per-row file resolver, so `Rows::from([])->perCall(20)` is enough there.
+**Pass the same `Inline` to the inline calls, and call each on a generator configured like the one that staged the run** (prompt, schema, destination, sanitizers, provider, tools, per-call size). Nothing is kept in memory between the calls; each rebuilds what it needs from the generator and the run. A closure completion message is not stored on the run, so it only applies when `commit()` gets it (a class one is also stored, for `stagedRunOptions()`). `refine()` and `commit()` do not use the source rows themselves, only their per-call size, context columns and per-row file resolver, so `Rows::from([])->perCall(20)` is enough there. Without the original code at hand (a review page, a queue worker), rebuild the generator from the run instead: [`AiGenerator::fromStagedRun($run)`](#rebuilding-from-the-run-fromstagedrun) with [`AiGenerator::stagedRunOptions($run)`](#rebuilding-from-the-run-fromstagedrun).
+
+> **Breaking (since spec 59):** `commit()` returns `BatchSummary|SolarisBatchRun`. Code that reads `->succeeded` on its result must check the type: a queued-staged run returns the `SolarisBatchRun`.
 
 ### Ownership
 
-- `refine()`, `commit()` and `discard()` first call `$run->ensureActingUser()` with `->forUser()`'s user, or else the signed-in user. A run staged for a user can only be acted on as that user; anyone else gets `StagedRunException::notOwner()`. A headless caller acts for the owner with `->forUser($owner)`.
-- A run staged without a user (headless, nobody signed in, no `forUser()`) has no owner: anyone can refine, commit or discard it through this API, and its refine turns are stateless (no conversation is stored). The review UI refuses such a run.
-- The refine conversation is a laravel/ai conversation with the run's user as participant; its id is stored on the run (`conversation_id`). Run laravel/ai's conversation migrations.
+- `refine()`, `commit()` and `discard()` first call `$run->ensureActingUser()` with `->forUser()`'s user, or else the signed-in user. It applies the run's access policy, `SolarisBatchRun::canReview($user)`:
+  - **Without a configurator**, a run staged for a user can only be acted on as that user; anyone else gets `StagedRunException::notOwner()`. A headless caller acts for the owner with `->forUser($owner)`.
+  - **With a [configurator](#configurators-reviewusing)**, its `canReview()` decides entirely; the stager is not let in automatically, so a typical implementation includes them. See [Who may review](#who-may-review-canreview).
+- A run staged without a user (headless, nobody signed in, no `forUser()`) has no owner: without a configurator anyone can refine, commit or discard it through this API, and the review UI refuses it. With a configurator a headless call without a user may act on it, and a signed-in user is asked through `canReview()`, in the UI too.
+- The refine conversation is a laravel/ai conversation; its id is stored on the run (`conversation_id`). Its participant is the acting user (`forUser()` or the signed-in user), so a colleague continues the run's single conversation with their turns attributed to them; whoever refines first starts it. A refine is stateless (no conversation is stored) only when nobody acts as a user. Run laravel/ai's conversation migrations.
 
 ### Exceptions
 
 `Statikbe\FilamentSolaris\Exceptions\StagedRunException` (a `RuntimeException`) carries a translated message that can be shown to the user as is:
 
 - `notStaged($run)`: the run is not (or no longer) `Staged`. A second approve or discard (another tab, a double click) gets this too: the run is claimed with one conditional update, so its rows are never written twice. A refine whose run was approved or discarded while the AI answered gets it as well, and its answer is not applied.
-- `notOwner()`: the acting user is not the run's user.
-- `notReviewable()`: the review UI was asked to review a run without a user (`SolarisBatchRun::ensureReviewer()`).
+- `notOwner()`: the access policy refuses the acting user (not the run's user, or refused by the configurator's `canReview()`).
+- `notReviewable()`: the review UI was asked to review a run without a user and without a configurator (`SolarisBatchRun::ensureReviewer()`).
+- `otherTenant()`: the review UI was asked to review a run staged in another Filament tenant (or with a tenant on a panel without tenancy, or the other way round). Its message is the generic "no longer exists" text, so it reveals nothing about the run.
 - `nothingToRefine()`: `refine()` found no non-excluded row with a draft comment. A general message alone is refused.
 
 Configuration mistakes throw an `InvalidArgumentException` and leave the run as it was: `stageInline()` or `commit()` without `resultsTo()`, and `refine()` without `forModel()` or `->schema()`.
 
 ### Run and staged rows
 
-`BatchRunStatus` has two new cases: `Staged` (rows awaiting review; `finished_at` stays null) and `Discarded`. The run's `meta` holds:
+`BatchRunStatus` has three new cases: `Staging` (a queued staging still running), `Staged` (rows awaiting review; `finished_at` stays null) and `Discarded`. The run's `meta` holds:
 
 - `staging.columns`: the response schema's field names, in order. They are the review table's columns.
 - `staging.source_types`: the morph classes of the model source rows. A commit only re-fetches models of these types or of the generator's `forModel()` class.
 - `staging.turn`: the number of the last review turn.
+- `staging.mode`: `queued` for a run staged with `stageQueued()` (absent for inline staging); it decides how the run is approved. `staging.committing` is set while a queued approve is being written.
+- `review`: what the review page and the queue need to rebuild the generator: `config` (the generator's config, encrypted with the app key), plus plain hints `configurator`, `restore`, `blockers` and `tenant`. The hints only let the Reviews index pre-filter, so changing them can only narrow what is listed: every decision is taken on the encrypted copy, and a configurator or tenant hint that differs from it refuses everyone (see [Who may review](#who-may-review-canreview)).
 - `staged_total`: set on commit, the run's original row count. `total` then becomes the number of rows the commit wrote or failed (the non-excluded ones), so `succeeded + failed = total`.
 - `userInput`, `completionHandlers`: as on any tracked run; refine and commit fall back to them when the generator has none.
 
@@ -612,7 +635,7 @@ Configuration mistakes throw an `InvalidArgumentException` and leave the run as 
 | `comments` | the history: `text`, `sent_at`, `turn`, `outcome` (`updated` / `failed` / `no_response`), `changed` fields, and `reason` for a failed outcome |
 | `changed_in_turn` | the last turn that changed the row; compare it with `meta.staging.turn` |
 
-The helpers are shared with the review UI: `addDraftComment(string $text)` (appends on a new line; blank text is ignored), `clearDraftComment()`, `hasDraftComment()`, `exclude()`, `include()` (back to `Failed` when the row has a reason, `Ready` otherwise), `isExcluded()` and `sourceIdentity()`. Each one saves the row and touches the run, so staged pruning measures the last activity. A query-builder mass update does not touch the run: call `$run->touch()` after one.
+The helpers are shared with the review UI: `addDraftComment(string $text)` (appends on a new line; blank text is ignored), `clearDraftComment()`, `hasDraftComment()`, `exclude()`, `include()` (back to `Failed` when the row has a reason, `Ready` otherwise), `isExcluded()` and `sourceIdentity()`. Each one saves the row and touches the run, so staged pruning measures the last activity. A query-builder mass update does not touch the run: call `$run->touch()` after one. `exclude()` and `include()` only change a row while its run is `Staged`, checked in the same `UPDATE` (`SolarisStagedRecord::whereRunStaged($query)`): once an approve has claimed the run they leave the row as it is and refresh it, so the rows an approve writes cannot change under it. Wrap your own mass updates in the same helper.
 
 On commit:
 
@@ -620,10 +643,142 @@ On commit:
 - Rows go in chunks of the staging call size over the non-excluded rows, so the chunks a `Handle::bulk()` handler gets shift when rows are excluded. Each row keeps its staged `position` as its run-wide index.
 - A `Handle` handler over array rows does not see their `_model` / `_key` keys (a live run still passes them).
 - A one-call-per-row `Handle` run resolves its per-row files again.
+- Each chunk's staged rows are deleted once that chunk is written and recorded. A commit that throws midway ends `Failed` and keeps exactly the rows it did not write (the chunk that threw, later chunks and excluded rows), so you can see what is left; the written rows show in the run's counts, problems and collected results, not in the staging table.
+
+### Queued staging and approve
+
+`stageQueued()` stages a big run on the queue instead of in the request:
+
+```php
+use Statikbe\FilamentSolaris\Generation\Queued;
+
+$run = AiGenerator::make()
+    ->prompt('Normalise each company row.')
+    ->forModel(Company::class)
+    ->inputRows(Rows::from($rows)->perCall(20))
+    ->resultsTo(Create::records())
+    ->forUser($user)
+    ->stageQueued(Queued::on('imports')->retries(2)->onCompletion([NotifyTheTeam::class]));
+
+// $run->status === BatchRunStatus::Staging
+```
+
+- **Staging.** The same jobs as [`runQueued()`](#run-queued) (chunks, one job per row, from scratch; queue, connection, throttle and AI-call retries), but every job rebuilds the generator from the run with [`fromStagedRun()`](#rebuilding-from-the-run-fromstagedrun) and stages its rows instead of writing them, at run-wide positions. The prompts are rendered in the request, as for `runQueued()`.
+- **Ready.** When the last job is done the run is `Staged`, and the user who staged it gets a "Your review is ready: N rows to review (, M failed)" database notification with a link to the [review page](configuration.md#review-pages) (see `StagedRunReviewUrl` there). No completion handler runs and no `SolarisBatchCompleted` event is fired yet: they wait for the approve.
+- **Failed.** A job that fails, or a cancelled batch, ends the run `Failed` with the "Preparing the review failed" notification and, unless the failure report is off, the CSV / XLSX failure report; the rows the AI failed on are copied into its problems. `SolarisBatchCompleted` is fired with `Failed`.
+- **Notifications** go only to the run's user (a run without one logs a warning) and follow `batch_tracking.review.notify` (default `true`), independent of `completion.notify`. See [Configuration › Review pages](configuration.md#review-pages).
+- **Rejected before any run row, dispatch or AI call** with an `InvalidArgumentException`: no `resultsTo()`, an invalid run (as for `runQueued()`), a generator that [cannot be rebuilt](#what-cant-be-rebuilt) from its stored config (a closure, tools or local files without a configurator, or a blocker), and a config that cannot be stored.
+
+**Approve runs the way the run was staged.** `commit()` on a queued-staged run writes on the queue and returns the run:
+
+```php
+$result = AiGenerator::fromStagedRun($run)->forUser($reviewer)->commit($run, AiGenerator::stagedRunOptions($run));
+
+$result instanceof SolarisBatchRun;  // Processing (already finished on the sync queue)
+```
+
+1. **Before the claim** a closure completion message is refused, and the generator is rebuilt once from the run as the workers will: a configurator that throws, a failed [restore check](#what-the-restore-check-checks) or a changed config leaves the run `Staged` with nothing dispatched.
+2. The run is claimed (`Staged` → `Processing`, `meta.staging.committing`), the non-excluded rows are fixed, and `CommitStagedChunkJob`s write them through the real destination in chunks of the staging call size (at most 100 rows per job), on the queue and connection the run was staged with, followed by the usual `FinalizeRun`. The same rules as an inline approve apply: claim once, source-type allow-list, model re-fetch, no second sanitize pass, staged position as the row's index.
+3. Each job rebuilds the generator with `fromStagedRun()` (so the configurator restores handlers, hooks and tools), writes its rows, records counts, problems and collected results, and deletes the staged rows of every chunk it wrote. A job that throws records its unwritten rows as `job failed: …`.
+4. `FinalizeRun` completes the run as for any queued run: status, `SolarisBatchCompleted`, collected results, completion message and completion handlers (the usual notification and failure report). On `Completed` the excluded rows are deleted; on `Failed` the unwritten rows stay staged.
+
+`CommitStagedChunkJob` runs once (`tries = 1`) with a 60-second timeout (`CommitStagedChunkJob::TIMEOUT_SECONDS`); keep the connection's `retry_after` above it (90 by default), or a duplicate could write the same rows. A very slow handler with long retry backoff can exceed the timeout: the job then fails and its rows stay staged. A worker killed hard (out of memory, SIGKILL) leaves its rows uncounted; the run still ends `Failed`. Refine is always inline, also for a queued-staged run.
+
+### Configurators: `reviewUsing()`
+
+The review page and the queue have no access to the code that built the generator. They rebuild it from a config stored on the run at staging (encrypted with the app key): the resolved prompt, the schema, the destination with class handlers and hooks, class sanitizers, provider, model, timeout, generation options, run-level files and the rows mode. Everything that does not serialise (closures, tools) is restored by a configurator you register with `->reviewUsing()`:
+
+```php
+use Illuminate\Contracts\Auth\Authenticatable;
+use Statikbe\FilamentSolaris\Contracts\StagedRunConfigurator;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
+
+class CompanyImportReview implements StagedRunConfigurator
+{
+    public function configure(AiGenerator $generator, SolarisBatchRun $run): AiGenerator
+    {
+        return $generator
+            ->tools([new LookupVat])
+            ->sanitizeField('notes', fn (string $value): string => strip_tags($value))
+            // The destination had a closure hook, so the stored config left it out: set it whole.
+            ->resultsTo(Create::records()->afterWritten(fn (WrittenRecord $record) => CompanyImported::dispatch($record->model)));
+    }
+
+    public function canReview(Authenticatable $user, SolarisBatchRun $run): bool
+    {
+        return (string) $user->getAuthIdentifier() === $run->user_id   // the stager
+            || $user->can('review-company-imports');                    // and the import team
+    }
+}
+
+AiGenerator::make()
+    // ... the same generator as above, with its closures and tools ...
+    ->reviewUsing(CompanyImportReview::class)
+    ->stageQueued();
+```
+
+- `configure()` gets the rebuilt generator and returns it (or the same generator, configured further). It must restore every closure and the tools the original had: a closure prompt over the rows, closure sanitizers, a closure handler or `retryWhen`, closure write hooks, tools and local attachments. When the destination held a closure (a closure handler, `retryWhen` or write hook), the stored config leaves the whole destination out, and `configure()` sets it again with `->resultsTo()`. It runs on every rebuild: each queue job, each review page request that acts on the run, and the probe before a queued approve. The configurator is resolved from the container.
+- `canReview()` decides who may review the run (see the next section). A typical implementation includes the stager.
+- `reviewUsing()` throws an `InvalidArgumentException` for a class that does not implement `StagedRunConfigurator`. The configurator is stored inside the encrypted config (with a plain hint for the Reviews index), so it cannot be swapped on the run.
+- The same configurator restores the tools and closures of a plain [`runQueued()`](#run-queued) run.
+
+#### Who may review: `canReview()`
+
+- **With a configurator** its `canReview($user, $run)` decides, everywhere the review is reachable: the Reviews index, the review page, refine, approve and discard, including the headless calls. The stager is not let in automatically.
+- **Without one** only the user who staged the run may (spec 59's rule).
+- `canReview()` runs on every request: each Livewire request of the review page, and each render (and poll) of the Reviews index for every candidate run. It is not cached, so the answer is never stale; keep it cheap.
+- Runs without a user (staged by a command or a job) reach `canReview()` as well, with `$run->user_id === null`: with a configurator they are reviewable in the UI by whoever it allows (a headless queued import reviewed by a team). Without a configurator the UI refuses them.
+- It **fails closed**: when the run's meta names a configurator but the encrypted config is missing, cannot be decrypted, was stored for another run, or names a different configurator, everyone is refused, the stager included. Only a run whose meta names no configurator falls back to stager-only when its config cannot be read.
+- The review UI also checks the Filament tenant: see [Configuration › Tenancy](configuration.md#tenancy).
+
+#### Rebuilding from the run: `fromStagedRun()`
+
+```php
+$generator = AiGenerator::fromStagedRun($run);   // the config, then the configurator's configure()
+$options = AiGenerator::stagedRunOptions($run);  // retries, completion handlers, failure report, completion message class
+
+$generator->forUser($reviewer)->refine($run, 'Use the legal names.', $options);
+```
+
+- Call it on the base `AiGenerator`, not on a [reusable subclass](#reusable-generators) whose `setUp()` sets the destination or rows: the rebuild sets them too, and a second `resultsTo()` / `inputRows()` throws. The configurator must return an instance of the class it was called on.
+- `stagedRunOptions()` rebuilds the `Inline` options of the run: AI-call retries and backoff, completion handlers, the failure report switch and a class completion message.
+- Not restored: the acting user (call `->forUser()` headless; otherwise the signed-in user acts) and the Livewire component.
+- **Frozen at staging:** a string prompt is stored as is, a View is stored rendered, and a from-scratch closure prompt is called at staging (more than once: to check, to store and to send) and stored as text. Refines use that text, even when the view or the closure has changed since. The provider and model are stored resolved (config defaults filled in), so an `AiCallDescriptor` shows the actual provider instead of `null`.
+- It throws an `InvalidArgumentException` when the run has no stored config, its config cannot be decrypted or belongs to another run, the meta's configurator differs from the stored one, the run needs a configurator it has not got, a blocker makes it impossible, or the configurator does not restore the destination; an `UnexpectedValueException` when the stored value is not a staging config or `configure()` returns another class. The rebuild is then checked:
+
+#### What the restore check checks
+
+After `configure()` every rebuild (review page, staging worker, approve probe and jobs, plain queued jobs) checks that the generator has back what the original had and the config could not carry. If not, it throws (`…::configure() did not restore … on run X; refusing to rebuild it without them`): a queue job then fails before its AI call or write, its rows are recorded as failed, and nothing is written; the review page refuses to act.
+
+| Original had | Rebuilt generator must have |
+|---|---|
+| a closure sanitizer (default, or per field) | a sanitizer for that field (or a default one) again |
+| a closure handler | a `Handle` destination |
+| a closure `retryWhen` / `afterWritten` / `afterChunkWritten` | a `retryWhen` / `afterWritten` / `afterChunkWritten` again |
+| tools | a non-empty tools list |
+| a closure prompt over the rows (not on plain queued runs: their prompts are rendered at dispatch) | a non-empty prompt |
+| local attachments (not on plain queued runs) | some attachments |
+
+It also refuses a configurator that changes the destination type: Create, Update, a per-row `Handle::using()` and a per-chunk `Handle::bulk()` must stay what the run was started with.
+
+The check confirms **presence, not equivalence**. A configurator that restores a weaker sanitizer, or an empty one (`->sanitize([])`), passes; any attachment satisfies the attachments part. Restoring the same sanitizers is your responsibility.
+
+#### What can't be rebuilt
+
+These block a rebuild even with a configurator, so `stageQueued()` rejects them up front, and an inline-staged run that has one can only be reviewed in the action's overlay (the review page shows "Continue it from the action that started it"):
+
+- a closure `completionMessage()`: use a class implementing `CompletionMessage`;
+- per-row attachments on a `Handle` destination (`Rows::from()->onePerCall()->attachments(fn ...)` with `Handle`): the configurator cannot replace the rows;
+- a config that cannot be stored: a sanitizer or schema object that does not serialise, or no application key.
+
+**Rotating the app key.** The stored config is encrypted with `APP_KEY`. When you rotate it, keep the old key in `APP_PREVIOUS_KEYS` until the open reviews and queued runs are finished: a config that can no longer be decrypted makes the run unreviewable (refused to everyone when it has a configurator, stager-only otherwise, and not rebuildable either way), and the queue jobs that rebuild from it (staging, a queued approve, a queued run with a configurator) fail.
 
 ### Hosting the review component yourself
 
-The review UI is a Livewire component, `Statikbe\FilamentSolaris\Livewire\ReviewStagedRun`, registered as `filament-solaris.review-staged-run`. `AiGenerateAction::withPreview()` shows it in an overlay; you can also put it on your own Livewire page, for example for a run you staged headlessly:
+The review UI is a Livewire component, `Statikbe\FilamentSolaris\Livewire\ReviewStagedRun`, registered as `filament-solaris.review-staged-run`. `AiGenerateAction::withPreview()` shows it in an overlay, and the plugin's [review page](configuration.md#review-pages) hosts it for any run that can be [rebuilt from its config](#rebuilding-from-the-run-fromstagedrun). You can also put it on your own Livewire page, for example for a run you staged headlessly:
 
 ```blade
 @livewire('filament-solaris.review-staged-run', ['runId' => $runId], key('review-'.$runId))
@@ -662,8 +817,8 @@ class ReviewCompanies extends Component
 
 - Call `openStagedReview($runId)` when the review opens. By default the host only handles that run, and, when `stagedReviewActionName()` returns a name, only a run staged under that action name. Other requests are ignored silently. A host that reviews several runs overrides `hostsStagedReview($run)`.
 - `stagedReviewHandled($runId, $operation, $ok)` is a hook, for example to close your modal after an approve.
-- The trait resolves the operation with `ReviewOperation::tryFrom($operation)` (an unknown operation, or a run it does not host, is ignored silently) and calls `->handle($runId, fn (SolarisBatchRun $run) => …, $message, $options)`. `handle()` loads the run and checks the signed-in user with `ensureReviewer()` (the run's owner; a run without a user is refused) **before** your generator closure runs. It then performs the operation and shows a notification: the translated message for a `StagedRunException`, or a generic failure title for anything else (the exception is reported, and its message is shown only with `app.debug`). Call `handle()` directly to build your own host.
-- The component checks the owner itself on mount and on every later request (403 otherwise).
+- The trait resolves the operation with `ReviewOperation::tryFrom($operation)` (an unknown operation, or a run it does not host, is ignored silently) and calls `->handle($runId, fn (SolarisBatchRun $run) => …, $message, $options)`. `handle()` loads the run and checks the signed-in user with `ensureReviewer()` (the run's [access policy](#who-may-review-canreview) and tenant; a guest, and a run without a user and without a configurator, are refused) **before** your generator closure runs. A host that rebuilds from the run returns `AiGenerator::fromStagedRun($run)` from its generator closure and `AiGenerator::stagedRunOptions($run)` as its options. It then performs the operation and shows a notification: the translated message for a `StagedRunException`, or a generic failure title for anything else (the exception is reported, and its message is shown only with `app.debug`). Call `handle()` directly to build your own host.
+- The component checks `ensureReviewer()` itself on mount and on every later request (403 otherwise).
 
 ## Reusable generators
 
