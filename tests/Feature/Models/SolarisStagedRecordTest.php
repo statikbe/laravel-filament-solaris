@@ -216,6 +216,45 @@ it('adds is_error to a problems table created without it, idempotently, and leav
     expect(SolarisBatchProblem::query()->sole()->is_error)->toBeFalse();
 });
 
+it('backfills is_error for problems recorded before the flag, by their exception prefixes', function () {
+    $problems = FilamentSolaris::config()->getBatchProblemsTable();
+    Schema::table($problems, fn ($table) => $table->dropColumn('is_error'));
+
+    $run = SolarisBatchRun::start('x', null, null, 1, [], [], false, false, null);
+    $reasons = [
+        'job failed: boom',
+        'AI call error: provider at 10.0.0.7',
+        'AI response error: bad json',
+        'attachments error: /var/files/x.pdf',
+        'write error: SQLSTATE[23000]',
+        'staging error: x',
+        'handler error: x',
+        'chunk hook error: x',
+        'not a category',
+        'source record no longer exists: x 1',
+    ];
+    foreach ($reasons as $reason) {
+        DB::table($problems)->insert(['batch_run_id' => $run->id, 'type' => 'failure', 'reason' => $reason, 'created_at' => now(), 'updated_at' => now()]);
+    }
+    DB::table($problems)->insert(['batch_run_id' => $run->id, 'type' => 'hook_error', 'reason' => 'row hook error: x', 'created_at' => now(), 'updated_at' => now()]);
+
+    (include dirname(__DIR__, 3).'/database/migrations/add_is_error_to_solaris_batch_problems_table.php')->up();
+
+    expect(SolarisBatchProblem::query()->orderBy('id')->get()->mapWithKeys(fn ($p): array => [$p->reason => $p->is_error])->all())->toBe([
+        'job failed: boom' => true,
+        'AI call error: provider at 10.0.0.7' => true,
+        'AI response error: bad json' => true,
+        'attachments error: /var/files/x.pdf' => true,
+        'write error: SQLSTATE[23000]' => true,
+        'staging error: x' => true,
+        'handler error: x' => true,
+        'chunk hook error: x' => true,
+        'not a category' => false,
+        'source record no longer exists: x 1' => false,
+        'row hook error: x' => true,
+    ]);
+});
+
 it('adds conversation_id when upgrading a runs table created without it', function () {
     $runs = FilamentSolaris::config()->getBatchRunsTable();
     Schema::dropIfExists(FilamentSolaris::config()->getBatchStagedRecordsTable());
