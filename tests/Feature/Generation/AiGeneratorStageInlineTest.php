@@ -19,6 +19,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
+use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnBatchCompletion;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
@@ -347,6 +348,36 @@ it('marks the run failed when staging throws', function () {
         ->stageInline())->toThrow(Exception::class);
 
     expect(SolarisBatchRun::query()->sole()->status)->toBe(BatchRunStatus::Failed);
+});
+
+it('fails the run instead of staging it when every row failed with an error', function () {
+    EchoGeneratorFake::using(fn (array $rows): array => throw new RuntimeException('credit balance is too low'));
+
+    expect(fn () => AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Create::records())
+        ->stageInline())->toThrow(BatchGenerationException::class, 'credit balance is too low');
+
+    expect(SolarisBatchRun::query()->sole()->status)->toBe(BatchRunStatus::Failed);
+});
+
+it('still stages a run whose rows all failed on the AI\'s own judgement', function () {
+    EchoGeneratorFake::using(fn (array $rows): array => [
+        'records' => [],
+        'failed' => array_map(fn (array $row): array => ['identifier' => (string) $row['_index'], 'reason' => 'not a company'], $rows),
+    ]);
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']])->perCall(2))
+        ->resultsTo(Create::records())
+        ->stageInline();
+
+    expect(array_column(stagedRows($run), 'status'))->toBe(['failed', 'failed'])
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Staged);
 });
 
 it('rejects staging a single call', function () {

@@ -686,6 +686,13 @@ class AiGenerator
             throw $e;
         }
 
+        // Every row hit the same wall (credits, auth, provider down): nothing to review.
+        if (($error = $run->stagedRunError()) !== null) {
+            $run->markCompleted(BatchRunStatus::Failed);
+
+            throw new BatchGenerationException($error);
+        }
+
         $run->update([
             'status' => BatchRunStatus::Staged,
             'total' => $run->total ?? $run->stagedRecords()->count(),

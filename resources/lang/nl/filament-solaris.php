@@ -92,6 +92,9 @@ return [
         'bulk_comment_help' => 'Wordt op een nieuwe regel toegevoegd aan het conceptcommentaar van elke geselecteerde rij.',
         'message_field' => 'Bericht aan de AI',
         'message_placeholder' => 'Algemene richtlijn voor deze beurt (optioneel). Wordt samen met de rijen met commentaar verstuurd.',
+        'errors' => [
+            'heading' => '{1} :count rij is mislukt door een fout en wordt niet weggeschreven. Eerste fout:|[2,*] :count rijen zijn mislukt door een fout en worden niet weggeschreven. Eerste fout:',
+        ],
         'counts' => [
             'ready' => 'Klaar',
             'failed' => 'Mislukt',

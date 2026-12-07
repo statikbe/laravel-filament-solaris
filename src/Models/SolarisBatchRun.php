@@ -143,6 +143,71 @@ class SolarisBatchRun extends Model
         ];
     }
 
+    /**
+     * The first error of a run whose every staged row failed with an error — a
+     * provider, network or credit problem rather than a judgement on the rows,
+     * so there is nothing to review. Null when any row is ready, excluded or
+     * failed on the AI's own judgement, or when nothing was staged.
+     */
+    public function stagedRunError(): ?string
+    {
+        $firstError = $this->stagedErrorRecords()
+            ->orderBy('position')
+            ->orderBy('id')
+            ->value('reason');
+
+        if ($firstError === null) {
+            return null;
+        }
+
+        $hasOtherRow = $this->stagedRecords()
+            ->where(fn ($q) => $q->where('status', '!=', StagedRecordStatus::Failed)->orWhere('is_error', false))
+            ->exists();
+
+        return $hasOtherRow ? null : (string) $firstError;
+    }
+
+    /**
+     * How many staged rows failed with an error, and the first one's reason as
+     * the review shows it above the table: as recorded to the user who started
+     * the run (their failure report carries it too), as {@see SolarisStagedRecord::displayReason()}
+     * to anyone else. Null when no row failed with an error.
+     *
+     * @return array{count: int, reason: string}|null
+     */
+    public function stagedErrorSummary(?Authenticatable $viewer): ?array
+    {
+        $first = $this->stagedErrorRecords()
+            ->orderBy('position')
+            ->orderBy('id')
+            ->first();
+
+        if ($first === null) {
+            return null;
+        }
+
+        $isOwner = $this->user_id !== null
+            && $viewer !== null
+            && (string) $viewer->getAuthIdentifier() === $this->user_id;
+
+        return [
+            'count' => $this->stagedErrorRecords()->count(),
+            'reason' => (string) ($isOwner ? $first->reason : $first->displayReason()),
+        ];
+    }
+
+    /**
+     * Staged rows that failed with an error rather than on the AI's judgement.
+     *
+     * @return HasMany<SolarisStagedRecord, $this>
+     */
+    private function stagedErrorRecords(): HasMany
+    {
+        return $this->stagedRecords()
+            ->where('status', StagedRecordStatus::Failed)
+            ->where('is_error', true);
+    }
+
     /** @return HasMany<SolarisBatchProblem, $this> */
     public function failures(): HasMany
     {

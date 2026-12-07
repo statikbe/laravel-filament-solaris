@@ -150,6 +150,17 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         return $this->loadedCounts ??= $this->run()->stagedRowCounts();
     }
 
+    /**
+     * The rows that failed with an error, for the callout above the table.
+     *
+     * @return array{count: int, reason: string}|null
+     */
+    #[Unexposed]
+    public function errorSummary(): ?array
+    {
+        return $this->run()->stagedErrorSummary(auth()->user());
+    }
+
     /** @return list<string> */
     #[Unexposed]
     public function columns(): array

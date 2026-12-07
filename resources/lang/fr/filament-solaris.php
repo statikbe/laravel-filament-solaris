@@ -92,6 +92,9 @@ return [
         'bulk_comment_help' => 'Ajouté sur une nouvelle ligne au brouillon de commentaire de chaque ligne sélectionnée.',
         'message_field' => 'Message à l\'IA',
         'message_placeholder' => 'Consigne générale pour ce tour (facultatif). Elle est envoyée avec les lignes commentées.',
+        'errors' => [
+            'heading' => '{1} :count ligne a échoué à cause d\'une erreur et ne sera pas enregistrée. Première erreur :|[2,*] :count lignes ont échoué à cause d\'une erreur et ne seront pas enregistrées. Première erreur :',
+        ],
         'counts' => [
             'ready' => 'Prêtes',
             'failed' => 'En échec',

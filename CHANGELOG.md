@@ -24,6 +24,11 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ## Unreleased
 
+### Fixed
+
+- A review (`->withPreview()`, `stageInline()`, `stageQueued()`) whose every row failed with an error — the AI provider refused every call, e.g. out of credits — is no longer staged as a table of failed rows with nothing to do: the run ends `Failed`, inline with the AI error notification (`stageInline()` throws a `BatchGenerationException`), on the queue with the "Preparing the review failed" notification and failure report. Rows the AI itself failed are still staged. New `SolarisBatchRun::stagedRunError()`.
+- The review shows a callout above the table when rows failed with an error: their count and the first error, as recorded to the user who started the run and generically to other reviewers (unless `app.debug` is on). New `SolarisBatchRun::stagedErrorSummary()`.
+
 ### Added
 
 - Review configurators: `AiGenerator::reviewUsing()` / `AiGenerateAction::reviewUsing()` take a class implementing the new `StagedRunConfigurator` contract. Its `configure(AiGenerator, SolarisBatchRun)` restores what a run's stored config cannot carry (closure prompt over the rows, closure handlers, hooks, `retryWhen` and sanitizers, tools, local attachments) when the queue or the review page rebuilds the generator; its `canReview(Authenticatable, SolarisBatchRun)` decides who may review the run, including runs without a user. A rebuild that does not restore what the original had, or that changes the destination type, is refused. See [AiGenerator › Configurators](documentation/ai-generator.md#configurators-reviewusing) and [spec 60](specs/60-review-page-and-queued-staging.md).

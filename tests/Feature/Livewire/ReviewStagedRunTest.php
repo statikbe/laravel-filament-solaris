@@ -13,10 +13,13 @@ use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewHostComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
@@ -88,6 +91,31 @@ function stageReviewRun(): SolarisBatchRun
     ]);
 
     $run = ReviewHostComponent::generator()->stageInline();
+
+    AiGeneratorFake::reset();
+
+    return $run;
+}
+
+/**
+ * Stage two rows (as user 1): the call for A fails with an error that names a
+ * host, B is ready. A run whose every row errored is not staged at all.
+ */
+function stageRunWithAnError(): SolarisBatchRun
+{
+    signInReviewer();
+
+    EchoGeneratorFake::using(fn (array $rows): array => $rows[0]['name'] === 'a'
+        ? throw new RuntimeException('provider at 10.0.0.7 refused')
+        : ['records' => [['_index' => 0, 'name' => 'Bolt', 'description' => 'Screws']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->prompt('Describe the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name', 'description'])
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']])->perCall(1))
+        ->resultsTo(Create::records())
+        ->stageInline();
 
     AiGeneratorFake::reset();
 
@@ -202,11 +230,7 @@ it('opens a row on click, showing source, proposed values, reason and history', 
 
 it('flags the rows of a failed AI call as errors and shows them generically in the tooltip and the row modal, raw only in debug mode', function (bool $debug) {
     config()->set('app.debug', $debug);
-    signInReviewer();
-    AiGenerator::fakeError('provider at 10.0.0.7 refused');
-
-    $run = ReviewHostComponent::generator()->stageInline();
-    AiGeneratorFake::reset();
+    $run = stageRunWithAnError();
 
     $row = reviewRow($run, 0);
     $generic = (string) filament_solaris_trans('reviews.page.problem_error');
@@ -225,6 +249,32 @@ it('flags the rows of a failed AI call as errors and shows them generically in t
         ? $component->assertMountedActionModalSee('10.0.0.7')
         : $component->assertMountedActionModalSee($generic)->assertMountedActionModalDontSee('10.0.0.7');
 })->with(['production' => [false], 'debug' => [true]]);
+
+it('tells the run\'s owner above the table how many rows failed with an error, and the first error', function () {
+    config()->set('app.debug', false);
+    $run = stageRunWithAnError();
+
+    reviewComponent($run)
+        ->assertSee(filament_solaris_trans_choice('review.errors.heading', 1, ['count' => 1]))
+        ->assertSee('provider at 10.0.0.7 refused');
+});
+
+it('shows another reviewer the generic error text instead of the error, raw only in debug mode', function (bool $debug) {
+    config()->set('app.debug', $debug);
+    $run = stageRunWithAnError();
+    $colleague = signInReviewer(2);
+
+    expect($run->stagedErrorSummary($colleague))->toBe([
+        'count' => 1,
+        'reason' => $debug ? 'provider at 10.0.0.7 refused' : (string) filament_solaris_trans('reviews.page.problem_error'),
+    ]);
+})->with(['production' => [false], 'debug' => [true]]);
+
+it('shows no error callout when no row failed with an error', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)->assertDontSee(filament_solaris_trans_choice('review.errors.heading', 1, ['count' => 1]));
+});
 
 it('keeps an AI failure reason as written in the tooltip and the row modal', function () {
     config()->set('app.debug', false);

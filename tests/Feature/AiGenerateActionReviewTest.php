@@ -163,6 +163,20 @@ it('stages the run without writing, as a full-screen modal by default', function
         ->and($overlay->isModalClosedByEscaping())->toBeFalse();
 });
 
+it('opens no overlay but notifies the error when every row failed with an error', function () {
+    actAsReviewer();
+    AiGenerateAction::fakeError('credit balance is too low');
+
+    $page = Livewire::test(ReviewGenerateComponent::class)
+        ->callAction('reviewImport', ['tone' => 'formal']);
+
+    $page->assertSet('mountedActions', [])
+        ->assertNotified(filament_solaris_trans('notifications.error'));
+
+    expect(SolarisBatchRun::sole()->status)->toBe(BatchRunStatus::Failed)
+        ->and(SeedCategory::count())->toBe(0);
+});
+
 it('shows the overlay as a slide-over with ->previewSlideOver()', function () {
     actAsReviewer();
     AiGenerateAction::fakeEach([[

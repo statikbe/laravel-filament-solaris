@@ -96,6 +96,9 @@ return [
         'bulk_comment_help' => 'Added to the draft comment of every selected row, on a new line.',
         'message_field' => 'Message to the AI',
         'message_placeholder' => 'General guidance for this turn (optional). It is sent with the commented rows.',
+        'errors' => [
+            'heading' => '{1} :count row failed with an error and will not be written. First error:|[2,*] :count rows failed with an error and will not be written. First error:',
+        ],
         'counts' => [
             'ready' => 'Ready',
             'failed' => 'Failed',

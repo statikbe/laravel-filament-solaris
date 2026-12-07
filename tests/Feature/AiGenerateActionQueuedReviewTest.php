@@ -480,7 +480,7 @@ it('says the review is being prepared while the run is still staging', function 
     expect(SolarisBatchRun::sole()->status)->toBe(BatchRunStatus::Staging);
 });
 
-it('stages a failed AI call on the queue as a failed row: nothing thrown, no stray state', function () {
+it('fails a queued run whose every row failed with an error: nothing thrown, no stray state', function () {
     $me = qrSignIn();
     AiGenerateAction::fakeError('provider down');
 
@@ -492,11 +492,11 @@ it('stages a failed AI call on the queue as a failed row: nothing thrown, no str
 
     $run = SolarisBatchRun::sole();
 
-    // The worker records the AI failure on the staged run; its ready notification counts it.
-    expect($run->status)->toBe(BatchRunStatus::Staged)
-        ->and($run->stagedRowCounts()['failed'])->toBeGreaterThan(0)
+    // Nothing to review: the run fails and its user gets the failure notification instead.
+    expect($run->status)->toBe(BatchRunStatus::Failed)
+        ->and($run->failed)->toBeGreaterThan(0)
         ->and(SeedCategory::count())->toBe(0)
-        ->and($me->fresh()->notifications()->count())->toBe(1);
+        ->and($me->fresh()->notifications()->sole()->data['title'])->toStartWith('Preparing the review failed');
 });
 
 it('discards a queued-staged run from the step as before', function () {

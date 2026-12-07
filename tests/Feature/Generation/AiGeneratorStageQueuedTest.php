@@ -436,6 +436,27 @@ it('sends no review notification when review notifications are off', function ()
 
 // ── Failure ──────────────────────────────────────────────────────
 
+it('fails the run instead of announcing a review when every row failed with an error', function () {
+    $user = queuedStager();
+
+    EchoGeneratorFake::using(fn (array $rows): array => throw new RuntimeException('credit balance is too low'));
+
+    $run = AiGenerator::make()
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->forUser($user)
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']])->perCall(2))
+        ->resultsTo(Create::records())
+        ->stageQueued();
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Failed)
+        ->and($run->fresh()->failed)->toBe(3)
+        ->and(stagerNotifications($user))->toBe([[
+            'Preparing the review failed — 3 of 3 rows could not be prepared.',
+            [BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Csv), BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Xlsx)],
+        ]]);
+});
+
 it('fails the run when a staging job fails', function () {
     RecordingStagedRunConfigurator::$configure = fn (): never => throw new RuntimeException('tenant settings missing');
 

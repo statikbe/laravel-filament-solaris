@@ -4,6 +4,7 @@
     $run = $this->run();
     $open = $this->isOpen();
     $counts = $this->counts();
+    $errorSummary = $this->errorSummary();
 @endphp
 
 {{--
@@ -30,6 +31,15 @@
                 </x-filament::badge>
             @endforeach
         </div>
+
+        @if ($errorSummary !== null)
+            <x-filament::callout
+                color="danger"
+                icon="heroicon-o-exclamation-triangle"
+                :heading="filament_solaris_trans_choice('review.errors.heading', $errorSummary['count'], ['count' => $errorSummary['count']])"
+                :description="$errorSummary['reason']"
+            />
+        @endif
 
         {{ $this->table }}
 

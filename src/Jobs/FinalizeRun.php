@@ -103,7 +103,8 @@ class FinalizeRun implements ShouldQueue
 
     private function finishStaging(SolarisBatchRun $run): void
     {
-        if ($this->cancelled || $this->hasFailures) {
+        // Every row hit the same wall (credits, auth, provider down): nothing to review.
+        if ($this->cancelled || $this->hasFailures || $run->stagedRunError() !== null) {
             $this->recordStagedFailures($run);
             $run->refresh();
             $run->markCompleted(BatchRunStatus::Failed);
