@@ -20,7 +20,9 @@ use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Jobs\CommitStagedChunkJob;
+use Statikbe\FilamentSolaris\Livewire\ReviewRunProblems;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
@@ -182,6 +184,24 @@ function rpRow(SolarisBatchRun $run, int $position): SolarisStagedRecord
 function rpPage(SolarisBatchRun $run): Testable
 {
     return Livewire::test(ReviewRun::class, ['run' => $run->id]);
+}
+
+function rpProblems(SolarisBatchRun $run): Testable
+{
+    return Livewire::test(ReviewRunProblems::class, ['runId' => $run->id]);
+}
+
+/** A closed run of `$me` with the given problems: [identifier, type, reason, input, is_error]. */
+function rpClosedRunWithProblems(NotifiableUser $me, array $problems, ?string $configurator = null): SolarisBatchRun
+{
+    $run = rpStage($me, $configurator);
+    $run->update(['status' => BatchRunStatus::Completed, 'failed' => count($problems)]);
+
+    foreach ($problems as [$identifier, $type, $reason, $input, $isError]) {
+        SolarisBatchProblem::create(['batch_run_id' => $run->id, 'type' => $type, 'identifier' => $identifier, 'reason' => $reason, 'input' => $input, 'is_error' => $isError]);
+    }
+
+    return $run;
 }
 
 // ── Registration ─────────────────────────────────────────────────
@@ -499,13 +519,16 @@ it('shows a failed run read-only with its failure report', function () {
 
     config()->set('app.debug', false);
 
-    rpPage($run)
-        ->assertSeeHtml('data-state="failed"')
-        ->assertSee('This run failed')
+    rpProblems($run)
         ->assertSee((string) filament_solaris_trans('reviews.page.problem_error'))
         ->assertDontSee('boom')
         ->assertSeeHtml(e(BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Csv)))
-        ->assertSeeHtml(e(BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Xlsx)))
+        ->assertSeeHtml(e(BatchFailureReport::downloadUrl($run->id, BatchReportFormat::Xlsx)));
+
+    rpPage($run)
+        ->assertSeeHtml('data-state="failed"')
+        ->assertSee('This run failed')
+        ->assertSeeLivewire(ReviewRunProblems::class)
         ->assertDontSeeLivewire(ReviewStagedRun::class)
         ->assertDontSeeHtml('wire:poll.5s')
         ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'commit', message: null)
@@ -531,7 +554,7 @@ it('shows a colleague exception reasons as a generic text and no failure report;
     config()->set('app.debug', false);
     rpSignIn(2);
 
-    rpPage($run)
+    rpProblems($run)
         ->assertSee('not a category')
         ->assertSee((string) filament_solaris_trans('reviews.page.problem_error'))
         ->assertDontSee('secret_table')
@@ -542,7 +565,7 @@ it('shows a colleague exception reasons as a generic text and no failure report;
 
     rpSignIn(1);
 
-    rpPage($run)
+    rpProblems($run)
         ->assertDontSee('secret_table')
         ->assertSeeHtml($csv)
         ->assertSeeHtml($xlsx);
@@ -550,7 +573,7 @@ it('shows a colleague exception reasons as a generic text and no failure report;
     config()->set('app.debug', true);
     rpSignIn(2);
 
-    rpPage($run)
+    rpProblems($run)
         ->assertSee('not a category')
         ->assertSee('write error: SQLSTATE[23000] secret_table')
         ->assertSee('row hook error: /var/www/secret.php')
@@ -813,4 +836,139 @@ it('links the notification to a review panel the run\'s user can access', functi
     // None accessible: the first panel with the pages.
     PanelUser::$panels = [];
     expect(StagedRunReviewUrl::for($run))->toBe(url('/reviews/solaris-reviews/'.$run->id));
+});
+
+// ── Problems table ───────────────────────────────────────────────
+
+it('lists no problems table on a run without problems', function () {
+    $me = rpSignIn(1);
+    $run = rpStage($me);
+    $run->update(['status' => BatchRunStatus::Completed]);
+
+    rpPage($run)->assertDontSeeLivewire(ReviewRunProblems::class);
+});
+
+it('numbers each problem as the review table numbered its row, in row order', function () {
+    $me = rpSignIn(1);
+    $run = rpClosedRunWithProblems($me, [
+        ['9', 'failure', 'duplicate email', ['name' => 'The Admin'], false],
+        ['10', 'discard', 'duplicate of line 1', ['name' => 'Jan'], false],
+        ['6', 'failure', 'duplicate email', ['name' => 'Pieter'], false],
+        [null, 'failure', 'no input row', null, false],
+    ]);
+    $problems = $run->problems()->get()->keyBy('identifier');
+
+    expect($run->meta['staging']['identified_by'])->toBe('position');
+
+    rpProblems($run)
+        ->assertCanSeeTableRecords([$problems['6'], $problems['9'], $problems['10']], inOrder: true)
+        ->assertTableColumnFormattedStateSet('identifier', '7', $problems['6'])
+        ->assertTableColumnFormattedStateSet('identifier', '11', $problems['10'])
+        ->assertTableColumnFormattedStateSet('identifier', '—', $run->problems()->whereNull('identifier')->sole());
+});
+
+it('shows a record key as is for a run identified by keys', function () {
+    $me = rpSignIn(1);
+    $run = rpClosedRunWithProblems($me, [['42', 'failure', 'write error', ['name' => 'x'], false]]);
+    $run->update(['meta' => [...$run->meta, 'staging' => [...$run->meta['staging'], 'identified_by' => 'key']]]);
+
+    rpProblems($run)
+        ->assertTableColumnFormattedStateSet('identifier', '42', $run->problems()->sole())
+        ->assertSee((string) filament_solaris_trans('reviews.problems.columns.record'));
+});
+
+it('shows the raw identifier for a run staged before rows were numbered', function () {
+    $me = rpSignIn(1);
+    $run = rpClosedRunWithProblems($me, [['6', 'failure', 'boom', ['name' => 'x'], false]]);
+    $run->update(['meta' => [...$run->meta, 'staging' => array_diff_key($run->meta['staging'], ['identified_by' => true])]]);
+
+    rpProblems($run)->assertTableColumnFormattedStateSet('identifier', '6', $run->problems()->sole());
+});
+
+it('shows each problem\'s kind, input and reason', function () {
+    $me = rpSignIn(1);
+    $run = rpClosedRunWithProblems($me, [
+        ['0', 'failure', 'not a category', ['name' => 'Acme', 'email' => 'a@acme.test'], false],
+        ['1', 'discard', 'skipped', ['name' => 'Bolt'], false],
+        ['2', 'hook_error', 'row hook error: x', ['name' => 'Crane'], true],
+    ]);
+    $problems = $run->problems()->orderBy('identifier')->get();
+
+    rpProblems($run)
+        ->assertTableColumnFormattedStateSet('type', 'Failed', $problems[0])
+        ->assertTableColumnFormattedStateSet('type', 'Discarded', $problems[1])
+        ->assertTableColumnFormattedStateSet('type', 'Hook error', $problems[2])
+        ->assertTableColumnFormattedStateSet('input', 'Acme · a@acme.test', $problems[0])
+        ->assertSee('not a category');
+});
+
+it('opens a problem with its full reason and input', function () {
+    $me = rpSignIn(1);
+    config()->set('app.debug', true);
+    $reason = 'handler error: '.str_repeat('SQLSTATE duplicate entry ', 20);
+    $run = rpClosedRunWithProblems($me, [['6', 'failure', $reason, ['name' => 'Pieter Claes', 'email' => 'pieter@acme.test'], true]]);
+
+    rpProblems($run)
+        ->mountTableAction('view', $run->problems()->sole())
+        ->assertMountedActionModalSee(['Row 7', 'Pieter Claes', 'pieter@acme.test', trim($reason)]);
+});
+
+it('searches the input and the reasons the viewer may see, not hidden exception messages', function () {
+    $me = rpSignIn(1);
+    config()->set('app.debug', false);
+    $run = rpClosedRunWithProblems($me, [
+        ['0', 'failure', 'not a category', ['name' => 'Acme'], false],
+        ['1', 'failure', 'write error: secret_table', ['name' => 'Bolt'], true],
+    ]);
+    [$a, $b] = $run->problems()->orderBy('identifier')->get()->all();
+
+    rpProblems($run)
+        ->searchTable('category')->assertCanSeeTableRecords([$a])->assertCanNotSeeTableRecords([$b])
+        ->searchTable('Bolt')->assertCanSeeTableRecords([$b])->assertCanNotSeeTableRecords([$a])
+        ->searchTable('secret_table')->assertCanNotSeeTableRecords([$a, $b]);
+});
+
+it('shows kind tabs only when the run has more than one kind of problem', function () {
+    $me = rpSignIn(1);
+    $single = rpClosedRunWithProblems($me, [['0', 'failure', 'a', null, false], ['1', 'failure', 'b', null, false]]);
+
+    expect(rpProblems($single)->instance()->tabs())->toBe([]);
+
+    $mixed = rpClosedRunWithProblems($me, [['0', 'failure', 'a', null, false], ['1', 'discard', 'b', null, false]]);
+    [$failure, $discard] = $mixed->problems()->orderBy('identifier')->get()->all();
+
+    $component = rpProblems($mixed);
+
+    expect(array_map(fn (array $tab): int => $tab['count'], $component->instance()->tabs()))
+        ->toBe(['all' => 2, 'failure' => 1, 'discard' => 1]);
+
+    $component->set('activeTab', 'discard')
+        ->assertCanSeeTableRecords([$discard])->assertCanNotSeeTableRecords([$failure]);
+});
+
+it('refuses the problems of a run the user may not review', function () {
+    $me = rpUser(1);
+    $run = rpClosedRunWithProblems($me, [['0', 'failure', 'a', null, false]]);
+    rpSignIn(2);
+
+    rpProblems($run)->assertForbidden();
+});
+
+it('records how a run identifies its rows when it is staged', function () {
+    $me = rpUser(1);
+
+    expect(rpStage($me)->meta['staging']['identified_by'])->toBe('position');
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    $category = SeedCategory::query()->create(['name' => 'a']);
+    $run = AiGenerator::make()
+        ->prompt('Name the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from(SeedCategory::query()->whereKey($category->id)))
+        ->resultsTo(Update::records())
+        ->stageInline();
+    AiGeneratorFake::reset();
+
+    expect($run->meta['staging']['identified_by'])->toBe('key');
 });

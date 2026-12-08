@@ -173,7 +173,7 @@ it('stages a batched update at the source positions, with the model key and cont
             [SeedCategory::class, (string) $b->id],
             [SeedCategory::class, (string) $c->id],
         ])
-        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['description'], 'source_types' => [SeedCategory::class]])
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['description'], 'source_types' => [SeedCategory::class], 'identified_by' => 'key'])
         ->and(SeedCategory::query()->whereNotNull('description')->count())->toBe(0);
 });
 
@@ -244,7 +244,7 @@ it('stages a from-scratch run, its failures after the generated rows', function 
         ['position' => 2, 'status' => 'failed', 'source' => null, 'proposed' => null, 'reason' => 'ran out of ideas'],
     ])
         ->and($run->fresh()->total)->toBe(3)
-        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'slug'], 'source_types' => []])
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'slug'], 'source_types' => [], 'identified_by' => 'position'])
         ->and(SeedCategory::query()->count())->toBe(0);
 });
 

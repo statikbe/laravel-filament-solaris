@@ -10,7 +10,6 @@ use Filament\Panel;
 use Filament\Support\Components\Attributes\Unexposed;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Support\Htmlable;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -23,10 +22,7 @@ use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Livewire\Concerns\HostsStagedReview;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
-use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
-use Statikbe\FilamentSolaris\Support\Batch\BatchFailureReport;
-use Statikbe\FilamentSolaris\Support\Batch\BatchReportFormat;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 
@@ -46,9 +42,6 @@ use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 class ReviewRun extends Page
 {
     use HostsStagedReview;
-
-    /** Problems listed on a failed run's page; the report download has them all. */
-    public const PROBLEMS_SHOWN = 50;
 
     protected static ?string $slug = 'solaris-reviews/{run}';
 
@@ -135,36 +128,6 @@ class ReviewRun extends Page
     public function polls(): bool
     {
         return in_array($this->state(), ['preparing', 'writing'], true);
-    }
-
-    /** @return Collection<int, SolarisBatchProblem> */
-    #[Unexposed]
-    public function problems(): Collection
-    {
-        return $this->run()->problems()->orderBy('id')->limit(self::PROBLEMS_SHOWN)->get();
-    }
-
-    /**
-     * The failure report links, for the run's user only: the report keeps
-     * every reason as recorded (exception messages included), so colleagues
-     * reviewing the run get the page's generic reasons, not the report.
-     *
-     * @return array<string, string> format => signed download URL, empty when the run has no problems or the viewer did not start it
-     */
-    #[Unexposed]
-    public function reportUrls(): array
-    {
-        $run = $this->run();
-        $viewer = auth()->id();
-
-        if ($run->user_id === null || $viewer === null || (string) $viewer !== $run->user_id || ! $run->problems()->exists()) {
-            return [];
-        }
-
-        return [
-            'csv' => BatchFailureReport::downloadUrl($this->runId, BatchReportFormat::Csv),
-            'xlsx' => BatchFailureReport::downloadUrl($this->runId, BatchReportFormat::Xlsx),
-        ];
     }
 
     #[Unexposed]

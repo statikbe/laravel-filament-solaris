@@ -199,6 +199,33 @@ return [
             'staged' => 'Wacht op review',
             'writing' => 'Wegschrijven…',
         ],
+        'problems' => [
+            'heading' => [
+                'row' => 'Rij :identifier',
+                'record' => 'Record :identifier',
+                'identifier' => 'Probleem :identifier',
+            ],
+            'columns' => [
+                'row' => '#',
+                'record' => 'Record',
+                'identifier' => 'Identificatie',
+                'type' => 'Soort',
+                'input' => 'Invoer',
+                'reason' => 'Reden',
+            ],
+            'types' => [
+                'failure' => 'Mislukt',
+                'discard' => 'Overgeslagen',
+                'hook_error' => 'Hook-fout',
+            ],
+            'tabs' => [
+                'all' => 'Alle',
+            ],
+            'search_placeholder' => 'Zoek in invoer en redenen',
+            'no_input' => 'Geen invoerrij.',
+            'error_tooltip' => 'Er trad een fout op bij het verwerken van deze rij.',
+            'close' => 'Sluiten',
+        ],
         'page' => [
             'title' => 'Review: :action',
             'breadcrumb' => 'Review',
@@ -216,7 +243,6 @@ return [
             'completed_description' => 'Weggeschreven: :succeeded · Mislukt: :failed.',
             'problems_heading' => 'Problemen',
             'problem_error' => 'Er is een fout opgetreden bij het verwerken van deze rij.',
-            'problems_more' => '+:count meer in het rapport',
             'download_csv' => 'Rapport downloaden (CSV)',
             'download_xlsx' => 'Rapport downloaden (Excel)',
         ],

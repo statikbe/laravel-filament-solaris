@@ -203,6 +203,33 @@ return [
             'staged' => 'Awaiting review',
             'writing' => 'Writing…',
         ],
+        'problems' => [
+            'heading' => [
+                'row' => 'Row :identifier',
+                'record' => 'Record :identifier',
+                'identifier' => 'Problem :identifier',
+            ],
+            'columns' => [
+                'row' => '#',
+                'record' => 'Record',
+                'identifier' => 'Identifier',
+                'type' => 'Kind',
+                'input' => 'Input',
+                'reason' => 'Reason',
+            ],
+            'types' => [
+                'failure' => 'Failed',
+                'discard' => 'Discarded',
+                'hook_error' => 'Hook error',
+            ],
+            'tabs' => [
+                'all' => 'All',
+            ],
+            'search_placeholder' => 'Search the input and reasons',
+            'no_input' => 'No input row.',
+            'error_tooltip' => 'An error occurred while processing this row.',
+            'close' => 'Close',
+        ],
         'page' => [
             'title' => 'Review: :action',
             'breadcrumb' => 'Review',
@@ -220,7 +247,6 @@ return [
             'completed_description' => 'Written: :succeeded · Failed: :failed.',
             'problems_heading' => 'Problems',
             'problem_error' => 'An error occurred while processing this row.',
-            'problems_more' => '+:count more in the report',
             'download_csv' => 'Download report (CSV)',
             'download_xlsx' => 'Download report (Excel)',
         ],

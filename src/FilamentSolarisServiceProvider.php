@@ -16,6 +16,7 @@ use Statikbe\FilamentSolaris\Commands\PruneBatchRunsCommand;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris as FilamentSolarisFacade;
 use Statikbe\FilamentSolaris\Factories\SpatieMediaLibraryFileUploadFactory;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
+use Statikbe\FilamentSolaris\Livewire\ReviewRunProblems;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\RichEditor\DictationRichEditorPlugin;
 
@@ -55,6 +56,7 @@ class FilamentSolarisServiceProvider extends PackageServiceProvider
         // The review component of a Staged run (spec 59), registered by name so
         // it resolves on every Livewire request wherever it is embedded.
         Livewire::component('filament-solaris.review-staged-run', ReviewStagedRun::class);
+        Livewire::component('filament-solaris.review-run-problems', ReviewRunProblems::class);
 
         // Shared rate limit for throttled queued runs (spec 54): every throttled
         // ProcessChunkJob with the same key draws from one per-minute budget.

@@ -18,6 +18,7 @@ parameters:
             paths:
                 - src/Actions/AiGenerateAction.php
                 - src/Livewire/ReviewStagedRun.php
+                - src/Livewire/ReviewRunProblems.php
             reportUnmatched: false
         -
             identifier: larastan.noEnvCallsOutsideOfConfig

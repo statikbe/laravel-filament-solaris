@@ -83,6 +83,12 @@ use WeakMap;
 class AiGenerator
 {
     /** `meta.staging.mode` of a run staged with {@see stageQueued()}: it is approved on the queue too. */
+    /** `meta.staging.identified_by`: problem identifiers are the run-wide row position (0-based). */
+    public const IDENTIFIED_BY_POSITION = 'position';
+
+    /** `meta.staging.identified_by`: problem identifiers are an Update's record keys. */
+    public const IDENTIFIED_BY_KEY = 'key';
+
     public const STAGING_MODE_QUEUED = 'queued';
 
     /** @var WeakMap<SolarisBatchRun, array{0: string, 1: StagedRunConfig}>|null decrypted staged configs, per run instance */
@@ -1618,6 +1624,9 @@ class AiGenerator
         return [
             'columns' => $schemaResolver === null ? [] : $this->schemaColumns($schemaResolver),
             'source_types' => array_map('strval', array_keys($types)),
+            // What a commit's problem identifiers are ({@see stagedIdentifier()}): the run-wide
+            // row position, or an Update's record key — so a screen can number them like the review.
+            'identified_by' => $this->destination instanceof Update ? self::IDENTIFIED_BY_KEY : self::IDENTIFIED_BY_POSITION,
         ];
     }
 

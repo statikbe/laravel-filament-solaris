@@ -199,6 +199,33 @@ return [
             'staged' => 'En attente de révision',
             'writing' => 'Écriture…',
         ],
+        'problems' => [
+            'heading' => [
+                'row' => 'Ligne :identifier',
+                'record' => 'Enregistrement :identifier',
+                'identifier' => 'Problème :identifier',
+            ],
+            'columns' => [
+                'row' => '#',
+                'record' => 'Enregistrement',
+                'identifier' => 'Identifiant',
+                'type' => 'Type',
+                'input' => 'Entrée',
+                'reason' => 'Raison',
+            ],
+            'types' => [
+                'failure' => 'Échouée',
+                'discard' => 'Écartée',
+                'hook_error' => 'Erreur de hook',
+            ],
+            'tabs' => [
+                'all' => 'Toutes',
+            ],
+            'search_placeholder' => 'Rechercher dans les entrées et raisons',
+            'no_input' => 'Aucune ligne d\'entrée.',
+            'error_tooltip' => 'Une erreur s\'est produite lors du traitement de cette ligne.',
+            'close' => 'Fermer',
+        ],
         'page' => [
             'title' => 'Révision : :action',
             'breadcrumb' => 'Révision',
@@ -216,7 +243,6 @@ return [
             'completed_description' => 'Écrites : :succeeded · Échouées : :failed.',
             'problems_heading' => 'Problèmes',
             'problem_error' => 'Une erreur s\'est produite lors du traitement de cette ligne.',
-            'problems_more' => '+:count de plus dans le rapport',
             'download_csv' => 'Télécharger le rapport (CSV)',
             'download_xlsx' => 'Télécharger le rapport (Excel)',
         ],

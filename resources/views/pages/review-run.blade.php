@@ -62,43 +62,8 @@
                 />
         @endswitch
 
-        @if (in_array($state, ['failed', 'completed'], true))
-            @php($problems = $this->problems())
-
-            @if ($problems->isNotEmpty())
-                <section class="flex flex-col gap-3">
-                    <h2 class="text-base font-semibold text-gray-950 dark:text-white">
-                        {{ filament_solaris_trans('reviews.page.problems_heading') }}
-                    </h2>
-
-                    <ul class="divide-y divide-gray-200 text-sm dark:divide-white/10">
-                        @foreach ($problems as $problem)
-                            <li class="flex flex-wrap gap-3 py-2" wire:key="solaris-problem-{{ $problem->id }}">
-                                <span class="font-mono text-gray-500 dark:text-gray-400">{{ $problem->identifier ?? '—' }}</span>
-                                <span class="text-gray-950 dark:text-white">{{ $problem->displayReason() }}</span>
-                            </li>
-                        @endforeach
-                    </ul>
-
-                    @php($moreProblems = $run->problems()->count() - $problems->count())
-                    @if ($moreProblems > 0)
-                        <p class="text-sm text-gray-500 dark:text-gray-400">
-                            {{ filament_solaris_trans('reviews.page.problems_more', ['count' => $moreProblems]) }}
-                        </p>
-                    @endif
-                </section>
-            @endif
-
-            @php($reportUrls = $this->reportUrls())
-            @if ($reportUrls !== [])
-                <div class="flex flex-wrap gap-3">
-                    @foreach ($reportUrls as $format => $url)
-                        <x-filament::button tag="a" :href="$url" color="gray" icon="heroicon-o-arrow-down-tray">
-                            {{ filament_solaris_trans('reviews.page.download_'.$format) }}
-                        </x-filament::button>
-                    @endforeach
-                </div>
-            @endif
+        @if (in_array($state, ['failed', 'completed'], true) && $run->problems()->exists())
+            @livewire('filament-solaris.review-run-problems', ['runId' => $run->id], key('solaris-review-problems-'.$run->id))
         @endif
 
         @if ($state !== 'review')
