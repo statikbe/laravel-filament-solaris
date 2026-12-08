@@ -24,13 +24,7 @@
             :heading="filament_solaris_trans('review.closed', ['status' => filament_solaris_trans('review.run_status.'.$run->status->value)])"
         />
     @else
-        <div class="flex flex-wrap items-center gap-2">
-            @foreach (['ready' => 'success', 'failed' => 'danger', 'excluded' => 'gray', 'commented' => 'primary'] as $key => $color)
-                <x-filament::badge :color="$color">
-                    {{ filament_solaris_trans('review.counts.'.$key) }}: {{ $counts[$key] }}
-                </x-filament::badge>
-            @endforeach
-        </div>
+
 
         @if ($errorSummary !== null)
             <x-filament::callout
@@ -40,6 +34,20 @@
                 :description="$errorSummary['reason']"
             />
         @endif
+
+        <x-filament::tabs class="fi-solaris-review-tabs">
+            @foreach ($this->tabs() as $key => $tab)
+                <x-filament::tabs.item
+                    :active="$activeTab === $key"
+                    :icon="$tab['icon']"
+                    :badge="$tab['count']"
+                    :badge-color="$tab['color']"
+                    wire:click="$set('activeTab', '{{ $key }}')"
+                >
+                    {{ filament_solaris_trans('review.tabs.'.$key) }}
+                </x-filament::tabs.item>
+            @endforeach
+        </x-filament::tabs>
 
         {{ $this->table }}
 

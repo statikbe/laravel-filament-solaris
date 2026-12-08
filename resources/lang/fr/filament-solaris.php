@@ -95,11 +95,12 @@ return [
         'errors' => [
             'heading' => '{1} :count ligne a échoué à cause d\'une erreur et ne sera pas enregistrée. Première erreur :|[2,*] :count lignes ont échoué à cause d\'une erreur et ne seront pas enregistrées. Première erreur :',
         ],
-        'counts' => [
+        'tabs' => [
+            'all' => 'Toutes',
             'ready' => 'Prêtes',
-            'failed' => 'En échec',
-            'excluded' => 'Exclues',
+            'failed' => 'Échouées',
             'commented' => 'Commentées',
+            'excluded' => 'Exclues',
         ],
         'status' => [
             'ready' => 'Prête',
@@ -111,14 +112,6 @@ return [
             'status' => 'Statut',
             'draft' => 'Commentaire',
             'changed' => 'Modifiée',
-        ],
-        'filters' => [
-            'state' => 'Afficher',
-            'all' => 'Toutes les lignes',
-            'ready' => 'Prêtes',
-            'failed' => 'En échec',
-            'commented' => 'Commentées',
-            'excluded' => 'Exclues',
         ],
         'actions' => [
             'open' => 'Ouvrir',

@@ -99,11 +99,12 @@ return [
         'errors' => [
             'heading' => '{1} :count row failed with an error and will not be written. First error:|[2,*] :count rows failed with an error and will not be written. First error:',
         ],
-        'counts' => [
+        'tabs' => [
+            'all' => 'All',
             'ready' => 'Ready',
             'failed' => 'Failed',
-            'excluded' => 'Excluded',
             'commented' => 'Commented',
+            'excluded' => 'Excluded',
         ],
         'status' => [
             'ready' => 'Ready',
@@ -115,14 +116,6 @@ return [
             'status' => 'Status',
             'draft' => 'Comment',
             'changed' => 'Changed',
-        ],
-        'filters' => [
-            'state' => 'Show',
-            'all' => 'All rows',
-            'ready' => 'Ready',
-            'failed' => 'Failed',
-            'commented' => 'Commented',
-            'excluded' => 'Excluded',
         ],
         'actions' => [
             'open' => 'Open',

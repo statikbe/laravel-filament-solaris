@@ -19,7 +19,6 @@ use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -81,6 +80,15 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     public const MESSAGE_MAX_LENGTH = 5000;
 
     /** The buttons stay disabled while a request awaits its host, at most this long (a missing host can't lock the UI). */
+    /** The table's tabs: icon and badge colour. */
+    public const TABS = [
+        'all' => ['icon' => 'heroicon-o-queue-list', 'color' => 'gray'],
+        'ready' => ['icon' => 'heroicon-o-check-circle', 'color' => 'success'],
+        'failed' => ['icon' => 'heroicon-o-x-circle', 'color' => 'danger'],
+        'commented' => ['icon' => 'heroicon-o-chat-bubble-left', 'color' => 'primary'],
+        'excluded' => ['icon' => 'heroicon-o-eye-slash', 'color' => 'gray'],
+    ];
+
     public const PENDING_TIMEOUT_MS = 60000;
 
     /** Selected row keys per bulk update query (stays below every database's bound-parameter limit). */
@@ -91,6 +99,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
     /** The general message of the next refine turn. */
     public ?string $message = null;
+
+    /** The table tab: all, or one of {@see TABS}' states. */
+    public string $activeTab = 'all';
 
     /** The run, loaded and authorised once per request — never kept between requests. */
     protected ?SolarisBatchRun $loadedRun = null;
@@ -154,6 +165,33 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     }
 
     /**
+     * The table's tabs with their icon, badge colour and the run's count
+     * (unaffected by the search).
+     *
+     * @return array<string, array{icon: string, color: string, count: int}>
+     */
+    #[Unexposed]
+    public function tabs(): array
+    {
+        $counts = $this->counts();
+        $counts['all'] = $counts['ready'] + $counts['failed'] + $counts['excluded'];
+
+        $tabs = [];
+
+        foreach (self::TABS as $key => $tab) {
+            $tabs[$key] = [...$tab, 'count' => $counts[$key]];
+        }
+
+        return $tabs;
+    }
+
+    public function updatedActiveTab(): void
+    {
+        $this->resetPage();
+        $this->deselectAllTableRecords();
+    }
+
+    /**
      * The rows that failed with an error, for the callout above the table.
      *
      * @return array{count: int, reason: string}|null
@@ -177,7 +215,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $turn = $this->run()->meta['staging']['turn'] ?? null;
 
         return $table
-            ->query(fn (): Builder => $this->rows())
+            ->query(fn (): Builder => $this->rowsOnTab($this->rows()))
             ->defaultSort('position')
             // Row-less failures staged by concurrent queue jobs may share a position: the key keeps ties stable.
             ->defaultKeySort()
@@ -209,24 +247,6 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                     ->icon(fn (bool $state): ?Heroicon => $state ? Heroicon::Sparkles : null)
                     ->color('info')
                     ->tooltip(fn (bool $state): ?string => $state ? (string) filament_solaris_trans('review.changed_tooltip') : null),
-            ])
-            ->filters([
-                SelectFilter::make('state')
-                    ->label((string) filament_solaris_trans('review.filters.state'))
-                    ->placeholder((string) filament_solaris_trans('review.filters.all'))
-                    ->options([
-                        'ready' => (string) filament_solaris_trans('review.filters.ready'),
-                        'failed' => (string) filament_solaris_trans('review.filters.failed'),
-                        'commented' => (string) filament_solaris_trans('review.filters.commented'),
-                        'excluded' => (string) filament_solaris_trans('review.filters.excluded'),
-                    ])
-                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
-                        'ready' => $query->where('status', StagedRecordStatus::Ready),
-                        'failed' => $query->where('status', StagedRecordStatus::Failed),
-                        'excluded' => $query->where('status', StagedRecordStatus::Excluded),
-                        'commented' => $query->where(fn (Builder $q) => SolarisStagedRecord::whereCommented($q)),
-                        default => $query,
-                    }),
             ])
             ->searchPlaceholder((string) filament_solaris_trans('review.search_placeholder'))
             ->recordAction('review')
@@ -358,6 +378,18 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             is_bool($value) => $value ? 'true' : 'false',
             is_scalar($value) => (string) $value,
             default => (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        };
+    }
+
+    /** Narrow the rows to the active tab; an unknown tab shows them all. */
+    protected function rowsOnTab(Builder $query): Builder
+    {
+        return match ($this->activeTab) {
+            'ready' => $query->where('status', StagedRecordStatus::Ready),
+            'failed' => $query->where('status', StagedRecordStatus::Failed),
+            'excluded' => $query->where('status', StagedRecordStatus::Excluded),
+            'commented' => $query->where(fn (Builder $q) => SolarisStagedRecord::whereCommented($q)),
+            default => $query,
         };
     }
 

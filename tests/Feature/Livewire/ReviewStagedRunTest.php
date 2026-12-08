@@ -184,7 +184,7 @@ it('marks the rows with a draft comment and the rows changed in the last turn', 
         ->assertTableColumnStateSet('changed', false, reviewRow($run, 0));
 });
 
-it('filters on ready, failed, commented and excluded rows', function () {
+it('shows ready, failed, commented and excluded rows on their tabs, every row on All', function () {
     $run = stageReviewRun();
     [$a, $b, $c, $d] = [reviewRow($run, 0), reviewRow($run, 1), reviewRow($run, 2), reviewRow($run, 3)];
     $a->addDraftComment('Shorter');
@@ -192,16 +192,46 @@ it('filters on ready, failed, commented and excluded rows', function () {
     $c->update(['comments' => [['text' => 'Old', 'turn' => 1, 'outcome' => 'updated', 'changed' => []]]]);
 
     reviewComponent($run)
-        ->filterTable('state', 'ready')
+        ->assertSet('activeTab', 'all')
+        ->assertCanSeeTableRecords([$a, $b, $c, $d])
+        ->set('activeTab', 'ready')
         ->assertCanSeeTableRecords([$a, $c])->assertCanNotSeeTableRecords([$b, $d])
-        ->filterTable('state', 'failed')
+        ->set('activeTab', 'failed')
         ->assertCanSeeTableRecords([$d])->assertCanNotSeeTableRecords([$a, $b, $c])
-        ->filterTable('state', 'excluded')
+        ->set('activeTab', 'excluded')
         ->assertCanSeeTableRecords([$b])->assertCanNotSeeTableRecords([$a, $c, $d])
-        ->filterTable('state', 'commented')
+        ->set('activeTab', 'commented')
         ->assertCanSeeTableRecords([$a, $c])->assertCanNotSeeTableRecords([$b, $d])
-        ->resetTableFilters()
+        ->set('activeTab', 'all')
         ->assertCanSeeTableRecords([$a, $b, $c, $d]);
+});
+
+it('shows a tab per state with its icon and the run\'s count, and no state filter', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 1)->exclude();
+
+    $component = reviewComponent($run);
+
+    expect($component->instance()->tabs())->toBe([
+        'all' => ['icon' => 'heroicon-o-queue-list', 'color' => 'gray', 'count' => 4],
+        'ready' => ['icon' => 'heroicon-o-check-circle', 'color' => 'success', 'count' => 2],
+        'failed' => ['icon' => 'heroicon-o-x-circle', 'color' => 'danger', 'count' => 1],
+        'commented' => ['icon' => 'heroicon-o-chat-bubble-left', 'color' => 'primary', 'count' => 0],
+        'excluded' => ['icon' => 'heroicon-o-eye-slash', 'color' => 'gray', 'count' => 1],
+    ]);
+
+    $component->assertSeeHtml('wire:click="$set(\'activeTab\', \'failed\')"')
+        ->assertSee(['All', 'Ready', 'Failed', 'Commented', 'Excluded']);
+
+    expect($component->instance()->getTable()->getFilters())->toBe([]);
+});
+
+it('ignores an unknown tab', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->set('activeTab', 'bogus')
+        ->assertCanSeeTableRecords([reviewRow($run, 0), reviewRow($run, 3)]);
 });
 
 it('searches the proposed values, case-insensitively', function () {
@@ -374,7 +404,7 @@ it('follows the table\'s filter and sort, across pages', function () {
     $b->exclude();
 
     reviewComponent($run)
-        ->filterTable('state', 'ready')
+        ->set('activeTab', 'ready')
         ->sortTable('position', 'desc')
         ->set('tableRecordsPerPage', 1)
         ->mountAction(TestAction::make('review')->table($c))
@@ -423,7 +453,7 @@ it('keeps its place when the excluded row leaves the filtered table', function (
     [$a, $b] = [reviewRow($run, 0), reviewRow($run, 1)];
 
     reviewComponent($run)
-        ->filterTable('state', 'ready')
+        ->set('activeTab', 'ready')
         ->mountAction(TestAction::make('review')->table($a))
         ->callAction(TestAction::make('excludeInModal'))
         ->assertActionMounted(TestAction::make('review')->table($b));

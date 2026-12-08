@@ -26,6 +26,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Changed
 
+- Review table: tabs (All, Ready, Failed, Commented, Excluded) with an icon and the run's count replace the count badges and the State filter; previous / next in the row modal follow the active tab.
 - `->withPreview()`: a fresh inline run now opens on the review page when it can host the run (the same conditions as Resume: rebuildable run, a review page URL on a panel the user may open), instead of always in the overlay. The overlay remains the fallback.
 - Review row modal: **Previous** / **Next** step through the rows in the table's order (filter, search, sort, across pages), with "Row N · i of n" in the heading; a typed comment is kept as the row's draft when moving on. Exclude / include in the modal move on to the next row instead of closing it.
 

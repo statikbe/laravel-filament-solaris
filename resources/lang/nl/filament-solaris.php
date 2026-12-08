@@ -95,11 +95,12 @@ return [
         'errors' => [
             'heading' => '{1} :count rij is mislukt door een fout en wordt niet weggeschreven. Eerste fout:|[2,*] :count rijen zijn mislukt door een fout en worden niet weggeschreven. Eerste fout:',
         ],
-        'counts' => [
+        'tabs' => [
+            'all' => 'Alle',
             'ready' => 'Klaar',
             'failed' => 'Mislukt',
-            'excluded' => 'Uitgesloten',
             'commented' => 'Met commentaar',
+            'excluded' => 'Uitgesloten',
         ],
         'status' => [
             'ready' => 'Klaar',
@@ -111,14 +112,6 @@ return [
             'status' => 'Status',
             'draft' => 'Commentaar',
             'changed' => 'Gewijzigd',
-        ],
-        'filters' => [
-            'state' => 'Toon',
-            'all' => 'Alle rijen',
-            'ready' => 'Klaar',
-            'failed' => 'Mislukt',
-            'commented' => 'Met commentaar',
-            'excluded' => 'Uitgesloten',
         ],
         'actions' => [
             'open' => 'Openen',
