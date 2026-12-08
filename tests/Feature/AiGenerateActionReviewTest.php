@@ -158,6 +158,8 @@ it('stages the run without writing, as a full-screen modal by default', function
     expect($overlay->getName())->toBe(AiGenerateAction::REVIEW_ACTION)
         ->and($overlay->isModalSlideOver())->toBeFalse()
         ->and($overlay->getModalWidth())->toBe(Width::Screen)
+        // Filament gives a full-screen modal no scrolling of its own: the overlay's window scrolls.
+        ->and($overlay->getExtraModalWindowAttributeBag()->get('style'))->toContain('overflow-y: auto')
         // Only an explicit close (or approve / discard) ends the overlay.
         ->and($overlay->isModalClosedByClickingAway())->toBeFalse()
         ->and($overlay->isModalClosedByEscaping())->toBeFalse();

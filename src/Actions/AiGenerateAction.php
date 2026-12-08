@@ -1413,6 +1413,9 @@ class AiGenerateAction extends SolarisAction
             ->modalHeading(fn (): string => (string) filament_solaris_trans('review.heading'))
             ->slideOver($this->previewSlideOver)
             ->modalWidth($this->previewSlideOver ? Width::SevenExtraLarge : Width::Screen)
+            // Filament scrolls a slide-over's window but not a full-screen modal's (fixed, 100dvh,
+            // no overflow): without this, rows below the fold and the review's buttons are out of reach.
+            ->extraModalWindowAttributes(['style' => 'overflow-y: auto'])
             ->modalContent(fn (array $arguments): View => view('filament-solaris::review.overlay', [
                 'runId' => (string) $arguments['runId'],
             ]))

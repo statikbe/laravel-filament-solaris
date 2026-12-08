@@ -32,6 +32,7 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ### Fixed
 
+- The full-screen review overlay scrolls: Filament gives a full-screen (`Width::Screen`) modal no overflow of its own, so rows below the fold and the review's buttons were out of reach.
 - A review (`->withPreview()`, `stageInline()`, `stageQueued()`) whose every row failed with an error — the AI provider refused every call, e.g. out of credits — is no longer staged as a table of failed rows with nothing to do: the run ends `Failed`, inline with the AI error notification (`stageInline()` throws a `BatchGenerationException`), on the queue with the "Preparing the review failed" notification and failure report. Rows the AI itself failed are still staged. New `SolarisBatchRun::stagedRunError()`.
 - The review shows a callout above the table when rows failed with an error: their count and the first error, as recorded to the user who started the run and generically to other reviewers (unless `app.debug` is on). New `SolarisBatchRun::stagedErrorSummary()`.
 
