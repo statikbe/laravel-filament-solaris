@@ -299,3 +299,16 @@ useful but not designed. It is a different choice from per-field selection — w
 candidates to keep, not which fields to write — yet should reuse spec 44's selection
 plumbing by keying preview items `variant_0…n` (pick-one could render as a radio variant of
 the same component). Noted 2026-10-15 while designing spec 44.
+
+---
+
+### 18. Handlers can't fail a row with a reason meant for reviewers
+
+Every exception a handler throws becomes `handler error: <message>` with `is_error`, so the
+review screens show it as "An error occurred while processing this row." unless `app.debug`
+is on. A handler that rejects a row on purpose (e.g. the tester's `CreateImportedUser` on an
+email that already exists) has no way to give colleagues a readable reason. Idea: a
+`RowRejected` exception (or contract) whose message is recorded as written — no
+`handler error:` prefix, `is_error` false, never retried (implies `NotRetryable`) — for
+handlers and write hooks alike. Open: whether `Create` / `Update` validation failures should
+use it too. Noted 2026-12-08 from browser testing.
