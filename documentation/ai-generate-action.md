@@ -653,7 +653,7 @@ AiGenerateAction::make('importCompanies')
 2. **Review.** The user is sent to the [review page](configuration.md#review-pages) when it can host the run, under the same conditions as **Resume** (see [Resuming an unfinished review](#resuming-an-unfinished-review)): it keeps the panel's navigation and gives the review a URL. Otherwise an overlay opens on the staged rows: a full-screen modal by default, a slide-over with `->previewSlideOver()`. Both show the rows in a table, with a column per schema field, the status, a marker for rows with a draft comment and one for rows changed in the last turn. Tabs above it — All, Ready, Failed, Commented, Excluded, each with an icon and the run's count — narrow the table; you can also search the generated values and page through the rows.
    - **Row:** click a row to see its input next to the generated values, the failure reason and the history (comments and hand edits). Add a comment there, [edit the values by hand](#editing-rows-by-hand), or exclude / include the row. **Previous** / **Next** step through the rows as the table shows them (its filter, search and sort, across pages; the heading reads "Row 3 · 1 of 2"), keeping a typed but not yet added comment as the row's draft. Exclude / include move on to the next row, and close the modal on the last one.
    - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
-3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed.
+3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed. To give the same guidance to every row on a tab instead, use **Apply to all rows** (see [Applying guidance to all rows](#applying-guidance-to-all-rows)).
 4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay, unless the write fails: the run is then `Failed` and keeps the rows it did not write (each chunk's rows are deleted once written).
 
 ### Field metadata in the review
@@ -733,6 +733,33 @@ table cells and editing lists or objects are not supported in this version.
 Hand edits need the `add_edited_fields_to_solaris_staged_records_table` migration, see
 [Configuration › Staged rows](configuration.md#staged-rows).
 
+### Applying guidance to all rows
+
+A pattern ("always write names as First Last", "leave the department out of the name") would
+otherwise need a comment on every row. Write it in the message field and click **Apply to all
+rows**, next to Submit review. It sends the message to every row the table shows — the current tab
+**and** the search — except excluded rows; the button names them: "Apply to all 6 rows" on All,
+"Apply to 2 rows on Failed" on another tab. It is disabled while the message is empty or no such row
+is shown. A confirmation says how many rows go to the AI in how many calls ("This sends 6 rows to the
+AI in 2 calls"; the calls follow the run's rows per call, as for any refine turn).
+
+It is a normal refine turn, inline, in the run's conversation:
+
+- The message is **each row's comment** (`_comment`); a row with a draft comment sends both, its
+  draft first, then the message. The message is not sent again under `## Reviewer message`.
+- [Hand-edited fields](#editing-rows-by-hand) stay as they are.
+- Each row comes back as in any refine turn: revised rows become ready, rows the AI fails get its
+  reason, unanswered rows are unchanged. The drafts of the rows sent move to their history; rows
+  outside the tab or the search keep theirs.
+- Each sent row's history entry holds the comment as sent and is marked **Sent to all rows**
+  (`scope: all` in the `comments` entry).
+- The message field is cleared when the turn went through, and kept when it failed.
+
+Headless, the same turn is `AiGenerator::refineAll($run, $rowIds, $message, $options)`: row ids
+of another run, of excluded rows, or that are no ids at all are ignored (the review's host passes
+the ids the client sent through it), and a blank message or no row left is refused with a
+`StagedRunException`.
+
 ### What a refine turn sends
 
 Only rows with a draft comment that are not excluded are sent. Submit with no such row is refused with a hint ("Comment on rows, or select rows and comment on them, before submitting the review."); a general message alone is not enough.
@@ -747,7 +774,7 @@ The rows go in chunks of the staging call size: `->batchSize()` rows per call, o
 - `_input` is the source row as the prompt showed it (left out for a run generated from scratch). The staging calls had no conversation, so this is how the AI knows what the row was generated from.
 - `_reason` is only on a failed row: why the last attempt failed.
 - `_edited` is only on a row with [hand edits](#editing-rows-by-hand): the fields the reviewer set. The instructions then tell the AI to keep their values.
-- `_comment` is the reviewer's draft comment.
+- `_comment` is the reviewer's draft comment (with [Apply to all rows](#applying-guidance-to-all-rows): the message, after the draft if there is one).
 
 A returned row is sanitized and merged over its current values (fields the AI leaves out are kept, and so are hand-edited fields, whatever the AI returns for them), and becomes ready; a failed row whose answer still misses a required field stays failed (`incomplete answer: missing …`). A row in `failed` stays (or becomes) failed with the AI's reason. A row the AI does not answer is unchanged. In every case the comment moves to the row's history.
 

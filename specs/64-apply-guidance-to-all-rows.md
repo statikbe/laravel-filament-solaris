@@ -1,6 +1,6 @@
 # 64 — Apply guidance to all rows of the review (spec 39, slice 4)
 
-> **Status:** Approved (2026-12-09).
+> **Status:** Implemented (2026-12-09), branch `feature/guidance-rerun`, not merged.
 >
 > **Date:** 2026-12-09.
 > **Context:** "Re-run all with this guidance", a slice of [39](39-conversational-preview-exploration.md)
@@ -53,3 +53,28 @@ kept on failure; disabled states; overlay and review page; a closed run refused.
 ## Docs
 
 `ai-generate-action.md` (review: applying guidance to all rows), CHANGELOG, `status.md`.
+
+## Deviations / implementation notes
+
+- **Relay:** a new `ReviewOperation::RefineAll` (`refine_all`). `ReviewStagedRun::REQUESTED` carries a
+  `rows` param (the row keys, `null` for the other operations); the overlay relays it as
+  `reviewRows`, `HostsStagedReview` as `$rows`; `ReviewOperation::handle()` / `perform()` pass it on.
+  The host never filters the ids itself: `AiGenerator::refineAll($run, $rowIds, $message, $options)`
+  keeps only integer ids of the run's non-excluded rows (`refine()` and `refineAll()` share one
+  `refineRows()` path). A blank message or no row left → `StagedRunException::nothingToApply()`
+  ("Write a message to the AI, and show the rows to apply it to.").
+- **Rows:** the component takes the table's filtered query (tab + search) minus excluded rows,
+  across pages, in table order — the same rows the button counts and the confirmation names,
+  recomputed on submit.
+- **History entry:** one entry per sent row with `scope: all`; its `text` is the comment exactly as
+  sent — the message, or the draft, a blank line and the message. The row modal shows a
+  "Sent to all rows" badge on it.
+- **Calls count:** `AiGenerator::stagedRefineCalls($run, $rows)` from the stored config's rows mode
+  and rows per call (from scratch 1, one per row N, batched ⌈N / perCall⌉). When the config cannot
+  be read the confirmation names the rows only.
+- **Disabled while empty:** the message field is now `->live(debounce: 500)`, so the button
+  follows the typing (a server round-trip per pause); the action also refuses server-side.
+- **Success notification:** "The AI revised the rows." (`review.notifications.refined_all`); a failure
+  uses `review.notifications.refine_all_failed`.
+- The message field's placeholder now mentions both uses.
+
