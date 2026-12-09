@@ -651,7 +651,7 @@ AiGenerateAction::make('importCompanies')
 
 1. **Stage.** The action runs inline, exactly as it would without the preview: the same chunks, prompts, retries, sanitizers and one call per row. Every generated row, and every failed one with its reason, is stored as a staged row on a `Staged` run. No destination is called: nothing is created, updated or handed to your handler, and no completion handler or notification runs yet. When every row failed with an error (the AI provider refused every call: out of credits, a bad key, an outage), no overlay opens: the run is marked `Failed` and the user gets the usual AI error notification. When only some rows failed with an error, the review shows a callout above the table with their count and the first error: as recorded to the user who started the run, as a generic message to other reviewers (unless `app.debug` is on).
 2. **Review.** The user is sent to the [review page](configuration.md#review-pages) when it can host the run, under the same conditions as **Resume** (see [Resuming an unfinished review](#resuming-an-unfinished-review)): it keeps the panel's navigation and gives the review a URL. Otherwise an overlay opens on the staged rows: a full-screen modal by default, a slide-over with `->previewSlideOver()`. Both show the rows in a table, with a column per schema field, the status, a marker for rows with a draft comment and one for rows changed in the last turn. Tabs above it — All, Ready, Failed, Commented, Excluded, each with an icon and the run's count — narrow the table; you can also search the generated values and page through the rows.
-   - **Row:** click a row to see its input next to the generated values, the failure reason and the comment history. Add a comment there, or exclude / include the row. **Previous** / **Next** step through the rows as the table shows them (its filter, search and sort, across pages; the heading reads "Row 3 · 1 of 2"), keeping a typed but not yet added comment as the row's draft. Exclude / include move on to the next row, and close the modal on the last one.
+   - **Row:** click a row to see its input next to the generated values, the failure reason and the history (comments and hand edits). Add a comment there, [edit the values by hand](#editing-rows-by-hand), or exclude / include the row. **Previous** / **Next** step through the rows as the table shows them (its filter, search and sort, across pages; the heading reads "Row 3 · 1 of 2"), keeping a typed but not yet added comment as the row's draft. Exclude / include move on to the next row, and close the modal on the last one.
    - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
 3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed.
 4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay, unless the write fails: the run is then `Failed` and keeps the rows it did not write (each chunk's rows are deleted once written).
@@ -677,6 +677,54 @@ run's stored config, so a closure metadata shows nothing there.
 Staged metadata needs the `add_metadata_to_solaris_staged_records_table` migration, see
 [Configuration › Staged rows](configuration.md#staged-rows).
 
+### Editing rows by hand
+
+A name in the wrong order or a mistyped email is quicker to fix by typing the right value than by
+another AI turn, and a failed row (`tom willems` without an email) can often be fixed by someone
+who knows the answer. The row modal shows the generated values as inputs, built from the run's
+response schema, with a **Save changes** button next to **Add comment**:
+
+| Schema type | Input |
+|---|---|
+| string | text input; a textarea for long text (a schema `maxLength` over 255, or a current value over 80 characters or with a line break) |
+| number / integer | numeric input (an integer accepts whole numbers only) |
+| boolean | toggle |
+| enum, including a `->forModel()` backed-enum column | select of the allowed values |
+| array / object | read-only |
+
+A value the schema does not describe is shown read-only too. **Save changes** validates the values
+against the schema (required fields, types, enum values, `maxLength` / `minimum`…), runs the run's
+sanitizers on them, exactly as on the AI's values, and stores **only the fields you changed**;
+saving without a change stores nothing. The modal stays open, so Previous / Next still work, and
+neither the row's draft comment nor the comment you are typing is touched. **Add comment** never
+validates the edit fields.
+
+- **Failed rows** can be fixed by hand: when your values make the row complete (every required
+  field has one), it becomes **Ready** and its failure reason moves to the history ("Fixed by
+  hand"). A partial fix is saved, and the row stays Failed until it is complete; a failed row's
+  required fields are marked but not enforced.
+- **Edited badge:** an edited value shows a gray *Edited* badge (pencil icon) in the table and the
+  row modal instead of its [metadata](#field-metadata-in-the-review) badge. Its AI metadata is
+  dropped, so a row whose flagged fields you fixed leaves the Needs attention tab.
+- **History:** every save adds an entry to the row's history, next to its comments: who, when,
+  and per changed field the old and the new value.
+- **Refine keeps hand edits:** a refine turn lists a row's hand-edited fields in `_edited` and
+  tells the AI to keep them, and any value the AI returns for them is ignored (see below).
+- **Approve** writes the values as stored: they are already sanitized.
+- **Access:** whoever may review the run (see [Who can review](#who-can-review)), while it is in
+  review, on the review page and in the overlay alike. Two reviewers saving the same row: the last
+  save wins.
+
+The review reads the schema and the sanitizers from the run's stored config, the same one the
+review page rebuilds the run from. Closure sanitizers are not stored: with a
+[configurator](#configurators-reviewusing) they are restored on save; without one the values are
+shown read-only and there is no Save changes (a value must never be stored unsanitized). A run
+whose config could not be stored offers no editing. Adding rows, undoing an edit, editing in the
+table cells and editing lists or objects are not supported in this version.
+
+Hand edits need the `add_edited_fields_to_solaris_staged_records_table` migration, see
+[Configuration › Staged rows](configuration.md#staged-rows).
+
 ### What a refine turn sends
 
 Only rows with a draft comment that are not excluded are sent. Submit with no such row is refused with a hint ("Comment on rows, or select rows and comment on them, before submitting the review."); a general message alone is not enough.
@@ -684,15 +732,16 @@ Only rows with a draft comment that are not excluded are sent. Submit with no su
 The rows go in chunks of the staging call size: `->batchSize()` rows per call, one per call with `->onePerCall()`, all at once for a run generated from scratch. Each chunk is one exchange in the run's laravel/ai conversation. The system instructions are the action's prompt (and `## User context`), and the message holds the general message under `## Reviewer message`, then a `## Records` block with one object per row:
 
 ```json
-{"_row": 42, "_input": {"name": "ACME nv"}, "name": "Acme", "vat": "BE0123456789", "_reason": "…", "_comment": "Wrong company: this is Acme Belgium."}
+{"_row": 42, "_input": {"name": "ACME nv"}, "name": "Acme", "vat": "BE0123456789", "_reason": "…", "_edited": ["vat"], "_comment": "Wrong company: this is Acme Belgium."}
 ```
 
 - `_row` is the staged row's id; the AI echoes it back in `records` (or uses it as the `identifier` in `failed`).
 - `_input` is the source row as the prompt showed it (left out for a run generated from scratch). The staging calls had no conversation, so this is how the AI knows what the row was generated from.
 - `_reason` is only on a failed row: why the last attempt failed.
+- `_edited` is only on a row with [hand edits](#editing-rows-by-hand): the fields the reviewer set. The instructions then tell the AI to keep their values.
 - `_comment` is the reviewer's draft comment.
 
-A returned row is sanitized and merged over its current values (fields the AI leaves out are kept), and becomes ready; a failed row whose answer still misses a required field stays failed (`incomplete answer: missing …`). A row in `failed` stays (or becomes) failed with the AI's reason. A row the AI does not answer is unchanged. In every case the comment moves to the row's history.
+A returned row is sanitized and merged over its current values (fields the AI leaves out are kept, and so are hand-edited fields, whatever the AI returns for them), and becomes ready; a failed row whose answer still misses a required field stays failed (`incomplete answer: missing …`). A row in `failed` stays (or becomes) failed with the AI's reason. A row the AI does not answer is unchanged. In every case the comment moves to the row's history.
 
 The conversation is stored by laravel/ai under the signed-in user, so run laravel/ai's conversation migrations (`php artisan vendor:publish --tag=ai-migrations`), as for [conversational refinement on `AiFormAction`](ai-form-action.md#conversational-refinement).
 
@@ -768,7 +817,7 @@ Closing the step closes the action. For a record action, the step lists only the
 
 ### Things to know
 
-- Sanitizers run when a row is staged and when it is refined. Approve writes the staged values as stored, without sanitizing them again.
+- Sanitizers run when a row is staged, when it is refined and when a reviewer saves a hand edit. Approve writes the staged values as stored, without sanitizing them again.
 - A refine turn does not resend the action's attachments.
 - On approve, the rows are written in chunks of the staging call size over the non-excluded rows, so the chunks a `->handleChunkUsing()` handler receives shift when rows are excluded.
 - A model source row is fetched again on approve, so `->updateRecords()` writes to the current record; a row whose record was deleted meanwhile fails with `source record no longer exists`.

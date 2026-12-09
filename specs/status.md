@@ -12,7 +12,7 @@
 | | |
 |---|---|
 | Suite | 2154 Pest tests (observed 2026-12-09 on `main`, `--parallel`), PHPStan level 5 |
-| Numbered specs | 61 in `specs/` |
+| Numbered specs | 63 in `specs/` |
 | Release | everything sits under CHANGELOG *Unreleased* |
 | Unpushed | nothing: `main` and `origin/main` at `d9e8ae5` (2026-12-09) |
 
@@ -41,9 +41,10 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
    configurators; merged + pushed). Review UX round from browser testing (2026-12-07/09, merged +
    pushed): all-errored runs not staged, row Previous / Next, fresh runs open on the review page,
    tabs with counts, scrolling overlay, problems table. [Spec 61](61-field-metadata-on-generate-side.md)
-   ✅ (field metadata on the generate side + review badges / Needs attention). Next: spec 62
-   (`RowRejected` + context-column guard, MF #18/#19), then hand editing, "re-run all with this
-   guidance", one-row-at-a-time review, the form side of 39.
+   ✅ (field metadata on the generate side + review badges / Needs attention). Spec 62
+   (`RowRejected` + context-column guard, MF #18/#19). [Spec 63](63-edit-staged-rows.md) ✅
+   (editing staged rows by hand; implemented 2026-12-09 on `feature/edit-staged-rows`, not
+   merged). Next: "re-run all with this guidance", one-row-at-a-time review, the form side of 39.
 5. **Guidance re-run seam** (spec 41 §7 step 7) and **presets parity on the generate side**
    (spec 35 Part A); then the deferred headless batch/queued docs, once the API is stable.
 6. **Release 1.0.**
@@ -69,6 +70,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 | Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🔧 in slices | Approach A + staged-write-on-approve settled. Slice 1 = spec 59 (generate side), slice 2 = spec 60 (review page + queued staging), then the review UX round and spec 61. Next: hand editing, guidance re-run, one-row review, the form side |
 | Review generated rows before writing ([spec 59](59-review-generated-rows.md)) | ✅ merged + pushed | `AiGenerateAction::withPreview()` / `->previewSlideOver()`; headless `stageInline()` / `refine()` / `commit()` / `discard()`; `solaris_staged_records`; `ReviewStagedRun` component + `HostsStagedReview`; staged pruning window. Browser-checked 2026-12-07/09 in `../filament4-tester` |
 | Review page, queued staging, configurators ([spec 60](60-review-page-and-queued-staging.md)) | ✅ merged + pushed | `StagedRunConfigurator` (`configure()` / `canReview()`) via `->reviewUsing()`; encrypted `StagedRunConfig` + `fromStagedRun()` / `stagedRunOptions()` with a fail-closed restore check; `stageQueued()` + `Staging` + ready notification (`batch_tracking.review.notify`); queued approve (`CommitStagedChunkJob`, `commit()` returns `BatchSummary\|SolarisBatchRun`); plugin `->reviews()` index + review page, tenant-bound; queued previews on the action; tools on plain queued runs via a configurator. Browser-checked 2026-12-07/09 in `../filament4-tester`. Next slices: hand editing, re-run with guidance, one-at-a-time review, the form side of 39 |
+| Editing staged rows by hand ([spec 63](63-edit-staged-rows.md)) | ✅ implemented (2026-12-09), branch `feature/edit-staged-rows`, not merged | Row modal inputs from the run's stored schema (`AiGenerator::stagedRowEditor()` → internal `StagedRowEditor`), validated + sanitized on save, changed fields only; `edited_fields` column (new migration); Edited badge replaces metadata, history entries `kind: edit`; failed → Ready when complete; refine sends `_edited` and keeps those fields. Closure sanitizers without a configurator → read-only. Browser check pending |
 | Field metadata on the generate side ([spec 61](61-field-metadata-on-generate-side.md)) | ✅ merged + pushed (2026-12-09) | `->fieldMetadata()` on `AiGenerator` / `AiGenerateAction` (no argument = evidence, also on `AiFormAction`); envelopes unwrapped before sanitize/write; `RowResult->metadata`, `WrittenRecord->metadata`; staged `metadata` column, refine keeps it; review badges + row modal + Needs attention tab; config value objects read payloads stored before a new property (`UnserializesWithDefaults`). Solaris never stores metadata after the write |
 | Handler terminal, agent reuse, per-row attachments ([spec 41](41-handler-terminal-and-agent-reuse.md)) | ✅ decided | Decisions taken 2026-09-24 (§6); decision 3 (definition/run split) reversed 2026-10-14. Step 1 of its §7 sequencing is now spec 43 |
 | Per-field selection in the preview — spec 42 step 1 ([spec 44](44-per-field-selection.md)) | ✅ merged | Plumbing generic (keyed by preview item), enabled on `AiFormAction` only. Selectable fields are read from the action's config on accept, never from client state |

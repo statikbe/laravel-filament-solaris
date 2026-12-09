@@ -1,6 +1,6 @@
 # 63 — Editing staged rows by hand (spec 39, slice 3)
 
-> **Status:** Approved (2026-12-09).
+> **Status:** Implemented (2026-12-09), branch `feature/edit-staged-rows`, not merged.
 >
 > **Date:** 2026-12-09.
 > **Context:** Next slice of [39](39-conversational-preview-exploration.md), after
@@ -75,3 +75,55 @@ overlay; approve writes the edited values.
 
 `ai-generate-action.md` (review: editing rows), `configuration.md` (the migration), CHANGELOG,
 `status.md`.
+
+---
+
+## Deviations / implementation notes
+
+- **Where the schema and the sanitizers come from.** The review component never holds the
+  generator (spec 59), and the overlay's action cannot hand it one synchronously. So both on the
+  review page and in the overlay the component reads them from the run's encrypted stored config,
+  like `stagedFieldMetadata()` (spec 61): the new static `AiGenerator::stagedRowEditor($run)` builds
+  an internal `Support\Batch\StagedRowEditor` from the stored `->schema()` properties (a `Handle`
+  run) or the `->forModel()` columns through `ModelSchemaResolver` (so backed-enum casts are enums),
+  plus the stored class sanitizers. The stored config is the action's config at staging time, so
+  "the action's config in the overlay" holds. A run whose config could not be stored (or holds no
+  schema) offers no editing.
+- **Closure sanitizers are not in the stored config.** With a `reviewUsing()` configurator they are
+  restored on save via `fromStagedRun()` (its restore check guarantees they are back). Without one
+  (possible for an inline-staged overlay run) the edit fields are shown read-only and there is no
+  Save changes: storing a value unsanitized would reopen the stored-XSS gap spec 40 closed.
+- **Long text vs text.** JSON schema has no "long text", so a string is a textarea when its schema
+  `maxLength` is over 255, or its current value is over 80 characters or has a line break;
+  otherwise a text input. A failed row's empty long field is therefore a text input.
+- **Validation.** Required (from the schema's `required`; `->forModel()` non-nullable columns),
+  numeric / integer, enum `in` (Filament's select), plus the schema's `minLength` / `maxLength` /
+  `minimum` / `maximum` when present. Required is enforced only on **Save changes** (Add comment
+  never trips on the edit fields), and not on a row with a failure reason: decision 4 lets a partial
+  fix of a failed row be saved, so its required fields are marked but not enforced.
+- **Booleans.** A toggle cannot show "no value": off over a missing value is not a change by itself;
+  when a failed row is made Ready, a required boolean left off is stored as `false` with the fix.
+- **Changes.** Values are cast to the schema type (numbers compare by value, so `3` vs `3.0` is no
+  change), sanitized, and compared again: a value the sanitizer turns back into the stored one is no
+  change. Blank inputs store `null`.
+- **History entry:** `{kind: edit, user_id, user_name, edited_at, changes: {field: [old, new]}}`,
+  plus `fixed: true` and the old `reason` when the save made a failed row complete. The display name
+  is the user's Filament name (`HasName`), else `name`, else `email`, else the id. An excluded row
+  that failed is fixed the same way (reason cleared, it stays Excluded; Include then makes it Ready).
+- **Commented tab.** Edit entries share the `comments` array, so `whereCommented()` now counts a row
+  with edits only when its history also holds an entry without a `kind` (driver-specific SQL for
+  SQLite, PostgreSQL, MySQL / MariaDB; tested on SQLite only; an unknown driver counts any history).
+- **Refine.** `_edited` is added to a record only when it has hand edits, and the keep instruction
+  (and `_edited` in the leave-out list) only when a sent record has any, so other prompts are
+  unchanged. The merge drops the AI's values and metadata for edited fields; a hand-edited required
+  field counts as present.
+- **Save** submits the row modal's form through a footer action
+  (`makeModalSubmitAction('saveRow', ['save' => true])`) and halts, keeping the modal open; the
+  fields are refilled with the stored (sanitized) values. Unsaved edits are not kept when moving to
+  Previous / Next (only a typed comment is, as before).
+- **Row modal layout.** The read-only Proposed section (with metadata keys) stays; the edit fields
+  are a "Values" section of the modal's form above the comment box. The history heading is now
+  "History" (comments and edits).
+- `SolarisStagedRecord::updateWhileStaged()` is public now (the editor stores through it, so a save
+  never lands on a run approved or discarded meanwhile).
+
