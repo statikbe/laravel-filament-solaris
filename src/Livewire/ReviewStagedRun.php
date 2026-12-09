@@ -862,7 +862,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                     ->maxLength(self::COMMENT_MAX_LENGTH)
                     ->rows(3),
             ] : []),
-            $part('history')->visible(($record->comments ?? []) !== []),
+            $part('history')->visible($record->history() !== []),
         ];
     }
 

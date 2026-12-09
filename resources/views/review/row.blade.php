@@ -82,12 +82,12 @@
             <p class="whitespace-pre-line text-sm">{{ $record->draft_comment }}</p>
         </section>
     @endif
-@elseif ($part === 'history' && ($record->comments ?? []) !== [])
+@elseif ($part === 'history' && ($history = $record->history()) !== [])
     <section>
         <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.history') }}</h3>
 
             <ol class="flex flex-col gap-3 text-sm">
-                @foreach ($record->comments as $entry)
+                @foreach ($history as $entry)
                     @if (($entry['kind'] ?? null) === \Statikbe\FilamentSolaris\Support\Batch\StagedRowEditor::HISTORY_KIND)
                         {{-- A hand edit (spec 63): who, when, and per changed field the old and the new value. --}}
                         <li class="fi-solaris-review-edit rounded-lg border border-gray-200 p-3 dark:border-white/10">

@@ -9,6 +9,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Livewire\Features\SupportTesting\Testable;
@@ -428,6 +429,7 @@ it('stores nothing when nothing changed', function () {
 
     expect($row->edited_fields)->toBeNull()
         ->and($row->comments)->toBe([])
+        ->and($row->edits)->toBe([])
         ->and($row->updated_at->equalTo($before))->toBeTrue();
 });
 
@@ -521,14 +523,14 @@ it('makes a failed row ready when the edit supplies every required value, moving
     saveEdits(openEdit($run, 1), ['name' => 'Tom Willems'])->assertHasNoFormErrors();
 
     $row = editRow($run, 1);
-    $entry = $row->comments[0];
+    $entry = $row->edits[0];
 
     expect($row->status)->toBe(StagedRecordStatus::Ready)
         ->and($row->reason)->toBeNull()
         ->and($row->is_error)->toBeFalse()
         ->and($row->proposed)->toBe(['name' => 'Tom Willems'])
         ->and($row->edited_fields)->toBe(['name'])
-        ->and($entry['kind'])->toBe('edit')
+        ->and($row->comments)->toBe([])
         ->and($entry['fixed'])->toBeTrue()
         ->and($entry['reason'])->toBe('no email given');
 });
@@ -543,7 +545,7 @@ it('keeps a failed row failed when the edit misses a required value', function (
     expect($row->status)->toBe(StagedRecordStatus::Failed)
         ->and($row->reason)->toBe('no email given')
         ->and($row->proposed)->toBe(['description' => 'A person'])
-        ->and($row->comments[0])->not->toHaveKey('fixed');
+        ->and($row->edits[0])->not->toHaveKey('fixed');
 });
 
 it('approves the edited values as stored', function () {
@@ -567,13 +569,13 @@ it('adds a history entry with who, when and per changed field the old and the ne
     saveEdits(openEdit($run, 0), ['name' => 'Acme Corp', 'weight' => '7'])
         ->assertMountedActionModalSee(['Edited by Ann Reviewer', 'Name', 'Acme', 'Acme Corp']);
 
-    expect(editRow($run, 0)->comments)->toBe([[
-        'kind' => 'edit',
-        'user_id' => 1,
-        'user_name' => 'Ann Reviewer',
-        'edited_at' => now()->toIso8601String(),
-        'changes' => ['name' => ['Acme', 'Acme Corp'], 'weight' => [3, 7]],
-    ]]);
+    expect(editRow($run, 0)->comments)->toBe([])
+        ->and(editRow($run, 0)->edits)->toBe([[
+            'user_id' => 1,
+            'user_name' => 'Ann Reviewer',
+            'edited_at' => now()->toIso8601String(),
+            'changes' => ['name' => ['Acme', 'Acme Corp'], 'weight' => [3, 7]],
+        ]]);
 });
 
 it('does not count a row with only edits in its history as commented', function () {
@@ -589,6 +591,26 @@ it('does not count a row with only edits in its history as commented', function 
     editRow($run, 0)->forceFill(['comments' => [...editRow($run, 0)->comments, ['text' => 'x', 'sent_at' => now()->toIso8601String(), 'turn' => 1, 'outcome' => 'updated', 'changed' => []]]])->save();
 
     expect(editReview($run)->instance()->counts()['commented'])->toBe(1);
+});
+
+it('shows comments and edits in one history, in time order', function () {
+    $run = editRun();
+    $row = editRow($run, 0);
+    $row->forceFill(['comments' => [['text' => 'Shorter please', 'sent_at' => '2026-12-09T09:00:00+00:00', 'turn' => 1, 'outcome' => 'updated', 'changed' => []]]])->save();
+    $this->travelTo(Carbon::parse('2026-12-09T10:00:00+00:00'));
+
+    saveEdits(openEdit($run, 0), ['name' => 'Acme Corp']);
+    $this->travelTo(Carbon::parse('2026-12-09T11:00:00+00:00'));
+    editRow($run, 0)->forceFill(['comments' => [...editRow($run, 0)->comments, ['text' => 'Now the email', 'sent_at' => '2026-12-09T11:00:00+00:00', 'turn' => 2, 'outcome' => 'updated', 'changed' => []]]])->save();
+
+    expect(array_map(
+        fn (array $entry): string => $entry['text'] ?? 'edit',
+        editRow($run, 0)->history(),
+    ))->toBe(['Shorter please', 'edit', 'Now the email']);
+
+    editReview($run)
+        ->mountTableAction('review', editRow($run, 0))
+        ->assertSeeInOrder(['Shorter please', 'Edited by Ann Reviewer', 'Now the email']);
 });
 
 it('shows an Edited badge for an edited value, clears its metadata and takes the row off Needs attention', function () {
@@ -646,7 +668,7 @@ it('lets a colleague the configurator allows edit, and refuses other users', fun
     editor(2, 'Bob Colleague');
     saveEdits(openEdit($run, 0), ['name' => 'Acme Corp']);
 
-    expect(editRow($run, 0)->comments[0]['user_name'])->toBe('Bob Colleague');
+    expect(editRow($run, 0)->edits[0]['user_name'])->toBe('Bob Colleague');
 
     editor(3, 'Eve');
     Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])->assertForbidden();

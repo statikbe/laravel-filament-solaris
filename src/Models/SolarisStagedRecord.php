@@ -9,6 +9,7 @@ use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\Concerns\HasDisplayReason;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRowEditor;
 
 /**
  * One generated row of a Staged run, waiting for review before it is written
@@ -24,6 +25,7 @@ use Statikbe\FilamentSolaris\Models\Concerns\HasDisplayReason;
  * @property ?array $proposed
  * @property ?array<string, array<string, mixed>> $metadata per-field metadata (spec 61): field => keys; null without ->fieldMetadata() and on failed rows
  * @property ?array<int, string> $edited_fields the fields a reviewer set by hand (spec 63); null when none
+ * @property array<int, array<string, mixed>> $edits hand edits (spec 63): user, edited at, field => [old, new]
  * @property StagedRecordStatus $status
  * @property ?string $reason
  * @property bool $is_error the reason is a caught exception's message ({@see HasDisplayReason})
@@ -49,6 +51,7 @@ class SolarisStagedRecord extends Model
         'is_error',
         'draft_comment',
         'comments',
+        'edits',
         'changed_in_turn',
     ];
 
@@ -58,6 +61,7 @@ class SolarisStagedRecord extends Model
     protected $attributes = [
         'status' => 'ready',
         'comments' => '[]',
+        'edits' => '[]',
         'is_error' => false,
     ];
 
@@ -69,6 +73,7 @@ class SolarisStagedRecord extends Model
         'edited_fields' => 'array',
         'status' => StagedRecordStatus::class,
         'comments' => 'array',
+        'edits' => 'array',
         'changed_in_turn' => 'integer',
         'is_error' => 'boolean',
     ];
@@ -133,24 +138,26 @@ class SolarisStagedRecord extends Model
     public static function whereCommented(Builder $query): Builder
     {
         return $query->where(fn (Builder $q) => static::whereHasDraft($q))
-            ->orWhere(fn (Builder $q) => $q->whereJsonLength('comments', '>', 0)
-                ->where(fn (Builder $q) => $q->whereNull('edited_fields')->orWhereRaw(static::sentCommentSql($q))));
+            ->orWhere(fn (Builder $q) => $q->whereJsonLength('comments', '>', 0));
     }
 
     /**
-     * SQL that is true when the row's history holds an entry without a `kind`
-     * — a sent comment, not a hand edit. Unknown drivers count any history.
+     * The row's history in time order: sent comments and hand edits (spec 63),
+     * each edit tagged `kind: edit` for the view. Entries without a time keep
+     * their place before the timed ones.
+     *
+     * @return list<array<string, mixed>>
      */
-    protected static function sentCommentSql(Builder $query): string
+    public function history(): array
     {
-        $column = $query->getQuery()->getGrammar()->wrap($query->qualifyColumn('comments'));
+        $entries = [
+            ...array_map(fn (array $comment): array => [...$comment, '_at' => (string) ($comment['sent_at'] ?? '')], $this->comments ?? []),
+            ...array_map(fn (array $edit): array => [...$edit, 'kind' => StagedRowEditor::HISTORY_KIND, '_at' => (string) ($edit['edited_at'] ?? '')], $this->edits ?? []),
+        ];
 
-        return match ($query->getModel()->getConnection()->getDriverName()) {
-            'sqlite' => 'exists (select 1 from json_each('.$column.') where json_extract(json_each.value, \'$.kind\') is null)',
-            'pgsql' => 'exists (select 1 from json_array_elements('.$column.'::json) as solaris_entry where solaris_entry->>\'kind\' is null)',
-            'mysql', 'mariadb' => 'json_length('.$column.') > coalesce(json_length(json_extract('.$column.', \'$[*].kind\')), 0)',
-            default => '1 = 1',
-        };
+        usort($entries, fn (array $a, array $b): int => strcmp($a['_at'], $b['_at']));
+
+        return array_map(fn (array $entry): array => array_diff_key($entry, ['_at' => true]), $entries);
     }
 
     public function hasDraftComment(): bool

@@ -26,8 +26,8 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *
  * Saving stores the changed fields only (sanitized like the AI's values, a
  * value the sanitizer turns back into the stored one is no change), adds them
- * to `edited_fields`, drops their metadata, appends a `kind: edit` entry to the
- * row's history, and makes a failed row whose values are now complete Ready
+ * to `edited_fields`, drops their metadata, appends an entry to the row's
+ * `edits` (its history next to the sent `comments`), and makes a failed row whose values are now complete Ready
  * (its reason moves to the entry). Nothing changed → nothing stored.
  *
  * @internal
@@ -52,7 +52,7 @@ final class StagedRowEditor
     /** A current value longer than this makes a string a long text. */
     public const LONG_TEXT_VALUE_LENGTH = 80;
 
-    /** The `kind` of a hand edit in the row's history (comment entries have none). */
+    /** The `kind` {@see SolarisStagedRecord::history()} gives a hand edit, so the view can tell it from a comment. */
     public const HISTORY_KIND = 'edit';
 
     /**
@@ -219,7 +219,6 @@ final class StagedRowEditor
         }
 
         $entry = [
-            'kind' => self::HISTORY_KIND,
             'user_id' => $editor?->getAuthIdentifier(),
             'user_name' => self::editorName($editor),
             'edited_at' => $at ?? now()->toIso8601String(),
@@ -244,7 +243,7 @@ final class StagedRowEditor
             }
         }
 
-        $attributes['comments'] = [...$row->comments, $entry];
+        $attributes['edits'] = [...($row->edits ?? []), $entry];
 
         return $row->updateWhileStaged($attributes);
     }

@@ -269,7 +269,7 @@ it('adds conversation_id when upgrading a runs table created without it', functi
     expect(Schema::hasColumn($runs, 'conversation_id'))->toBeTrue();
 });
 
-it('adds edited_fields to a staged records table created without it, idempotently, and casts it (spec 63)', function () {
+it('adds edited_fields and edits to a staged records table created without them, idempotently, and casts them (spec 63)', function () {
     $staged = FilamentSolaris::config()->getBatchStagedRecordsTable();
     $migration = dirname(__DIR__, 3).'/database/migrations/add_edited_fields_to_solaris_staged_records_table.php';
 
@@ -278,15 +278,23 @@ it('adds edited_fields to a staged records table created without it, idempotentl
     (include $migration)->up();
     expect(array_filter(Schema::getColumnListing($staged), fn (string $c) => $c === 'edited_fields'))->toHaveCount(1);
 
-    // An upgrade from a release without it: added once.
-    Schema::table($staged, fn ($table) => $table->dropColumn('edited_fields'));
+    // An upgrade from a release without them: added once.
+    Schema::table($staged, fn ($table) => $table->dropColumn(['edited_fields', 'edits']));
     (include $migration)->up();
     (include $migration)->up();
 
-    expect(array_filter(Schema::getColumnListing($staged), fn (string $c) => $c === 'edited_fields'))->toHaveCount(1);
+    expect(array_filter(Schema::getColumnListing($staged), fn (string $c) => in_array($c, ['edited_fields', 'edits'], true)))->toHaveCount(2);
 
-    $row = stageRow(stagedRun(), ['edited_fields' => ['name']]);
+    // An install that already ran the first version of this migration (edited_fields only): edits is added.
+    Schema::table($staged, fn ($table) => $table->dropColumn('edits'));
+    (include $migration)->up();
+
+    expect(Schema::hasColumn($staged, 'edits'))->toBeTrue();
+
+    $row = stageRow(stagedRun(), ['edited_fields' => ['name'], 'edits' => [['user_id' => 1, 'changes' => ['name' => ['a', 'b']]]]]);
 
     expect($row->edited_fields)->toBe(['name'])
-        ->and(stageRow(stagedRun())->edited_fields)->toBeNull();
+        ->and($row->edits)->toBe([['user_id' => 1, 'changes' => ['name' => ['a', 'b']]]])
+        ->and(stageRow(stagedRun())->edited_fields)->toBeNull()
+        ->and(stageRow(stagedRun())->edits)->toBe([]);
 });

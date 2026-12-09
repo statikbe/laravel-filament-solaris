@@ -43,9 +43,11 @@ a failed row (`tom willems` without an email) can often be fixed by someone who 
 
 `solaris_staged_records` gets `edited_fields` (json, nullable): the fields a reviewer set, so the
 badge, the refine lock and the history can tell them apart from AI values. The history entry goes
-into the existing `comments` array with a `kind` of `edit` (existing entries are comments), the
-editor's id and display name, the time, and `changes` (field => [old, new]). A new package
-migration adds the column (no-op when present), like `add_metadata_to_solaris_staged_records_table`.
+into its own `edits` column (json), next to the sent comments in `comments`: the editor's id and
+display name, the time, and `changes` (field => [old, new]); the row modal shows both in time order.
+A new package migration adds the columns (each skipped when present), like
+`add_metadata_to_solaris_staged_records_table`. (First implemented with the edits inside `comments`
+and a `kind` key; changed the same day, see the implementation notes.)
 
 ## Behaviour
 
@@ -106,13 +108,14 @@ overlay; approve writes the edited values.
 - **Changes.** Values are cast to the schema type (numbers compare by value, so `3` vs `3.0` is no
   change), sanitized, and compared again: a value the sanitizer turns back into the stored one is no
   change. Blank inputs store `null`.
-- **History entry:** `{kind: edit, user_id, user_name, edited_at, changes: {field: [old, new]}}`,
+- **History entry** (in `edits`): `{user_id, user_name, edited_at, changes: {field: [old, new]}}`,
   plus `fixed: true` and the old `reason` when the save made a failed row complete. The display name
   is the user's Filament name (`HasName`), else `name`, else `email`, else the id. An excluded row
   that failed is fixed the same way (reason cleared, it stays Excluded; Include then makes it Ready).
-- **Commented tab.** Edit entries share the `comments` array, so `whereCommented()` now counts a row
-  with edits only when its history also holds an entry without a `kind` (driver-specific SQL for
-  SQLite, PostgreSQL, MySQL / MariaDB; tested on SQLite only; an unknown driver counts any history).
+- **Commented tab.** First built with the edits inside `comments`, which needed driver-specific SQL
+  to tell comments from edits. Changed 2026-12-09 (Sten): edits have their own `edits` column, so
+  `whereCommented()` is again plain Eloquent (`whereJsonLength('comments', '>', 0)` or a draft) and
+  `SolarisStagedRecord::history()` merges both for the modal.
 - **Refine.** `_edited` is added to a record only when it has hand edits, and the keep instruction
   (and `_edited` in the leave-out list) only when a sent record has any, so other prompts are
   unchanged. The merge drops the AI's values and metadata for edited fields; a hand-edited required

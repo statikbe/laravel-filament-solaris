@@ -27,6 +27,7 @@ return new class extends Migration
             $table->boolean('is_error')->default(false); // the reason is a caught exception's message
             $table->text('draft_comment')->nullable();
             $table->json('comments')->nullable();
+            $table->json('edits')->nullable(); // hand edits: who, when, old → new (spec 63)
             $table->unsignedInteger('changed_in_turn')->nullable();
             $table->timestamps();
 

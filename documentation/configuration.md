@@ -290,7 +290,7 @@ php artisan migrate
 
 Without it, staging a run with field metadata fails on the unknown column.
 
-**Hand edits.** A staged row lists the fields a reviewer [edited by hand](ai-generate-action.md#editing-rows-by-hand) in an `edited_fields` column, added by the `add_edited_fields_to_solaris_staged_records_table` package migration (fresh installs get it from `create_solaris_staged_records_table`). When upgrading, publish the migrations and run the new one:
+**Hand edits.** A staged row lists the fields a reviewer [edited by hand](ai-generate-action.md#editing-rows-by-hand) in an `edited_fields` column, and the edits themselves (who, when, old → new) in an `edits` column next to the sent `comments`. Both are added by the `add_edited_fields_to_solaris_staged_records_table` package migration (fresh installs get them from `create_solaris_staged_records_table`). When upgrading, publish the migrations and run the new one:
 
 ```bash
 php artisan vendor:publish --tag="filament-solaris-migrations"
