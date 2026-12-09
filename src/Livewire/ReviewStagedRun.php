@@ -254,7 +254,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $reasoning = $metadata['reasoning'] ?? null;
         $title = is_string($reasoning) && $reasoning !== '' ? ' title="'.e($reasoning).'"' : '';
 
-        return new HtmlString('<span class="ms-2 inline-flex align-middle"'.$title.'>'.MetadataBadgeRenderer::render($badge, $this)->toHtml().'</span>');
+        // Inline style: the app's theme build doesn't scan this PHP for Tailwind classes, so `ms-2` would be missing.
+        return new HtmlString('<span style="margin-inline-start: 0.5rem; display: inline-flex; vertical-align: middle;"'.$title.'>'.MetadataBadgeRenderer::render($badge, $this)->toHtml().'</span>');
     }
 
     /**
