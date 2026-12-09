@@ -302,7 +302,7 @@ the same component). Noted 2026-10-15 while designing spec 44.
 
 ---
 
-### 18. Handlers can't fail a row with a reason meant for reviewers
+### 18. Handlers can't fail a row with a reason meant for reviewers ✅ Shipped
 
 Every exception a handler throws becomes `handler error: <message>` with `is_error`, so the
 review screens show it as "An error occurred while processing this row." unless `app.debug`
@@ -313,9 +313,13 @@ email that already exists) has no way to give colleagues a readable reason. Idea
 handlers and write hooks alike. Open: whether `Create` / `Update` validation failures should
 use it too. Noted 2026-12-08 from browser testing.
 
+**Shipped:** see `specs/62-row-rejections-and-context-guard.md` — `Contracts\RejectsRow` +
+`Exceptions\RowRejected::because()`, from `Handle` handlers and `Create` / `Update` writes (a
+model observer); not from `afterWritten` hooks (the row is written, it stays a hook error).
+
 ---
 
-### 19. Rows that none of the prompt context columns match are still sent to the AI
+### 19. Rows that none of the prompt context columns match are still sent to the AI ✅ Shipped
 
 `->promptContextColumns([...])` narrows each row to those keys (`BatchPromptBuilder::contextForRow()`).
 When a row has none of them — an uploaded file whose headers differ, a title line parsed as the
@@ -324,3 +328,7 @@ vague AI reason ("only an _index was given"). Options: fail such a row before th
 reason ("none of the prompt context columns [name, email] are in this row"), and/or warn once per
 run when no row matches. Open: whether a row with *some* but not all context columns should pass
 (probably yes). Noted 2026-12-09 from browser testing the tester's CSV import with a plain-text file.
+
+**Shipped:** see `specs/62-row-rejections-and-context-guard.md` — such a row fails before the AI
+call (`none of the prompt context columns (…) are in this row`, not `is_error`); a partial match is
+sent; no separate per-run warning.

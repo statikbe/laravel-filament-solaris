@@ -190,6 +190,8 @@ AiGenerateAction::make('enrich-articles')
 
 When `->promptContextColumns()` is not called, the full row (minus the primary key and auto-timestamps) is included.
 
+A row that has **none** of the context columns is not sent: it fails before the AI call with `none of the prompt context columns (title, author, published_at) are in this row` (see [the guard](ai-generator.md#rows-without-any-context-column)).
+
 ### Prompt closure `$rows` injection
 
 When `->prompt()` receives a `Closure`, it is called **once per batch** with the batch's rows injected as `$rows` (an `array<int, array<string, mixed>>`). `$rows` is the **same filtered view the AI receives** in the `## Records` block — `->promptContextColumns()` whitelisting and auto-exclusions apply, and the synthetic identifier key is omitted — so echoing `$rows` into your prompt can't leak columns you deliberately withheld. Filament's standard named arguments (`$record`, `$livewire`, `$get`, …) are unchanged — `$record` refers to the action's host, while `$rows` is the current batch of iteration items:
@@ -206,7 +208,7 @@ AiGenerateAction::make('personalise-subject-lines')
 
 ### Partial-failure handling
 
-Each batch is wrapped in its own `try/catch`. If the AI call for a batch still fails after its retries, every row of that batch is recorded as a failure with the error message as reason; if a write-back fails, that row is recorded as a failure (`write error: …`). Neither is `report()`ed (a failed AI call still dispatches `SolarisResponseFailed`). The loop continues with the next batch.
+Each batch is wrapped in its own `try/catch`. If the AI call for a batch still fails after its retries, every row of that batch is recorded as a failure with the error message as reason; if a write-back fails, that row is recorded as a failure (`write error: …`; a [`RowRejected`](ai-generator.md#rejecting-a-row) thrown by a model observer fails it with its own reason instead). Neither is `report()`ed (a failed AI call still dispatches `SolarisResponseFailed`). The loop continues with the next batch.
 
 In `forModel` mode the schema unconditionally includes a `failed: [{identifier, reason}]` array. The AI can report individual row failures within a batch (e.g. a record it could not process) by populating that array. Failures from AI-reported errors, silent drops (input rows the AI never echoed), hallucinated identifiers' rows, write errors, and whole-batch AI errors are all aggregated into a `FailedRecord[]` list. Each `FailedRecord` carries:
 
@@ -347,6 +349,9 @@ class-string `->handleUsing()` needs it too, or `->forModel()` (then it must be 
 
 What a `RowResult` holds, handler errors becoming failed rows, and run-wide failure identifiers
 are those of [`Handle` destinations](ai-generator.md#send-results-to-your-code-handleusing--handlebulk).
+To reject a row with a reason a reviewer may read, throw `RowRejected::because('…')` from the
+handler (or from a model observer with `->createRecords()` / `->updateRecords()`): see
+[Rejecting a row](ai-generator.md#rejecting-a-row).
 A custom `->outputSchema()` works in batched mode. The handler setters are mutually exclusive with
 `->createRecords()` / `->updateRecords()`.
 

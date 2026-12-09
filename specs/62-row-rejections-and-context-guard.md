@@ -1,6 +1,7 @@
 # 62 — Readable row rejections and the context-column guard
 
-> **Status:** Approved (2026-12-09).
+> **Status:** Implemented (2026-12-09), branch `feature/row-rejections`, not merged.
+> See [Deviations / implementation notes](#deviations--implementation-notes).
 >
 > **Date:** 2026-12-09.
 > **Context:** Two gaps found while browser-testing the reviews in `../filament4-tester`
@@ -46,3 +47,51 @@ without context columns.
 
 `ai-generator.md` (handlers and write failures: rejecting a row; prompt context columns: the guard),
 `ai-generate-action.md` (short pointers), CHANGELOG, `missing-features.md` #18 / #19 marked done.
+
+## Deviations / implementation notes
+
+No deviation from decisions 1–6. Choices made while implementing:
+
+### Rejection (decisions 1–4)
+
+- `RejectsRow` does **not** extend `NotRetryable`: `NotRetryable` still means an error (prefixed,
+  `is_error`, reported). `RetryPolicy::forHandlers()` vetoes both, before `retryWhen`.
+- One place turns a write throw into a failure: `BatchProcessor::writeFailure()`, for `writeRow()`
+  and `commitChunk()` (so `Handle::bulk()` rejects every row of its chunk). Every path writes
+  through it — inline, the queued worker, the inline approve (`writeReconciled()`) and the queued
+  approve (`CommitStagedChunkJob` → `commitStagedSlice()`). `afterRow()` / `afterChunk()` hooks
+  are untouched, so a `RejectsRow` there stays `row hook error:` / `chunk hook error:` (reported).
+- `HandlerTerminal::call()` skips `report()` for a `RejectsRow` (as for `JobInterruptedException`).
+- `RowRejected` is `final` with a `because()` factory only; the message is the reason, verbatim.
+
+### Context-column guard (decisions 5–6)
+
+- `BatchPromptBuilder::missingContextReason(array|Model $row): ?string` — null without context
+  columns or when `contextForRow()` (auto-exclusions, then the whitelist) is non-empty. A column
+  present with a `null` value counts as present.
+- `BatchProcessor` takes an optional `precheck` closure (`(row, position): ?string`). `process()`
+  fails the rows it rejects (identifier and run-wide position as they would have been) and sends
+  the rest **keeping their chunk positions as keys**, so `_index` values and run-wide indexes do
+  not shift; a chunk left empty makes no call. `processEach()` checks before the row's prompt,
+  files and call. The skipped rows' failures come first in the chunk's outcome.
+- `BatchPromptBuilder::enrich()` (update branch) and the closure `$rows` now `array_values()` the
+  batch, so a chunk with gaps still renders a JSON list.
+- Inline (`runInline`, `stageInline`): `AiGenerator::contextGuard()` is passed as the precheck
+  (`InlineRunner::run()` / `runEach()` gained an optional `precheck`).
+- Queued batched (`runQueued`, `stageQueued`): decided at **dispatch**, since an update job's
+  descriptors carry only the key. `QueuedRunner::dispatch()` (new optional `precheck`) renders the
+  chunk's prompt without the skipped rows and hands them to the job as
+  `ProcessChunkJob::$skippedRows` (position => reason, a plain property with a default so jobs
+  queued before still unserialise); the worker fails them through the same precheck. A chunk whose
+  rows are all skipped still gets a job (empty prompt, no AI call); it still passes the throttle
+  middleware. The worker's usage-event rows are the sent descriptors only.
+- Queued one call per row: a skipped row gets no prompt and **no job** — it is recorded failed at
+  dispatch, like a row whose files fail (`QueuedRunner::dispatchEach()` reads an optional 4th tuple
+  element, the skip reason); its row files are never resolved. With no row left the run is
+  finalised at once (existing behaviour), staged runs included.
+- A staged run whose rows all fail the guard is `Staged` (the rows are not errors), not `Failed`.
+- Refine is not guarded: a guard-failed staged row a reviewer comments on is sent with its reason
+  and comment (and no `_input`, which is empty), as any failed row.
+- CHANGELOG: rejection under **Added**, the guard under **Changed** (a behaviour change of
+  existing runs, not a bug fix).
+

@@ -121,6 +121,18 @@ $summary = AiGenerator::make()
 The setters on `Rows` can be called before or after `inputRows()`: values are read when the
 run starts.
 
+#### Rows without any context column
+
+With `->context([...])`, a row that has **none** of the context columns (an array without any of
+those keys, a model without any of those attributes once the primary key and timestamps are
+dropped) would reach the model with nothing but its identifier. It is not sent: it fails before
+the AI call with `none of the prompt context columns (name, category) are in this row` (not an
+error, so a reviewer sees the reason as is). A row with at least one of them is sent as before,
+the other rows of its AI call too; a call whose rows all fail this way is not made. This holds
+for batched, [one-call-per-row](#one-call-per-row-onepercall), queued and
+[staged](#review-before-writing) runs. Without `->context()` every row is sent; `Rows::generate()`
+has no input rows to check.
+
 ### Run inline
 
 `runInline()` returns a `BatchSummary` (`succeeded`, `failed`, `discarded`, `status`, and
@@ -327,6 +339,39 @@ processed.
 
 `runQueued()` needs a class handler; a closure throws a `RuntimeException` before dispatch.
 
+#### Rejecting a row
+
+Not every failure is an error. When your code decides a row must not be stored ("A user with
+email … already exists."), throw a `RowRejected` (or any exception implementing
+`Statikbe\FilamentSolaris\Contracts\RejectsRow`):
+
+```php
+use Statikbe\FilamentSolaris\Exceptions\RowRejected;
+
+class CreateUser implements RowHandler
+{
+    public function handle(RowResult $row): mixed
+    {
+        if (User::where('email', $row->output['email'])->exists()) {
+            throw RowRejected::because("A user with email {$row->output['email']} already exists.");
+        }
+
+        return User::create($row->output);
+    }
+}
+```
+
+The row fails with the message **as written**: no `handler error:` prefix, not flagged as an
+error (the review, the problems table and the failure report show it to everyone as is, where an
+error reads "An error occurred while processing this row."), **never retried** whatever `tries()`
+or `retryWhen()` say, and **not** `report()`ed. A `Handle::bulk()` handler that throws one rejects
+its whole chunk with that reason. The same goes for `Create` / `Update` writes: a `RowRejected`
+thrown while the record is saved (a model observer, a `creating` / `updating` listener) fails the
+row with its reason instead of `write error: …`. Inline, queued and on [review approve](#review-before-writing) alike.
+
+Not from [`afterWritten()` / `afterChunkWritten()`](#act-on-what-was-written-afterwritten--afterchunkwritten):
+the row is written by then, so a throw there stays a hook error.
+
 ### One call per row: `onePerCall()`
 
 Some workflows want one AI call per document or row, each with its own files: a folder of
@@ -433,7 +478,7 @@ AiGenerator::make()
 
 **Failures stay as before.** After the last attempt the rows fail with the last error's message (`AI call error: ...` per row, the chunk's rows when batched); the attempt count is not added to the reason. The "writing started" marker is only set after a successful response, so a retried call never sets it early.
 
-**Handler retries.** The handler is called again with the **same** `RowResult`, so `$result->key` is stable across attempts: use it as the idempotency key for your own side effects (an API call, an insert); a retry cannot undo what an earlier attempt already did. For `Handle::bulk()` the whole chunk call is repeated with the same `RowResult`s. An exception implementing `Statikbe\FilamentSolaris\Contracts\NotRetryable` is never retried (the row fails at once); for any other exception `retryWhen` decides, and without one the row is retried. The wait is `backoff`, capped at `max_wait` (no `Retry-After`: it is your code). After the last attempt the row fails with `handler error: <message>` and the last exception is `report()`ed once; a retry that succeeds reports nothing.
+**Handler retries.** The handler is called again with the **same** `RowResult`, so `$result->key` is stable across attempts: use it as the idempotency key for your own side effects (an API call, an insert); a retry cannot undo what an earlier attempt already did. For `Handle::bulk()` the whole chunk call is repeated with the same `RowResult`s. An exception implementing `Statikbe\FilamentSolaris\Contracts\NotRetryable` is never retried (the row fails at once), nor is a [row rejection](#rejecting-a-row); for any other exception `retryWhen` decides, and without one the row is retried. The wait is `backoff`, capped at `max_wait` (no `Retry-After`: it is your code). After the last attempt the row fails with `handler error: <message>` and the last exception is `report()`ed once; a retry that succeeds reports nothing.
 
 ```php
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;
