@@ -1,6 +1,6 @@
 # 61 — Field metadata on the generate side (AiGenerator, AiGenerateAction, review)
 
-> **Status:** Draft for review (2026-12-09).
+> **Status:** Implemented (2026-12-09), branch `feature/generate-field-metadata`, not merged.
 >
 > **Date:** 2026-12-09.
 > **Context:** Follow-up of [45](45-field-metadata-core.md), [46](46-metadata-presets.md) and
@@ -119,3 +119,46 @@ the setter is the simplest.
 Two parts, each its own branch and merge: **A** generating (setters, wrap/unwrap, RowResult /
 WrittenRecord, queue), then **B** reviewing (column + migration, refine, table badges, modal,
 Needs attention tab). The tester's user imports get `->fieldMetadata()` after part B.
+
+## Deviations / implementation notes
+
+### Part A
+
+- **Completeness rule.** The spec assumed an existing completeness rule on the generate path; it
+  only existed on refine turns (`StagedRowRefinement`, key presence only). With field metadata on,
+  a new internal `FieldEnvelopes` opens every returned record: a **required** field (non-nullable
+  `forModel()` column, or a `->required()` key of `->schema()`) whose unwrapped value is null or
+  missing fails the row with `incomplete answer: missing <field>` (not an error). Nullable fields
+  may be null. Runs without metadata are unchanged. On refine such an answer becomes a failed
+  answer for that row.
+- `RowTerminal::writeRow()` gained `array $metadata = []`; `BatchProcessor` takes an optional
+  `FieldEnvelopes` and unwraps in reconcile / writeAll / processOne.
+- `AiGenerator::fieldMetadataInstructions()` closures receive the run's `$userInput` array (the
+  generator has no Filament injection); they are resolved to a string when stored on a staged run.
+- The action setters live in a shared `HasFieldMetadata` trait (AiFormAction and AiGenerateAction).
+  AiGenerateAction resolves a closure with Filament injection + `$userInput`: one returning a preset
+  travels to the queue, one returning an array of keys is a `ClosureFieldMetadata` and does not.
+- Queue: `BatchRunConfig::$fieldMetadata` (null for a closure), `StagedRunConfig::$fieldMetadataInstructions`
+  and restore part `fieldMetadata`.
+
+### Part B
+
+- Migration `add_metadata_to_solaris_staged_records_table` (no-op when the column exists; the create
+  stub has it). A ready row stores `metadata` (`null` when empty); failed rows none.
+- Refine: `FieldEnvelopes::openResponse()` returns the metadata by `_row`; an updated row's metadata
+  is replaced (null when the answer carried none), other rows keep theirs.
+- **Approve passes the staged metadata on.** Commit (inline and queued) feeds each staged row's
+  metadata into `WrittenRecord->metadata` / `RowResult->metadata`, so the "Keep the metadata"
+  recipe works after a review too. Nothing is written by Solaris itself.
+- The review reads the run's `FieldMetadata` from its encrypted stored config
+  (`AiGenerator::stagedFieldMetadata()`), not from a new marker. A closure metadata (not stored)
+  or an unreadable config gives no badges and no Needs attention tab; the metadata keys still show
+  in the row modal.
+- Badges use the metadata's own `badge()` everywhere; `AiGenerateAction::fieldMetadataBadge()` is
+  stored but unused (the review page has no action to ask). The reasoning tooltip is a `title`
+  attribute on the badge.
+- Needs attention: shown only when the run has a stored metadata class and at least one staged
+  row with metadata; counts and filters **non-excluded** rows (failed rows have no metadata);
+  matching keys are computed in PHP per request and applied as a `whereIntegerInRaw` on the table
+  query, so Previous / Next follow it.
+

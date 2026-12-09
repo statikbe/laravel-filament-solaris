@@ -577,9 +577,17 @@ AiGenerator::make()
 - **Where the metadata goes.** A handler gets it on [`RowResult->metadata`](#send-results-to-your-code-handleusing--handlebulk),
   an `afterWritten()` hook on [`WrittenRecord->metadata`](#act-on-what-was-written-afterwritten--afterchunkwritten)
   (field => keys; a field whose envelope was malformed has none). Solaris never stores it after
-  the write: keep it there if you need it ([Keep the metadata](#keep-the-metadata)).
-- **Review.** Staging and refine turns send the same wrapped schema; staged rows hold the plain
-  values. The review does not show the metadata yet.
+  the write (a staged row keeps it only until the review is approved or discarded): keep it there if you need it ([Keep the metadata](#keep-the-metadata)).
+- **Review.** Staging and refine turns send the same wrapped schema. A staged row holds the plain
+  values in `proposed` and the metadata in `metadata` (`null` for a failed row, or without
+  metadata); a refine turn replaces the metadata of the rows it revises. On approve the staged
+  metadata reaches `WrittenRecord->metadata` / `RowResult->metadata` as on a direct run. The
+  review shows it: see [AiGenerateAction › Review before writing](ai-generate-action.md#field-metadata-in-the-review).
+  It reads the metadata class from the run's stored config, so a closure metadata gets no badges
+  and no Needs attention tab.
+- **Needs attention.** `FieldMetadata::needsAttention(array $metadata): bool` decides which fields
+  the review's Needs attention tab flags; it defaults to `! startsSelected($metadata)` (evidence
+  *Derived*, confidence *Low*/*Medium*). Override it in your own `FieldMetadata`.
 - **The queue.** A `FieldMetadata` class (a preset, your own) travels to the worker and is
   rebuilt with a staged run (`stageQueued()`, `fromStagedRun()`); the instructions are resolved
   at dispatch. A closure metadata cannot reach a worker: `runQueued()` throws a

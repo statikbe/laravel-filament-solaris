@@ -261,8 +261,9 @@ AiGenerateAction::make('importUsers')
   no argument (evidence), a preset, your own `FieldMetadata`, or a closure — evaluated with
   Filament injection and `$userInput` — returning the keys, a preset or null. `null` turns it off.
 - `->fieldMetadataInstructions()` takes a string or a closure (`$userInput` injected).
-- `->fieldMetadataBadge()` takes a closure, as on `AiFormAction`. It is stored for the review
-  table; the review does not show metadata yet.
+- `->fieldMetadataBadge()` takes a closure, as on `AiFormAction`. It is stored but not used yet:
+  the review builds its badges from the metadata class's own `badge()` (the review page has no
+  action to ask), see [Field metadata in the review](#field-metadata-in-the-review).
 - Values are unwrapped before they are sanitized and written; handlers get
   `RowResult->metadata`, write hooks `WrittenRecord->metadata`. A required field without a value
   fails its row (`incomplete answer: missing …`). The rules — schema, queue, keeping the
@@ -649,6 +650,27 @@ AiGenerateAction::make('importCompanies')
    - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
 3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed.
 4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay, unless the write fails: the run is then `Failed` and keeps the rows it did not write (each chunk's rows are deleted once written).
+
+### Field metadata in the review
+
+With [`->fieldMetadata()`](#field-metadata--fieldmetadata) the review shows what the AI said about
+each value; the reviewer decides, no row is excluded automatically:
+
+- **Table:** a small badge beside each generated value, from the metadata's `badge()` (for the
+  presets the vocabulary's colour and label, e.g. *Derived*), with the `reasoning` as its tooltip
+  when the preset asks for one (`EvidenceMetadata::make(reasoning: true)`).
+- **Row modal:** the badge beside each field, and every metadata key under its value.
+- **Needs attention tab**, after Ready: the rows, not excluded, with at least one field whose
+  metadata `needsAttention()` — evidence *Derived*, confidence below *High* by default. Its
+  badge counts them; Previous / Next follow it like any tab.
+
+A refine turn sends the same wrapped schema; a revised row's metadata replaces the old one, an
+untouched row keeps its own. Failed rows have none. A run without metadata looks as before. The
+badges and the tab need a metadata class (a preset or your own): the review reads it from the
+run's stored config, so a closure metadata shows nothing there.
+
+Staged metadata needs the `add_metadata_to_solaris_staged_records_table` migration, see
+[Configuration › Staged rows](configuration.md#staged-rows).
 
 ### What a refine turn sends
 

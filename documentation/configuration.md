@@ -281,6 +281,15 @@ php artisan migrate
 
 The review's refine turns also store their conversation in laravel/ai's conversation tables (`php artisan vendor:publish --tag=ai-migrations`).
 
+**Staged field metadata.** A staged row keeps its per-field metadata ([`->fieldMetadata()`](ai-generator.md#field-metadata)) in a `metadata` column, added by the `add_metadata_to_solaris_staged_records_table` package migration (fresh installs get it from `create_solaris_staged_records_table`). When upgrading, publish the migrations and run the new one:
+
+```bash
+php artisan vendor:publish --tag="filament-solaris-migrations"
+php artisan migrate
+```
+
+Without it, staging a run with field metadata fails on the unknown column.
+
 **Conversation tables published under laravel/ai 0.x:** laravel/ai 1.x changed their schema and ships no upgrade migration, so the first **Submit review** fails with `Unknown column 'participant_type'`. In 1.x, `agent_conversations` and `agent_conversation_messages` replace `user_id` with a polymorphic `participant_type` + `participant_id`, and the messages table replaces `tool_calls` / `tool_results` with `steps` (longtext, `'[]'` for old rows) and `status` (`'completed'` for old rows). Write a migration that renames `user_id` to `participant_id` (nullable), adds `participant_type` (your user model's morph class for existing rows), adds `steps` and `status`, drops `tool_calls` / `tool_results`, and recreates the indexes from laravel/ai's current migration (`vendor/laravel/ai/database/migrations`). If the old conversations don't matter, dropping both tables and running laravel/ai's migration is simpler.
 
 A run still being staged on the queue (`Staging`) is never pruned by either window. A run that gets stuck there (a worker killed hard before the batch finished, a queue nobody works) stays `Staging` for good, and the Reviews index and its review page keep polling while it is listed: delete such runs yourself (their staged rows cascade), or set them `Failed` with `finished_at` so `--days` prunes them. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
