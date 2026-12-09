@@ -524,3 +524,42 @@ it('edits a row of a run staged in the action\'s overlay', function () {
 
     expect(SeedCategory::query()->orderBy('id')->pluck('description')->all())->toBe(['A company', 'Bolts and screws']);
 });
+
+it('stores a required toggle left off when it completes a failed row, and leaves it out otherwise', function () {
+    AiGenerator::fake(['records' => [], 'failed' => [['identifier' => '0', 'reason' => 'unknown']]]);
+
+    $run = AiGenerator::make()
+        ->prompt('Flag.')
+        ->schema(fn (JsonSchemaTypeFactory $s): array => ['title' => $s->string()->required(), 'flag' => $s->boolean()->required(), 'note' => $s->string()])
+        ->inputRows(Rows::from([['name' => 'a']])->perCall(10))
+        ->resultsTo(Handle::using(ValueRowHandler::class))
+        ->stageInline();
+    AiGeneratorFake::reset();
+
+    saveEdits(openEdit($run, 0), ['note' => 'n']);
+
+    expect(editRow($run, 0)->proposed)->toBe(['note' => 'n'])
+        ->and(editRow($run, 0)->status)->toBe(StagedRecordStatus::Failed);
+
+    saveEdits(openEdit($run, 0), ['title' => 'T']);
+
+    expect(editRow($run, 0)->proposed)->toBe(['note' => 'n', 'title' => 'T', 'flag' => false])
+        ->and(editRow($run, 0)->status)->toBe(StagedRecordStatus::Ready)
+        ->and(editRow($run, 0)->edited_fields)->toBe(['note', 'title', 'flag']);
+});
+
+it('fixes an excluded failed row: its reason goes, it stays excluded and includes as Ready', function () {
+    $run = editRun();
+    editRow($run, 1)->exclude();
+
+    saveEdits(openEdit($run, 1), ['name' => 'Tom Willems']);
+
+    $row = editRow($run, 1);
+
+    expect($row->status)->toBe(StagedRecordStatus::Excluded)
+        ->and($row->reason)->toBeNull();
+
+    $row->include();
+
+    expect($row->fresh()->status)->toBe(StagedRecordStatus::Ready);
+});
