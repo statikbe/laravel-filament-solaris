@@ -154,9 +154,6 @@ throttle (§4.2).
 
 ## Track C — backlog and housekeeping
 
-- **Stale remote branches.** `origin/feature/batch-completion-handlers`,
-  `origin/fix-openrouter-voice-transcription` and `origin/pre-1.0-cleanup` are still on the
-  remote; check whether they are fully merged and prune the ones that are.
 - **Streaming / broadcast responses** (MF #3, P1). Open question is whether streaming
   structured output is feasible at all under a JSON-schema constraint.
 - **Cross-session conversation persistence** (MF #11). Needs a `solaris_conversations`
