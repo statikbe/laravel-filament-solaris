@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Enumerable;
 use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
+use Statikbe\FilamentSolaris\Contracts\RejectsRow;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\Handle;
@@ -187,7 +188,8 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
      * stays stable. Once the tries are used up, the last error is report()ed —
      * once per failed invocation, so a retry that succeeds reports nothing —
      * and propagates (the processor fails the row / chunk with it, spec 57).
-     * A {@see JobInterruptedException} is never reported.
+     * A {@see JobInterruptedException} is never reported, nor is a deliberate
+     * {@see RejectsRow} rejection, which is never retried either (spec 62).
      *
      * Returns what the successful attempt returned.
      *
@@ -209,7 +211,7 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
                 return $instance->handle($payload);
             });
         } catch (Throwable $e) {
-            if (! $e instanceof JobInterruptedException) {
+            if (! $e instanceof JobInterruptedException && ! $e instanceof RejectsRow) {
                 report($e);
             }
 

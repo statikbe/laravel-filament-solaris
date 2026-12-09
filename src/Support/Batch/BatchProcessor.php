@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Files\File;
+use Statikbe\FilamentSolaris\Contracts\RejectsRow;
 
 /**
  * Execution-agnostic records-loop engine: chunk source rows, get the AI's
@@ -272,7 +273,9 @@ final class BatchProcessor
      * one row was written — commitChunk() and afterChunk() once with every
      * produced value. A write that throws is a FailedRecord; a commitChunk() that
      * throws fails every written row of the chunk (`succeeded` 0, afterChunk()
-     * skipped); both reasons carry the terminal's failure prefix. The processor
+     * skipped); both reasons carry the terminal's failure prefix — except a
+     * {@see RejectsRow}, whose message is the reason as written, not an error
+     * (spec 62). The processor
      * does not report() these: a {@see HandlerTerminal} reports its handler's
      * final failure itself (spec 57), a {@see RecordWriter} write failure stays
      * unreported. A hook that throws is report()ed and becomes a HookError — one per
@@ -298,7 +301,7 @@ final class BatchProcessor
             try {
                 $produced = $this->terminal->writeRow($identifier, $input, $attrs, $tuple[5] ?? [], $tuple[6] ?? []);
             } catch (\Throwable $e) {
-                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput, isError: true);
+                $failures[] = $this->writeFailure($identifier, $e, $failureInput);
 
                 continue;
             }
@@ -323,7 +326,7 @@ final class BatchProcessor
             $this->terminal->commitChunk($produced);
         } catch (\Throwable $e) {
             foreach ($written as [$identifier, , , $failureInput]) {
-                $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput, isError: true);
+                $failures[] = $this->writeFailure($identifier, $e, $failureInput);
             }
 
             return [0, $failures, $hookErrors, []];
@@ -341,6 +344,20 @@ final class BatchProcessor
         }
 
         return [count($written), $failures, $hookErrors, $results];
+    }
+
+    /**
+     * A row whose write (or chunk commit) threw: a {@see RejectsRow} fails it with
+     * its message as written, not an error (spec 62); any other throwable with
+     * the terminal's failure prefix, flagged as an error.
+     */
+    private function writeFailure(mixed $identifier, \Throwable $e, mixed $input): FailedRecord
+    {
+        if ($e instanceof RejectsRow) {
+            return new FailedRecord(identifier: $identifier, reason: $e->getMessage(), input: $input);
+        }
+
+        return new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $input, isError: true);
     }
 
     /**

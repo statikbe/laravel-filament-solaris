@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Laravel\Ai\Exceptions\FailoverableException;
 use Laravel\Ai\Exceptions\InsufficientCreditsException;
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;
+use Statikbe\FilamentSolaris\Contracts\RejectsRow;
 use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Throwable;
 
@@ -88,7 +89,8 @@ final class RetryPolicy
             $tries - 1,
             $backoff,
             function (Throwable $e) use ($retryWhen): bool {
-                if ($e instanceof NotRetryable) {
+                // A deliberate rejection (spec 62) is an answer, not a failure: never retried.
+                if ($e instanceof NotRetryable || $e instanceof RejectsRow) {
                     return false;
                 }
 

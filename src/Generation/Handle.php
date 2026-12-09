@@ -6,6 +6,7 @@ use Closure;
 use InvalidArgumentException;
 use Statikbe\FilamentSolaris\Contracts\ChunkHandler;
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;
+use Statikbe\FilamentSolaris\Contracts\RejectsRow;
 use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Generation\Concerns\CollectsResults;
@@ -21,6 +22,11 @@ use Throwable;
  * row (per chunk for `bulk`), waiting `backoff()` seconds in between. An
  * exception that implements {@see NotRetryable} is never retried; for every
  * other one a `retryWhen()` decider decides (default: retry).
+ *
+ * A handler rejects a row on purpose by throwing a {@see RejectsRow} (e.g.
+ * `RowRejected::because('…')`): the row fails with that reason as written, not
+ * as an error, never retried and never reported (spec 62). A `bulk` handler
+ * rejects its whole chunk that way.
  */
 final class Handle
 {

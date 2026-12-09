@@ -8,6 +8,7 @@ use Illuminate\Support\Sleep;
 use Laravel\Ai\Files\Document;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Exceptions\RowRejected;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
@@ -60,6 +61,7 @@ beforeEach(function () {
 
 afterEach(function () {
     AiGeneratorFake::reset();
+    SeedCategory::flushEventListeners();
     Schema::dropIfExists('users');
     Schema::dropIfExists('seed_categories');
     foreach (solarisMigrationFiles() as $file) {
@@ -703,3 +705,27 @@ class CommitThrowingTerminalGenerator extends AiGenerator
         throw new RuntimeException('misconfigured');
     }
 }
+
+// ── Rejections on approve (spec 62) ──────────────────────────────
+
+it('fails a row a model observer rejects on approve with the reason as written', function () {
+    $generator = commitCreateGenerator([['name' => 'a'], ['name' => 'b']]);
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'Fresh'], ['_index' => 1, 'name' => 'Taken']], 'failed' => []]);
+    $run = $generator->stageInline();
+
+    SeedCategory::creating(function (SeedCategory $category): void {
+        if ($category->name === 'Taken') {
+            throw RowRejected::because('The category Taken already exists.');
+        }
+    });
+
+    $summary = $generator->commit($run);
+
+    $problem = SolarisBatchProblem::query()->sole();
+    expect($summary->succeeded)->toBe(1)
+        ->and($summary->failed)->toBe(1)
+        ->and(SeedCategory::query()->pluck('name')->all())->toBe(['Fresh'])
+        ->and($problem->reason)->toBe('The category Taken already exists.')
+        ->and($problem->is_error)->toBeFalse();
+});

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Exceptions\RowRejected;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
@@ -86,6 +87,7 @@ beforeEach(function () {
 
 afterEach(function () {
     AiGeneratorFake::reset();
+    SeedCategory::flushEventListeners();
     RecordingStagedRunConfigurator::reset();
     Schema::dropIfExists('notifications');
     Schema::dropIfExists('users');
@@ -865,4 +867,32 @@ it('gives a commit job a timeout below the queue\'s retry_after', function () {
 
     expect($job->timeout)->toBe(CommitStagedChunkJob::TIMEOUT_SECONDS)
         ->and(CommitStagedChunkJob::TIMEOUT_SECONDS)->toBeLessThan(90);
+});
+
+// ── Rejections on approve (spec 62) ──────────────────────────────
+
+it('fails a row a model observer rejects on a queued approve with the reason as written, not reported', function () {
+    Exceptions::fake();
+    $user = qcStager();
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'Fresh'], ['_index' => 1, 'name' => 'Taken']], 'failed' => []]);
+    $run = qcStageCreate($user, [['name' => 'a'], ['name' => 'b']]);
+
+    SeedCategory::creating(function (SeedCategory $category): void {
+        if ($category->name === 'Taken') {
+            throw RowRejected::because('The category Taken already exists.');
+        }
+    });
+
+    qcApprove($run, $user);
+    $fresh = $run->fresh();
+
+    $problem = SolarisBatchProblem::query()->sole();
+    expect($fresh->status)->toBe(BatchRunStatus::Completed)
+        ->and($fresh->succeeded)->toBe(1)
+        ->and($fresh->failed)->toBe(1)
+        ->and(SeedCategory::query()->pluck('name')->all())->toBe(['Fresh'])
+        ->and($problem->reason)->toBe('The category Taken already exists.')
+        ->and($problem->is_error)->toBeFalse();
+    Exceptions::assertNothingReported();
 });

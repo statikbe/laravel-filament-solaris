@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Database\Eloquent\Model;
+use Statikbe\FilamentSolaris\Exceptions\RowRejected;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
@@ -710,4 +711,60 @@ it('keeps the AI response order for write terminals', function () {
     $processor->process([['x' => 0], ['x' => 1]], 2);
 
     expect(array_column($terminal->writes, 0))->toBe([1, 0]);
+});
+
+// ── Row rejections (spec 62) ─────────────────────────────────────
+
+it('fails a row rejected while writing with the reason as written, not an error', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(function (mixed $identifier): void {
+        if ($identifier === 1) {
+            throw RowRejected::because('A user with this email already exists.');
+        }
+    }, prefix: 'handler error: ');
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], $sink)
+        ->process([['x' => 0], ['x' => 1]], 10);
+
+    $failure = $sink->failures()[0];
+
+    expect($sink->succeeded())->toBe(1)
+        ->and($sink->failures())->toHaveCount(1)
+        ->and($failure->identifier)->toBe(1)
+        ->and($failure->reason)->toBe('A user with this email already exists.')
+        ->and($failure->isError)->toBeFalse()
+        ->and($failure->input)->toBe(['x' => 1]);
+});
+
+it('keeps the prefix and the error flag for a plain exception while writing', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(fn () => throw new RuntimeException('boom'), prefix: 'handler error: ');
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A']], $sink)->process([['x' => 0]], 10);
+
+    expect($sink->failures()[0]->reason)->toBe('handler error: boom')
+        ->and($sink->failures()[0]->isError)->toBeTrue();
+});
+
+it('fails every produced row with the reason as written when commitChunk rejects', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(onCommitChunk: fn () => throw RowRejected::because('Duplicate batch.'), prefix: 'handler error: ');
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A'], ['_index' => 1, 'name' => 'B']], $sink)
+        ->process([['x' => 0], ['x' => 1]], 10);
+
+    expect($sink->succeeded())->toBe(0)
+        ->and(array_map(fn ($f) => $f->reason, $sink->failures()))->toBe(['Duplicate batch.', 'Duplicate batch.'])
+        ->and(array_map(fn ($f) => $f->isError, $sink->failures()))->toBe([false, false]);
+});
+
+it('keeps a rejection from an afterRow hook a hook error', function () {
+    $sink = new InMemoryBatchSink;
+    $terminal = recordingTerminal(onAfterRow: fn () => throw RowRejected::because('too late'));
+
+    hookProcessor($terminal, [['_index' => 0, 'name' => 'A']], $sink)->process([['x' => 0]], 10);
+
+    expect($sink->succeeded())->toBe(1)
+        ->and($sink->failures())->toBe([])
+        ->and($sink->hookErrors()[0]->reason)->toBe('row hook error: too late');
 });

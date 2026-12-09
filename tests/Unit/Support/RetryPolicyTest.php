@@ -11,6 +11,7 @@ use Laravel\Ai\Exceptions\ProviderOverloadedException;
 use Laravel\Ai\Exceptions\RateLimitedException;
 use Statikbe\FilamentSolaris\Contracts\NotRetryable;
 use Statikbe\FilamentSolaris\Contracts\RetryDecider;
+use Statikbe\FilamentSolaris\Exceptions\RowRejected;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 
@@ -180,6 +181,19 @@ it('retries handlers by default but not NotRetryable', function () {
 
     expect(fn () => RetryPolicy::forHandlers(3, 1, null, 60)->run(failingStep(1, new PolicyNotRetryable('x'))))
         ->toThrow(PolicyNotRetryable::class);
+});
+
+it('never retries a row rejection, whatever retryWhen says', function () {
+    $calls = 0;
+    $step = function () use (&$calls): never {
+        $calls++;
+
+        throw RowRejected::because('taken');
+    };
+
+    expect(fn () => RetryPolicy::forHandlers(3, 1, fn (): bool => true, 60)->run($step))
+        ->toThrow(RowRejected::class, 'taken')
+        ->and($calls)->toBe(1);
 });
 
 it('lets a closure retryWhen decide', function () {
