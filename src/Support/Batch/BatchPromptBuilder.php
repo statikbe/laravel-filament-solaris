@@ -32,6 +32,9 @@ class BatchPromptBuilder
     /** A refine turn record's failure reason, for a row that failed. */
     public const REASON_KEY = '_reason';
 
+    /** A refine turn record's fields the reviewer set by hand (spec 63): the AI must keep them. */
+    public const EDITED_KEY = '_edited';
+
     /**
      * @param  array<string>  $promptContextColumns  whitelist of columns sent into the ## Records block (default: all attributes minus auto-exclusions)
      */
@@ -203,7 +206,7 @@ TXT;
      * the commented rows as a `## Records` block keyed by {@see ROW_KEY}, and the
      * instructions to revise and echo them in the batched `records` / `failed` shape.
      *
-     * @param  array<int, array<string, mixed>>  $records  each with ROW_KEY, its proposed values and COMMENT_KEY (INPUT_KEY / REASON_KEY when known)
+     * @param  array<int, array<string, mixed>>  $records  each with ROW_KEY, its proposed values and COMMENT_KEY (INPUT_KEY / REASON_KEY / EDITED_KEY when known)
      */
     public static function refineTurn(?string $message, array $records): string
     {
@@ -214,11 +217,17 @@ TXT;
         $comment = self::COMMENT_KEY;
         $input = self::INPUT_KEY;
         $reason = self::REASON_KEY;
+        $edited = self::EDITED_KEY;
+
+        // Only when a sent record has hand edits (spec 63): other turns keep their prompt as it was.
+        $hasEdits = array_filter($records, fn (array $record): bool => ($record[$edited] ?? []) !== []) !== [];
+        $keep = $hasEdits ? "\nThe fields listed in `{$edited}` were set by the reviewer: keep their values unchanged." : '';
+        $leaveOut = $hasEdits ? "`{$comment}`, `{$input}`, `{$reason}` and `{$edited}`" : "`{$comment}`, `{$input}` and `{$reason}`";
 
         $boilerplate = <<<TXT
 ## Instructions
-You generated the records above earlier; a reviewer commented on each of them in `{$comment}`. `{$input}` is the input a record was generated from, `{$reason}` why an earlier attempt failed.
-Revise each record as its comment and the reviewer's message ask, and return it in `records` echoing the `{$row}` field unchanged, with all of its fields. Leave out `{$comment}`, `{$input}` and `{$reason}`.
+You generated the records above earlier; a reviewer commented on each of them in `{$comment}`. `{$input}` is the input a record was generated from, `{$reason}` why an earlier attempt failed.{$keep}
+Revise each record as its comment and the reviewer's message ask, and return it in `records` echoing the `{$row}` field unchanged, with all of its fields. Leave out {$leaveOut}.
 For any record you cannot revise, add an entry to `failed` with the `identifier` set to the `{$row}` value and a short `reason` (max 200 chars).
 TXT;
 

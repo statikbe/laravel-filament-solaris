@@ -13,7 +13,8 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *
  * Applying, per sent row:
  * - returned in `records` → its schema fields (sanitized; any other key the AI
- *   adds is dropped) are merged over `proposed`, the row is `ready` and its
+ *   adds is dropped, and so are the fields the reviewer set by hand, spec 63)
+ *   are merged over `proposed`, the row is `ready` and its
  *   reason cleared; outcome `updated`. If the merged values still miss a
  *   required field (typically a failed row, which has no values yet, answered
  *   with a partial record), nothing is applied and the row is `failed` with
@@ -44,8 +45,8 @@ final class StagedRowRefinement
     /**
      * The row as the refine turn sends it: its id, the input it was generated
      * from (narrowed to the prompt's context columns, as the staging prompt
-     * showed it), its current proposed values, why it failed (a failed row) and
-     * the draft comment.
+     * showed it), its current proposed values, why it failed (a failed row),
+     * the fields the reviewer set by hand (spec 63) and the draft comment.
      *
      * @return array<string, mixed>
      */
@@ -62,6 +63,10 @@ final class StagedRowRefinement
 
         if ($row->status === StagedRecordStatus::Failed && $row->reason !== null) {
             $payload[BatchPromptBuilder::REASON_KEY] = $row->reason;
+        }
+
+        if (($row->edited_fields ?? []) !== []) {
+            $payload[BatchPromptBuilder::EDITED_KEY] = array_values($row->edited_fields);
         }
 
         $payload[BatchPromptBuilder::COMMENT_KEY] = $row->draft_comment;
@@ -89,7 +94,10 @@ final class StagedRowRefinement
             $id = $record[BatchPromptBuilder::ROW_KEY] ?? null;
 
             if (is_scalar($id) && isset($byId[(string) $id]) && ! isset($answers[(string) $id])) {
-                $answers[(string) $id] = self::answer($byId[(string) $id], array_intersect_key($record, array_flip($columns)), $required);
+                $row = $byId[(string) $id];
+                // A field the reviewer set by hand (spec 63) keeps its value, whatever the AI returns for it.
+                $fields = array_diff_key(array_intersect_key($record, array_flip($columns)), array_flip($row->edited_fields ?? []));
+                $answers[(string) $id] = self::answer($row, $fields, $required);
             }
         }
 
@@ -105,7 +113,7 @@ final class StagedRowRefinement
             [$outcome, $answer] = $answers[$id] ?? [self::NO_RESPONSE, null];
 
             if ($outcome === self::UPDATED && $metadata !== null) {
-                $row->metadata = ($metadata[$id] ?? []) ?: null;
+                $row->metadata = array_diff_key($metadata[$id] ?? [], array_flip($row->edited_fields ?? [])) ?: null;
             }
 
             self::applyTo($row, $outcome, $answer, $turn, $sanitizers, $sentAt);

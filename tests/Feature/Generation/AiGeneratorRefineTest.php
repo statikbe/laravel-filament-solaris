@@ -19,6 +19,8 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
+use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Fakes\EchoGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -615,4 +617,87 @@ it('sends only the context columns of an array row, while commit still writes by
     $generator->commit($run);
 
     expect($a->fresh()->description)->toBe('second');
+});
+
+// ── Hand edits (spec 63) ─────────────────────────────────────────
+
+it('lists a row\'s hand-edited fields in the records block and tells the AI to keep them', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A', 'description' => 'a'], 'edited_fields' => ['name'], 'draft_comment' => 'Longer'],
+        ['proposed' => ['name' => 'B', 'description' => 'b'], 'draft_comment' => 'Shorter'],
+    ]);
+    [$a, $b] = [refineRowAt($run, 0), refineRowAt($run, 1)];
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => $rows === [
+        ['_row' => $a->id, '_input' => ['name' => 'src-0'], 'name' => 'A', 'description' => 'a', '_edited' => ['name'], '_comment' => 'Longer'],
+        ['_row' => $b->id, '_input' => ['name' => 'src-1'], 'name' => 'B', 'description' => 'b', '_comment' => 'Shorter'],
+    ]);
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, '"_edited": [')
+        && str_contains($prompt->prompt, 'The fields listed in `_edited` were set by the reviewer: keep their values unchanged.')
+        && str_contains($prompt->prompt, 'Leave out `_comment`, `_input`, `_reason` and `_edited`.'));
+});
+
+it('says nothing about hand edits when no sent row has any', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c']]);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, '_edited'));
+});
+
+it('ignores the AI\'s values for hand-edited fields', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'Acme Corp', 'description' => 'old'], 'edited_fields' => ['name'], 'draft_comment' => 'More detail'],
+    ]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'name' => 'ACME', 'description' => 'new']], 'failed' => []]);
+
+    refineGenerator()->refine($run, 'm');
+
+    $a->refresh();
+
+    expect($a->proposed)->toBe(['name' => 'Acme Corp', 'description' => 'new'])
+        ->and($a->edited_fields)->toBe(['name'])
+        ->and($a->comments[0]['changed'])->toBe(['description']);
+});
+
+it('counts a hand-edited required field as present when the AI leaves it out', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'Tom'], 'edited_fields' => ['name'], 'status' => StagedRecordStatus::Failed, 'reason' => 'no description', 'draft_comment' => 'Add one'],
+    ]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'description' => 'A person']], 'failed' => []]);
+
+    refineGenerator()->refine($run, null);
+
+    expect($a->fresh()->status)->toBe(StagedRecordStatus::Ready)
+        ->and($a->fresh()->proposed)->toBe(['name' => 'Tom', 'description' => 'A person']);
+});
+
+it('drops the metadata the AI returns for a hand-edited field', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'Acme Corp', 'description' => 'old'], 'edited_fields' => ['name'], 'draft_comment' => 'More detail'],
+    ]);
+    $a = refineRowAt($run, 0);
+
+    StagedRowRefinement::apply(
+        [$a],
+        BatchResponse::fromArray(['records' => [['_row' => $a->id, 'name' => 'ACME', 'description' => 'new']], 'failed' => []]),
+        1,
+        null,
+        now()->toIso8601String(),
+        ['name', 'description'],
+        metadata: [(string) $a->id => ['name' => ['evidence' => 'derived'], 'description' => ['evidence' => 'verbatim']]],
+    );
+
+    expect($a->fresh()->metadata)->toBe(['description' => ['evidence' => 'verbatim']])
+        ->and($a->fresh()->proposed)->toBe(['name' => 'Acme Corp', 'description' => 'new']);
 });
