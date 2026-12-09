@@ -126,4 +126,17 @@ overlay; approve writes the edited values.
   "History" (comments and edits).
 - `SolarisStagedRecord::updateWhileStaged()` is public now (the editor stores through it, so a save
   never lands on a run approved or discarded meanwhile).
+- **2026-12-09 follow-up: edit mode behind "Edit AI results"; History hidden when empty.** After
+  Sten's browser check the row modal opens read-only (Source, Proposed with metadata / Edited
+  badges, comment box, History) with no inputs. A footer button **Edit AI results** (only when the
+  run is Staged and its sanitizers can run here) switches to edit mode: the Proposed part is replaced
+  in place by the inputs, with **Save changes** and **Cancel**; the button hides while editing. Save
+  stores as before and returns to read-only; Cancel drops unsaved input; Previous / Next (and
+  exclude / include moving on) always open read-only; failed rows also open read-only. Edit mode is a
+  `#[Locked]` `editingRowKey` on the component, reset whenever the row action mounts; the modal is
+  now built from the row view's parts as schema `View` components (so the inputs can sit where the
+  Proposed values were), and switching mode rebuilds the cached modal schema. A save submitted
+  outside edit mode stores nothing. The History section (heading included) is hidden when the row has
+  no entries; the `no_history` and `row.edit` translations are gone, `actions.edit_results` and
+  `actions.cancel_edit` added.
 

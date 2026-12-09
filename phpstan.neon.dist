@@ -21,5 +21,11 @@ parameters:
                 - src/Livewire/ReviewRunProblems.php
             reportUnmatched: false
         -
+            message: '#^Parameter \#1 \$view of static method Filament\\Schemas\\Components\\View\:\:make\(\) expects view-string, string given\.$#'
+            identifier: argument.type
+            paths:
+                - src/Livewire/ReviewStagedRun.php
+            reportUnmatched: false
+        -
             identifier: larastan.noEnvCallsOutsideOfConfig
             path: config/filament-solaris.php

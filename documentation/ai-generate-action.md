@@ -681,8 +681,11 @@ Staged metadata needs the `add_metadata_to_solaris_staged_records_table` migrati
 
 A name in the wrong order or a mistyped email is quicker to fix by typing the right value than by
 another AI turn, and a failed row (`tom willems` without an email) can often be fixed by someone
-who knows the answer. The row modal shows the generated values as inputs, built from the run's
-response schema, with a **Save changes** button next to **Add comment**:
+who knows the answer. The row modal opens read-only: the source, the AI's proposed values with
+their badges, the comment box and the history. **Edit AI results** in its footer switches it into
+edit mode: the proposed values are replaced, in the same place, by inputs built from the run's
+response schema, with **Save changes** and **Cancel**. A failed row opens read-only too; the button
+is how you fix it.
 
 | Schema type | Input |
 |---|---|
@@ -695,9 +698,11 @@ response schema, with a **Save changes** button next to **Add comment**:
 A value the schema does not describe is shown read-only too. **Save changes** validates the values
 against the schema (required fields, types, enum values, `maxLength` / `minimum`…), runs the run's
 sanitizers on them, exactly as on the AI's values, and stores **only the fields you changed**;
-saving without a change stores nothing. The modal stays open, so Previous / Next still work, and
-neither the row's draft comment nor the comment you are typing is touched. **Add comment** never
-validates the edit fields.
+saving without a change stores nothing. The modal stays open and goes back to the read-only view,
+showing the new values with their *Edited* badges; neither the row's draft comment nor the comment
+you are typing is touched. **Cancel** drops what you typed and goes back to the read-only view.
+Previous / Next (and moving on after exclude / include) always open the next row read-only;
+unsaved input is not kept. **Add comment** never validates the edit fields.
 
 - **Failed rows** can be fixed by hand: when your values make the row complete (every required
   field has one), it becomes **Ready** and its failure reason moves to the history ("Fixed by
@@ -707,7 +712,7 @@ validates the edit fields.
   row modal instead of its [metadata](#field-metadata-in-the-review) badge. Its AI metadata is
   dropped, so a row whose flagged fields you fixed leaves the Needs attention tab.
 - **History:** every save adds an entry to the row's history, next to its comments: who, when,
-  and per changed field the old and the new value.
+  and per changed field the old and the new value. A row without history shows no History section.
 - **Refine keeps hand edits:** a refine turn lists a row's hand-edited fields in `_edited` and
   tells the AI to keep them, and any value the AI returns for them is ignored (see below).
 - **Approve** writes the values as stored: they are already sanitized.
@@ -718,7 +723,8 @@ validates the edit fields.
 The review reads the schema and the sanitizers from the run's stored config, the same one the
 review page rebuilds the run from. Closure sanitizers are not stored: with a
 [configurator](#configurators-reviewusing) they are restored on save; without one the values are
-shown read-only and there is no Save changes (a value must never be stored unsanitized). A run
+no Edit AI results button (a value must never be stored unsanitized); neither is there on a run
+that is no longer in review. A run
 whose config could not be stored offers no editing. Adding rows, undoing an edit, editing in the
 table cells and editing lists or objects are not supported in this version.
 

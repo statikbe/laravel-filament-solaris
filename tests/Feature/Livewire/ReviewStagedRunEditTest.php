@@ -185,9 +185,16 @@ function editReview(SolarisBatchRun $run): Testable
     return Livewire::test(ReviewStagedRun::class, ['runId' => $run->id]);
 }
 
-function openEdit(SolarisBatchRun $run, int $position): Testable
+/** Open a row's modal (read-only). */
+function openRowModal(SolarisBatchRun $run, int $position): Testable
 {
     return editReview($run)->mountAction(TestAction::make('review')->table(editRow($run, $position)));
+}
+
+/** Open a row's modal and switch it into edit mode with Edit AI results. */
+function openEdit(SolarisBatchRun $run, int $position): Testable
+{
+    return openRowModal($run, $position)->callAction(TestAction::make('editRow'));
 }
 
 /** Save the row modal's edits: what the modal's Save changes button sends. */
@@ -245,6 +252,83 @@ it('prefills nothing for a failed row', function () {
     $run = editRun();
 
     openEdit($run, 1)->assertSchemaStateSet(['values.name' => null, 'values.description' => null, 'values.weight' => null, 'values.is_active' => false, 'values.status' => null]);
+});
+
+// ── Edit mode ────────────────────────────────────────────────────
+
+it('opens a row read-only: the proposed values with their badges, no inputs', function () {
+    $run = editRun();
+
+    openRowModal($run, 0)
+        ->assertFormFieldDoesNotExist('values.name')
+        ->assertMountedActionModalSeeHtml('A company</dd>')
+        ->assertMountedActionModalSee(['Edit AI results', 'Add comment'])
+        ->assertMountedActionModalDontSee('Save changes')
+        ->assertActionHidden(TestAction::make('cancelEdit'));
+});
+
+it('opens a failed row read-only too: Edit AI results is how it is fixed', function () {
+    $run = editRun();
+
+    openRowModal($run, 1)
+        ->assertFormFieldDoesNotExist('values.name')
+        ->assertActionVisible(TestAction::make('editRow'));
+});
+
+it('shows the inputs in place of the proposed values on Edit AI results, and hides the button', function () {
+    $run = editRun();
+
+    openEdit($run, 0)
+        ->assertFormFieldExists('values.name')
+        ->assertMountedActionModalDontSeeHtml('A company</dd>')
+        ->assertActionHidden(TestAction::make('editRow'))
+        ->assertMountedActionModalSee(['Save changes', 'Add comment'])
+        ->assertActionVisible(TestAction::make('cancelEdit'));
+});
+
+it('discards the unsaved input on Cancel and goes back to the read-only view', function () {
+    $run = editRun();
+
+    $component = openEdit($run, 0)
+        ->fillForm(['values.name' => 'Typed'])
+        ->callAction(TestAction::make('cancelEdit'))
+        ->assertFormFieldDoesNotExist('values.name')
+        ->assertActionVisible(TestAction::make('editRow'))
+        ->assertMountedActionModalDontSee('Typed');
+
+    expect(editRow($run, 0)->proposed['name'])->toBe('Acme');
+
+    $component->callAction(TestAction::make('editRow'))->assertSchemaStateSet(['values.name' => 'Acme']);
+});
+
+it('goes back to the read-only view with the Edited badge after Save changes', function () {
+    $run = editRun();
+
+    saveEdits(openEdit($run, 0), ['name' => 'Acme Corp'])
+        ->assertFormFieldDoesNotExist('values.name')
+        ->assertMountedActionModalSeeHtml('Acme Corp</dd>')
+        ->assertMountedActionModalSee('Edited')
+        ->assertActionVisible(TestAction::make('editRow'));
+});
+
+it('opens the next row read-only', function () {
+    $run = editRun();
+
+    openEdit($run, 0)
+        ->callAction(TestAction::make('nextRow'))
+        ->assertActionMounted(TestAction::make('review')->table(editRow($run, 1)))
+        ->assertFormFieldDoesNotExist('values.name')
+        ->assertActionVisible(TestAction::make('editRow'));
+});
+
+it('hides the History section of a row without history, and shows it with an entry', function () {
+    $run = editRun();
+
+    openRowModal($run, 0)->assertMountedActionModalDontSee('History');
+
+    saveEdits(openEdit($run, 0), ['name' => 'Acme Corp']);
+
+    openRowModal($run, 0)->assertMountedActionModalSee(['History', 'Edited by Ann Reviewer']);
 });
 
 // ── Saving ───────────────────────────────────────────────────────
@@ -357,11 +441,12 @@ it('runs closure sanitizers its configurator restores on the review page', funct
 it('shows the values read-only when the run\'s closure sanitizers cannot be restored', function () {
     $run = editRun(fn (AiGenerator $g) => $g->sanitizeField('name', fn (string $v): string => str_replace('!', '', $v)));
 
-    openEdit($run, 0)
-        ->assertFormFieldExists('values.name', fn (Field $f) => $f->isDisabled())
-        ->assertMountedActionModalDontSee('Save changes');
+    openRowModal($run, 0)
+        ->assertActionHidden(TestAction::make('editRow'))
+        ->assertMountedActionModalDontSee(['Edit AI results', 'Save changes']);
 
-    saveEdits(openEdit($run, 0), ['name' => 'acme corp']);
+    // A forged save outside edit mode stores nothing.
+    saveEdits(openRowModal($run, 0), []);
 
     expect(editRow($run, 0)->proposed['name'])->toBe('Acme');
 });
@@ -487,9 +572,10 @@ it('offers no editing on a closed run', function () {
     $run = editRun();
     $run->forceFill(['status' => BatchRunStatus::Completed])->save();
 
-    openEdit($run, 0)
+    openRowModal($run, 0)
         ->assertMountedActionModalSee('Acme')
-        ->assertMountedActionModalDontSee('Save changes');
+        ->assertActionHidden(TestAction::make('editRow'))
+        ->assertMountedActionModalDontSee(['Edit AI results', 'Save changes']);
 });
 
 it('lets a colleague the configurator allows edit, and refuses other users', function () {

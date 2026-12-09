@@ -13,8 +13,10 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Text;
+use Filament\Schemas\Components\View as ViewComponent;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
@@ -37,6 +39,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithoutUrlPagination;
+use LogicException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\ReviewOperation;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
@@ -135,6 +138,10 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
     /** The run's field metadata, per request; false = not loaded yet. */
     protected FieldMetadata|false|null $loadedFieldMetadata = false;
+
+    /** The key of the row the row modal shows in edit mode (spec 63); null = read-only. */
+    #[Locked]
+    public ?string $editingRowKey = null;
 
     /** The hand editor of the run's rows (spec 63), per request; false = not loaded yet. */
     protected StagedRowEditor|false|null $loadedRowEditor = false;
@@ -694,19 +701,11 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->iconButton()
             ->modalHeading(fn (SolarisStagedRecord $record): string => $this->rowHeading($record))
             ->modalWidth(Width::FiveExtraLarge)
-            ->modalContent(fn (SolarisStagedRecord $record): View => view('filament-solaris::review.row', [
-                'record' => $record,
-                'columns' => $this->columns(),
-                'badges' => $this->metadataBadges($record),
-            ]))
-            ->schema(fn (?SolarisStagedRecord $record): array => $this->isOpen() ? [
-                ...($record === null ? [] : $this->editSchema($record)),
-                Textarea::make('comment')
-                    ->label((string) filament_solaris_trans('review.comment_field'))
-                    ->placeholder((string) filament_solaris_trans('review.comment_placeholder'))
-                    ->maxLength(self::COMMENT_MAX_LENGTH)
-                    ->rows(3),
-            ] : [])
+            ->schema(fn (?SolarisStagedRecord $record): array => $record === null ? [] : $this->rowSchema($record))
+            // A row always opens read-only (spec 63 follow-up): from the table, and on Previous / Next.
+            ->beforeFormFilled(function (): void {
+                $this->editingRowKey = null;
+            })
             ->fillForm(fn (SolarisStagedRecord $record): array => ['values' => $this->editValues($record)])
             ->modalSubmitActionLabel((string) filament_solaris_trans('review.actions.add_comment'))
             ->modalSubmitAction(fn (Action $action): Action => $action->visible($this->isOpen()))
@@ -715,7 +714,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->extraModalFooterActions(fn (Action $action): array => array_map(
                 fn (Action $footerAction): Action => $footerAction->record(fn (): ?Model => $action->getRecord()),
                 [
+                    $this->editRowAction($action),
                     $this->saveRowAction($action),
+                    $this->cancelEditAction($action),
                     $this->navigateRowAction('previousRow', -1),
                     $this->navigateRowAction('nextRow', 1),
                     $this->moveOnAfter($this->excludeRowAction('excludeInModal')),
@@ -724,7 +725,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ))
             ->action(function (SolarisStagedRecord $record, array $data, array $arguments, Action $action): void {
                 if ($arguments[self::SAVE_ARGUMENT] ?? false) {
-                    $this->saveRowEdits($record, (array) ($data['values'] ?? []), $action);
+                    if ($this->isEditing($record)) {
+                        $this->saveRowEdits($record, (array) ($data['values'] ?? []), $action);
+                    }
 
                     // Save keeps the modal open: Previous / Next and the comment box still work.
                     $action->halt();
@@ -743,8 +746,105 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return $review->makeModalSubmitAction('saveRow', [self::SAVE_ARGUMENT => true])
             ->label((string) filament_solaris_trans('review.actions.save_changes'))
+            ->icon(Heroicon::Check)
+            ->color('primary')
+            ->visible(fn (): bool => ($record = $review->getRecord()) instanceof SolarisStagedRecord && $this->isEditing($record));
+    }
+
+    /**
+     * Edit AI results (spec 63 follow-up): switches the row modal into edit
+     * mode — the Proposed values make way for their inputs, filled from the
+     * stored values. Only on a row that can be edited here.
+     */
+    protected function editRowAction(Action $review): Action
+    {
+        return Action::make('editRow')
+            ->label((string) filament_solaris_trans('review.actions.edit_results'))
             ->icon(Heroicon::PencilSquare)
-            ->visible(fn (): bool => $this->isOpen() && ($this->rowEditor()?->canSave() ?? false));
+            ->color('gray')
+            ->visible(fn (SolarisStagedRecord $record): bool => $this->canEditRows() && ! $this->isEditing($record))
+            ->action(function (SolarisStagedRecord $record) use ($review): void {
+                if ($this->canEditRows()) {
+                    $this->switchEditMode($record, $review, editing: true);
+                }
+            });
+    }
+
+    /** Cancel: drop the unsaved input and go back to the read-only view. */
+    protected function cancelEditAction(Action $review): Action
+    {
+        return Action::make('cancelEdit')
+            ->label((string) filament_solaris_trans('review.actions.cancel_edit'))
+            ->color('gray')
+            ->visible(fn (SolarisStagedRecord $record): bool => $this->isEditing($record))
+            ->action(fn (SolarisStagedRecord $record) => $this->switchEditMode($record, $review, editing: false));
+    }
+
+    /** Whether rows can be edited here: the run is in review and its sanitizers can run (spec 63). */
+    protected function canEditRows(): bool
+    {
+        return $this->isOpen() && ($this->rowEditor()?->canSave() ?? false);
+    }
+
+    /** Whether the row modal shows this row in edit mode. */
+    protected function isEditing(SolarisStagedRecord $record): bool
+    {
+        return $this->editingRowKey !== null && $this->editingRowKey === (string) $record->getKey() && $this->canEditRows();
+    }
+
+    /**
+     * Enter or leave edit mode on the row modal's row, (re)filling its inputs
+     * with the stored values — leaving drops unsaved input — and rebuilding
+     * the modal's schema for the new mode.
+     */
+    protected function switchEditMode(SolarisStagedRecord $record, Action $review, bool $editing): void
+    {
+        $this->editingRowKey = $editing ? (string) $record->getKey() : null;
+
+        $index = $review->getNestingIndex();
+
+        data_set($this->mountedActions, $index.'.data.values', $this->editValues($record));
+
+        // The modal's schema is cached for the request: rebuild it for the new mode.
+        $this->forgetCachedMountedActionSchemas(fromNestingIndex: $index);
+        $this->cacheSchema("mountedActionSchema{$index}", $this->getMountedActionSchema($index, $review));
+    }
+
+    /**
+     * The row modal: the row's status and reason, its source next to the
+     * AI's proposed values (their inputs in edit mode, in the same place),
+     * its draft, the comment box and the history.
+     *
+     * @return array<int, \Filament\Schemas\Components\Component>
+     */
+    protected function rowSchema(SolarisStagedRecord $record): array
+    {
+        $part = fn (string $part): ViewComponent => ViewComponent::make('filament-solaris::review.row')
+            ->viewData(fn (): array => [
+                'part' => $part,
+                'record' => $record,
+                'columns' => $this->columns(),
+                'badges' => $this->metadataBadges($record),
+            ]);
+
+        $editing = $this->isEditing($record);
+
+        return [
+            $part('summary'),
+            Grid::make(['default' => 1, 'md' => 2])->schema([
+                $part('source'),
+                $editing ? $this->editSection($record) : $part('proposed'),
+            ]),
+            $part('draft')->visible($record->hasDraftComment()),
+            ...($this->isOpen() ? [
+                Textarea::make('comment')
+                    ->label((string) filament_solaris_trans('review.comment_field'))
+                    ->placeholder((string) filament_solaris_trans('review.comment_placeholder'))
+                    ->maxLength(self::COMMENT_MAX_LENGTH)
+                    ->rows(3),
+            ] : []),
+            $part('history')->visible(($record->comments ?? []) !== []),
+        ];
     }
 
     /** Whether the row modal is being submitted by Save changes (not Add comment). */
@@ -754,21 +854,15 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     }
 
     /**
-     * The row modal's edit fields: an input per schema field (spec 63 decision
-     * 2), and the proposed values the schema doesn't describe read-only. Every
-     * field is read-only when the run's sanitizers cannot run here. A failed
-     * row's required fields are marked but not enforced: a partial fix is
-     * saved and the row stays Failed until its values are complete.
-     *
-     * @return array<int, Section>
+     * The row modal's edit mode in place of the Proposed values: an input per
+     * schema field (spec 63 decision 2), and the proposed values the schema
+     * doesn't describe read-only. A failed row's required fields are marked
+     * but not enforced: a partial fix is saved and the row stays Failed until
+     * its values are complete.
      */
-    protected function editSchema(SolarisStagedRecord $record): array
+    protected function editSection(SolarisStagedRecord $record): Section
     {
-        $editor = $this->rowEditor();
-
-        if ($editor === null) {
-            return [];
-        }
+        $editor = $this->rowEditor() ?? throw new LogicException('Edit mode needs the run\'s row editor.');
 
         $proposed = $record->proposed ?? [];
         $fields = [];
@@ -777,13 +871,11 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             $fields[] = $this->editField($editor, $field, $proposed[$field] ?? null, enforceRequired: $record->reason === null);
         }
 
-        return [
-            Section::make((string) filament_solaris_trans('review.row.edit'))
-                ->statePath('values')
-                ->columns(2)
-                ->compact()
-                ->schema($fields),
-        ];
+        return Section::make((string) filament_solaris_trans('review.row.proposed'))
+            ->statePath('values')
+            ->columns(2)
+            ->compact()
+            ->schema($fields);
     }
 
     /**
@@ -829,10 +921,6 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
         if ($kind !== null && $kind !== StagedRowEditor::BOOLEAN && $editor->isRequired($field)) {
             $component->markAsRequired()->required(fn (): bool => $enforceRequired && $this->savingEdits());
-        }
-
-        if (! $editor->canSave()) {
-            $component->disabled()->dehydrated(false);
         }
 
         return $component;
@@ -916,7 +1004,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 return;
             }
 
-            data_set($this->mountedActions, $review->getNestingIndex().'.data.values', $this->editValues($record));
+            // Back to the read-only view, which shows the stored values with their Edited badges.
+            $this->switchEditMode($record, $review, editing: false);
 
             Notification::make()->success()->title((string) filament_solaris_trans('review.notifications.edit_saved'))->send();
         });
