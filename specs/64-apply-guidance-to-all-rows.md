@@ -34,8 +34,8 @@ all rows of a tab is the missing step.
 
 ## Behaviour
 
-- The rows are the current tab's table query (search ignored? — no: the tab **and** the search,
-  exactly the rows the reviewer sees, minus excluded ones; the button label counts them).
+- The rows are exactly those the reviewer sees: the current tab **and** the search, minus excluded
+  rows. The button label counts them.
 - The turn goes through the same host relay and `AiGenerator::refine()` path as Submit review, with
   the row set and the message; the general message is not sent a second time as `_message` on top.
 - Outcome per row as in refine: revised rows become ready, AI `failed` rows get its reason, unanswered
