@@ -10,6 +10,7 @@
     // The row modal's schema shows this view one part at a time (spec 63: the Proposed part makes
     // way for the edit inputs in edit mode): summary, source, proposed, draft or history.
     $part ??= 'summary';
+    $withHeading ??= true;
 @endphp
 
 @if ($part === 'summary')
@@ -26,7 +27,9 @@
 </div>
 @elseif ($part === 'source')
         <section>
-            <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.source') }}</h3>
+            @if ($withHeading)
+                <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.source') }}</h3>
+            @endif
 
             @if ($source === [])
                 <p class="text-sm text-gray-500 dark:text-gray-400">{{ filament_solaris_trans('review.row.no_source') }}</p>
@@ -43,7 +46,9 @@
         </section>
 @elseif ($part === 'proposed')
         <section>
-            <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.proposed') }}</h3>
+            @if ($withHeading)
+                <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.proposed') }}</h3>
+            @endif
 
             @if ($proposed === [])
                 <p class="text-sm text-gray-500 dark:text-gray-400">{{ filament_solaris_trans('review.row.no_proposed') }}</p>

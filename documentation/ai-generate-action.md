@@ -682,10 +682,12 @@ Staged metadata needs the `add_metadata_to_solaris_staged_records_table` migrati
 A name in the wrong order or a mistyped email is quicker to fix by typing the right value than by
 another AI turn, and a failed row (`tom willems` without an email) can often be fixed by someone
 who knows the answer. The row modal opens read-only: the source, the AI's proposed values with
-their badges, the comment box and the history. **Edit AI results** in its footer switches it into
-edit mode: the proposed values are replaced, in the same place, by inputs built from the run's
-response schema, with **Save changes** and **Cancel**. A failed row opens read-only too; the button
-is how you fix it.
+their badges, the comment box and the history. The **Edit** button beside the Proposed heading
+switches it into edit mode: the proposed values are replaced, in the same place, by inputs built
+from the run's response schema, with **Save changes** and **Cancel edit** right under them. A failed
+row opens read-only too; Edit is how you fix it. The modal's footer holds the review actions only
+(Add comment and Exclude / Include on the left, Previous / Next on the right); close the modal with
+its ✕.
 
 | Schema type | Input |
 |---|---|
@@ -700,7 +702,7 @@ against the schema (required fields, types, enum values, `maxLength` / `minimum`
 sanitizers on them, exactly as on the AI's values, and stores **only the fields you changed**;
 saving without a change stores nothing. The modal stays open and goes back to the read-only view,
 showing the new values with their *Edited* badges; neither the row's draft comment nor the comment
-you are typing is touched. **Cancel** drops what you typed and goes back to the read-only view.
+you are typing is touched. **Cancel edit** drops what you typed and goes back to the read-only view.
 Previous / Next (and moving on after exclude / include) always open the next row read-only;
 unsaved input is not kept. **Add comment** never validates the edit fields.
 
@@ -723,7 +725,7 @@ unsaved input is not kept. **Add comment** never validates the edit fields.
 The review reads the schema and the sanitizers from the run's stored config, the same one the
 review page rebuilds the run from. Closure sanitizers are not stored: with a
 [configurator](#configurators-reviewusing) they are restored on save; without one the values are
-no Edit AI results button (a value must never be stored unsanitized); neither is there on a run
+no Edit button (a value must never be stored unsanitized); neither is there on a run
 that is no longer in review. A run
 whose config could not be stored offers no editing. Adding rows, undoing an edit, editing in the
 table cells and editing lists or objects are not supported in this version.

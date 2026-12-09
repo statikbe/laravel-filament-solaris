@@ -139,4 +139,14 @@ overlay; approve writes the edited values.
   outside edit mode stores nothing. The History section (heading included) is hidden when the row has
   no entries; the `no_history` and `row.edit` translations are gone, `actions.edit_results` and
   `actions.cancel_edit` added.
+- **Second follow-up (2026-12-09): edit / save / cancel inside the Proposed section; footer Cancel
+  removed.** Source and Proposed are compact schema `Section`s. A small gray **Edit** button (pencil)
+  is the Proposed section's header action (same visibility rules; absent while editing); in edit mode
+  **Save changes** (primary, still a modal submit with the save argument, so Add comment never
+  validates the edit fields) and **Cancel edit** (gray) are the section's footer actions, right under
+  the inputs. The section's key is `values` (`ReviewStagedRun::PROPOSED_SECTION`), the same as its
+  state path in edit mode, so the fields keep their `values.<field>` keys. The row modal has no
+  footer Cancel (`->modalCancelAction(false)`); the header ✕ stays. Footer: Add comment and Exclude /
+  Include on the left, Previous / Next on the right (an inline `margin-inline-start: auto` on
+  Previous). The "Edit AI results" key became `review.actions.edit` ("Edit").
 
