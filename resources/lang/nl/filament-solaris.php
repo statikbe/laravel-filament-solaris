@@ -173,6 +173,7 @@ return [
         'notifications' => [
             'not_found' => 'Deze review bestaat niet meer.',
             'refined' => 'De AI heeft de rijen met commentaar herwerkt.',
+            'refined_all' => 'De AI heeft de rijen herwerkt.',
             'discarded' => 'Review verworpen. Er is niets weggeschreven.',
             'refine_failed' => 'De AI kon de rijen niet herwerken.',
             'refine_all_failed' => 'De AI kon de rijen niet herwerken.',

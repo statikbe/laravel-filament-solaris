@@ -76,7 +76,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     use InteractsWithTable;
     use WithoutUrlPagination;
 
-    /** Dispatched to the host: refine / commit / discard this run. Params: runId, operation, message. */
+    /** Dispatched to the host: refine / commit / discard this run. Params: runId, operation, message, rows (the row keys of a refine_all, else null). */
     public const REQUESTED = 'solaris-review-requested';
 
     /** Dispatched by the host when it handled a request. Params: runId, operation, ok. */
@@ -154,6 +154,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     /** The hand editor of the run's rows (spec 63), per request; false = not loaded yet. */
     protected StagedRowEditor|false|null $loadedRowEditor = false;
 
+    /** @var list<string>|null the keys of the rows Apply to all rows sends (spec 64), per request, reset by edits */
+    protected ?array $loadedGuidanceRowKeys = null;
+
     /** @var list<int>|null the keys of the rows on the Needs attention tab, per request, reset by edits */
     protected ?array $loadedAttentionKeys = null;
 
@@ -179,12 +182,13 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             return;
         }
 
-        if ($ok && $operation === ReviewOperation::Refine->value) {
+        if ($ok && in_array($operation, [ReviewOperation::Refine->value, ReviewOperation::RefineAll->value], true)) {
             $this->message = null;
         }
 
         $this->loadedRun = null;
         $this->loadedCounts = null;
+        $this->loadedGuidanceRowKeys = null;
         $this->loadedAttentionKeys = null;
         $this->loadedShowsNeedsAttention = null;
         $this->deselectAllTableRecords();
@@ -371,6 +375,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
     public function updatedActiveTab(): void
     {
+        $this->loadedGuidanceRowKeys = null;
         $this->resetPage();
         $this->deselectAllTableRecords();
     }
@@ -496,7 +501,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 ->label((string) filament_solaris_trans('review.message_field'))
                 ->placeholder((string) filament_solaris_trans('review.message_placeholder'))
                 ->maxLength(self::MESSAGE_MAX_LENGTH)
-                ->rows(3),
+                ->rows(3)
+                // Apply to all rows is enabled only with a message (spec 64): it follows the typing.
+                ->live(debounce: 500),
         ]);
     }
 
@@ -517,6 +524,96 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
                 $this->requestHost(ReviewOperation::Refine, $this->message);
             });
+    }
+
+    /**
+     * Apply to all rows (spec 64): send the general message to every
+     * non-excluded row the table shows (its tab and search) as a refine turn,
+     * the message being each row's comment (after its draft, if any). Asks to
+     * confirm with the number of rows and AI calls.
+     */
+    public function applyToAllAction(): Action
+    {
+        return Action::make('applyToAll')
+            ->label(fn (): string => $this->applyToAllLabel())
+            ->icon(Heroicon::QueueList)
+            ->color('gray')
+            ->requiresConfirmation()
+            ->modalIcon(Heroicon::PaperAirplane)
+            ->modalHeading((string) filament_solaris_trans('review.confirm.apply_heading'))
+            ->modalDescription(fn (): string => $this->applyToAllDescription())
+            ->visible(fn (): bool => $this->isOpen())
+            ->disabled(fn (): bool => ! $this->hasMessage() || $this->guidanceRowKeys() === [])
+            ->action(function (): void {
+                $this->getSchema('messageForm')?->getState(); // validates the max length
+
+                $rows = $this->guidanceRowKeys();
+
+                if (! $this->hasMessage() || $rows === []) {
+                    Notification::make()->warning()->title(StagedRunException::nothingToApply()->getMessage())->send();
+
+                    return;
+                }
+
+                $this->requestHost(ReviewOperation::RefineAll, $this->message, $rows);
+            });
+    }
+
+    /**
+     * The keys of the rows Apply to all rows sends: every row the table shows
+     * (tab and search, across pages, in its order) that is not excluded.
+     *
+     * @return list<string>
+     */
+    #[Unexposed]
+    public function guidanceRowKeys(): array
+    {
+        if ($this->loadedGuidanceRowKeys !== null) {
+            return $this->loadedGuidanceRowKeys;
+        }
+
+        $query = ($this->getFilteredSortedTableQuery() ?? $this->rowsOnTab($this->rows())->orderBy('position'))
+            ->where('status', '!=', StagedRecordStatus::Excluded);
+
+        return $this->loadedGuidanceRowKeys = $query->pluck($query->getModel()->getQualifiedKeyName())
+            ->map(fn (mixed $key): string => (string) $key)
+            ->values()
+            ->all();
+    }
+
+    protected function hasMessage(): bool
+    {
+        return trim((string) $this->message) !== '';
+    }
+
+    /** "Apply to all 6 rows", or "Apply to 6 rows on Failed" on another tab. */
+    protected function applyToAllLabel(): string
+    {
+        $count = count($this->guidanceRowKeys());
+
+        if (! array_key_exists($this->activeTab, self::TABS) || $this->activeTab === 'all') {
+            return filament_solaris_trans_choice('review.actions.apply_to_all', $count, ['count' => $count]);
+        }
+
+        return filament_solaris_trans_choice('review.actions.apply_to_tab', $count, [
+            'count' => $count,
+            'tab' => (string) filament_solaris_trans('review.tabs.'.$this->activeTab),
+        ]);
+    }
+
+    /** "This sends 6 rows to the AI in 2 calls", the calls from the run's rows per call. */
+    protected function applyToAllDescription(): string
+    {
+        $count = count($this->guidanceRowKeys());
+        $rows = filament_solaris_trans_choice('review.confirm.apply_rows', $count, ['count' => $count]);
+        $calls = AiGenerator::stagedRefineCalls($this->run(), $count);
+
+        return $calls === null
+            ? (string) filament_solaris_trans('review.confirm.apply_description_without_calls', ['rows' => $rows])
+            : (string) filament_solaris_trans('review.confirm.apply_description', [
+                'rows' => $rows,
+                'calls' => filament_solaris_trans_choice('review.confirm.apply_calls', $calls, ['count' => $calls]),
+            ]);
     }
 
     public function approveAction(): Action
@@ -624,6 +721,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
         $this->loadedCounts = null;
         $this->loadedAttentionKeys = null;
+        $this->loadedGuidanceRowKeys = null;
     }
 
     /**
@@ -660,13 +758,17 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         });
     }
 
-    protected function requestHost(ReviewOperation $operation, ?string $message = null): void
+    /**
+     * @param  list<string>|null  $rows  the row keys of a {@see ReviewOperation::RefineAll}
+     */
+    protected function requestHost(ReviewOperation $operation, ?string $message = null, ?array $rows = null): void
     {
         $this->whileOpen(fn () => $this->dispatch(
             self::REQUESTED,
             runId: $this->runId,
             operation: $operation->value,
             message: filled($message) ? $message : null,
+            rows: $rows,
         ));
     }
 

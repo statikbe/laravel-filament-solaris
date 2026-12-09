@@ -835,3 +835,178 @@ it('translates the run status of a closed review', function () {
 
     reviewComponent($run)->assertSee('Deze review is afgesloten (status: verworpen).');
 });
+
+// ── Apply guidance to all rows (spec 64) ─────────────────────────
+
+it('names the rows it applies to: the tab and the search, without excluded rows', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 1)->exclude();
+
+    reviewComponent($run)
+        ->set('message', 'Be formal.')
+        ->assertActionHasLabel('applyToAll', 'Apply to all 3 rows')
+        ->set('activeTab', 'ready')
+        ->assertActionHasLabel('applyToAll', 'Apply to 2 rows on Ready')
+        ->set('activeTab', 'failed')
+        ->assertActionHasLabel('applyToAll', 'Apply to 1 row on Failed')
+        ->set('activeTab', 'all')
+        ->searchTable('acme')
+        ->assertActionHasLabel('applyToAll', 'Apply to 1 row');
+});
+
+it('asks its host to apply the message to exactly the rows it shows', function () {
+    $run = stageReviewRun();
+    [$a, $b, $c, $d] = [reviewRow($run, 0), reviewRow($run, 1), reviewRow($run, 2), reviewRow($run, 3)];
+    $c->exclude();
+
+    reviewComponent($run)
+        ->set('message', 'Be formal.')
+        ->callAction('applyToAll')
+        ->assertDispatched(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine_all', message: 'Be formal.', rows: [(string) $a->id, (string) $b->id, (string) $d->id]);
+
+    reviewComponent($run)
+        ->set('message', 'Be formal.')
+        ->set('activeTab', 'ready')
+        ->searchTable('screw')
+        ->callAction('applyToAll')
+        ->assertDispatched(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine_all', message: 'Be formal.', rows: [(string) $b->id]);
+});
+
+it('is disabled without a message or without rows to send, next to Submit review', function () {
+    $run = stageReviewRun();
+    reviewRow($run, 3)->exclude();
+
+    reviewComponent($run)
+        ->assertActionVisible('applyToAll')
+        ->assertActionDisabled('applyToAll')
+        ->set('message', '   ')
+        ->assertActionDisabled('applyToAll')
+        ->set('message', 'Be formal.')
+        ->assertActionEnabled('applyToAll')
+        ->set('activeTab', 'excluded')
+        ->assertActionDisabled('applyToAll')
+        ->set('activeTab', 'failed')
+        ->assertActionDisabled('applyToAll')
+        ->set('activeTab', 'all')
+        ->searchTable('nothing matches this')
+        ->assertActionDisabled('applyToAll')
+        ->callAction('applyToAll')
+        ->assertNotDispatched(ReviewStagedRun::REQUESTED);
+
+    // The message field updates the button while typing.
+    expect(reviewComponent($run)->instance()->getSchema('messageForm')->getComponent('message')->isLive())->toBeTrue();
+});
+
+it('confirms how many rows and calls it sends', function () {
+    $run = stageReviewRun(); // 4 rows, 10 per call
+
+    reviewComponent($run)
+        ->set('message', 'Be formal.')
+        ->mountAction('applyToAll')
+        ->assertMountedActionModalSee(['Apply the message to these rows?', 'This sends 4 rows to the AI in 1 call.']);
+
+    $perRow = stageRunWithAnError(); // 2 rows, 1 per call
+
+    reviewComponent($perRow)
+        ->set('message', 'Be formal.')
+        ->mountAction('applyToAll')
+        ->assertMountedActionModalSee('This sends 2 rows to the AI in 2 calls.');
+
+    reviewComponent($perRow)
+        ->set('message', 'Be formal.')
+        ->set('activeTab', 'ready')
+        ->mountAction('applyToAll')
+        ->assertMountedActionModalSee('This sends 1 row to the AI in 1 call.');
+});
+
+it('confirms the rows only when the run\'s config cannot be read', function () {
+    $run = stageReviewRun();
+    $run->update(['meta' => [...$run->meta, 'review' => [...$run->meta['review'], 'config' => null]]]);
+
+    reviewComponent($run)
+        ->set('message', 'Be formal.')
+        ->mountAction('applyToAll')
+        ->assertMountedActionModalSee('This sends 4 rows to the AI. Each row gets the message');
+});
+
+it('limits the length of the message it applies', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->set('message', str_repeat('x', ReviewStagedRun::MESSAGE_MAX_LENGTH + 1))
+        ->callAction('applyToAll')
+        ->assertHasErrors(['message' => 'max'])
+        ->assertNotDispatched(ReviewStagedRun::REQUESTED);
+});
+
+it('applies the message through the host: drafts combined, history marked, message cleared', function () {
+    $run = stageReviewRun();
+    [$a, $b, $c, $d] = [reviewRow($run, 0), reviewRow($run, 1), reviewRow($run, 2), reviewRow($run, 3)];
+    $b->addDraftComment('Shorter');
+    $c->exclude();
+
+    AiGenerator::fake(['records' => [
+        ['_row' => $a->id, 'name' => 'Acme', 'description' => 'Formal firm'],
+        ['_row' => $b->id, 'name' => 'Bolt', 'description' => 'Bolts'],
+    ], 'failed' => []]);
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine_all', message: 'Be formal.', rows: [(string) $a->id, (string) $b->id, (string) $c->id])
+        ->assertNotified('The AI revised the rows.')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: true);
+
+    AiGenerator::assertCalledTimes(1);
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => array_column($rows, '_comment') === ['Be formal.', "Shorter\n\nBe formal."]);
+
+    expect($a->refresh()->proposed)->toBe(['name' => 'Acme', 'description' => 'Formal firm'])
+        ->and($a->comments[0])->toMatchArray(['text' => 'Be formal.', 'scope' => 'all'])
+        ->and($b->refresh()->draft_comment)->toBeNull()
+        ->and($c->refresh()->comments)->toBe([])
+        ->and($d->refresh()->comments)->toBe([]);
+
+    // The component clears the sent message and shows the entry as sent to all rows.
+    reviewComponent($run)
+        ->set('message', 'Be formal.')
+        ->dispatch(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: true)
+        ->assertSet('message', null)
+        ->mountTableAction('review', $a)
+        ->assertMountedActionModalSee(['Sent to all rows', 'Be formal.']);
+});
+
+it('keeps the message when applying it failed', function () {
+    $run = stageReviewRun();
+
+    reviewComponent($run)
+        ->set('message', 'Keep me')
+        ->dispatch(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: false)
+        ->assertSet('message', 'Keep me');
+});
+
+it('ignores row ids the host may not send, refusing when none is left', function () {
+    $run = stageReviewRun();
+    $other = stageReviewRun();
+    $excluded = reviewRow($run, 0);
+    $excluded->exclude();
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine_all', message: 'Be formal.', rows: [(string) $excluded->id, (string) reviewRow($other, 0)->id, 'x'])
+        ->assertNotified('Write a message to the AI, and show the rows to apply it to.')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: false);
+
+    AiGenerator::assertNotCalled();
+});
+
+it('refuses to apply the message to a closed run', function () {
+    $run = stageReviewRun();
+    $a = reviewRow($run, 0);
+    $run->update(['status' => BatchRunStatus::Discarded]);
+
+    Livewire::test(ReviewHostComponent::class, ['runId' => $run->id])
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine_all', message: 'Be formal.', rows: [(string) $a->id])
+        ->assertNotified('This run is not awaiting review (status: discarded).')
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: false);
+
+    reviewComponent($run)->assertActionHidden('applyToAll');
+
+    AiGenerator::assertNotCalled();
+});

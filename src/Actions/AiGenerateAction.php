@@ -1470,7 +1470,7 @@ class AiGenerateAction extends SolarisAction
      * then answer the component. The overlay stays open after a refine and
      * after a failure; it closes after an approve or discard.
      *
-     * @param  array<string, mixed>  $arguments  `runId` + `reviewToken` from the mount, `reviewRunId` + `reviewOperation` + `reviewMessage` from the request
+     * @param  array<string, mixed>  $arguments  `runId` + `reviewToken` from the mount, `reviewRunId` + `reviewOperation` + `reviewMessage` (+ `reviewRows` for refine_all) from the request
      */
     protected function handleReviewRequest(Action $review, array $arguments): void
     {
@@ -1482,6 +1482,7 @@ class AiGenerateAction extends SolarisAction
             || ($arguments['reviewRunId'] ?? null) !== ($arguments['runId'] ?? null)
             || ! $this->performReviewOperation($operation, $arguments, is_string($message) ? $message : null)
             || $operation === ReviewOperation::Refine
+            || $operation === ReviewOperation::RefineAll
         ) {
             $review->halt();
         }
@@ -1524,6 +1525,8 @@ class AiGenerateAction extends SolarisAction
             },
             $message,
             fn (SolarisBatchRun $run): Inline => $this->reviewRunOptions($this->stagedUserInput($run)),
+            // Apply to all rows (spec 64): the ids come from the client; the generator keeps only this run's non-excluded rows.
+            is_array($arguments['reviewRows'] ?? null) ? array_values($arguments['reviewRows']) : null,
         );
 
         $this->getLivewire()->dispatch(ReviewStagedRun::UPDATED, runId: $runId, operation: $operation->value, ok: $ok);

@@ -2145,6 +2145,31 @@ class AiGenerator
     }
 
     /**
+     * How many AI calls a refine turn on `$rows` rows of a staged run makes
+     * (spec 64): one per `perCall()` rows, one per row with one call per row,
+     * one on a from-scratch run — {@see refineChunkSize()}, read from the run's
+     * encrypted config. Null when the config cannot be read.
+     */
+    public static function stagedRefineCalls(SolarisBatchRun $run, int $rows): ?int
+    {
+        try {
+            $config = self::decryptStagedConfig($run);
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return null;
+        }
+
+        if ($rows <= 0) {
+            return 0;
+        }
+
+        return match ($config->rowsMode) {
+            StagedRunConfig::ROWS_SCRATCH => 1,
+            StagedRunConfig::ROWS_PER_ROW => $rows,
+            default => (int) ceil($rows / max(1, $config->perCall)),
+        };
+    }
+
+    /**
      * The hand editor of a staged run's rows (spec 63), from its encrypted
      * config: the response schema it was staged with (the stored `->schema()`
      * properties, or the `->forModel()` columns) and its sanitizers. Closure

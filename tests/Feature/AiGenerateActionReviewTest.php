@@ -231,6 +231,63 @@ it('refines the commented rows and keeps the overlay open', function () {
         ->assertSee('Firm');
 });
 
+it('applies the message to all rows of the tab through the overlay, which stays open', function () {
+    [$page, $run] = openImportReview();
+    [$acme, $bolt] = [stagedRow($run, 0), stagedRow($run, 1)];
+    $bolt->addDraftComment('Shorter');
+
+    // The component asks its host with the rows it shows; the overlay relays them.
+    Livewire::test(ReviewStagedRun::class, ['runId' => $run->id])
+        ->set('message', 'Be formal.')
+        ->callAction('applyToAll')
+        ->assertDispatched(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine_all', message: 'Be formal.', rows: [(string) $acme->id, (string) $bolt->id]);
+
+    $page->assertMountedActionModalSeeHtml('reviewRows: $event.detail.rows ?? null');
+
+    AiGenerateAction::fake(['records' => [
+        ['_row' => $acme->id, 'name' => 'Acme', 'description' => 'Firm'],
+        ['_row' => $bolt->id, 'name' => 'Bolt', 'description' => 'Bolts'],
+    ], 'failed' => []]);
+
+    $page->callMountedAction([
+        'reviewRunId' => $run->id,
+        'reviewOperation' => 'refine_all',
+        'reviewMessage' => 'Be formal.',
+        'reviewRows' => [(string) $acme->id, (string) $bolt->id],
+    ])
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: true)
+        ->assertNotified((string) filament_solaris_trans('review.notifications.refined_all'))
+        ->assertActionMounted(overlayMounted());
+
+    AiGenerateAction::assertPrompted(fn ($prompt) => ! str_contains($prompt->prompt, '## Reviewer message')
+        && str_contains($prompt->prompt, 'Shorter\\n\\nBe formal.')
+        && str_contains($prompt->agent->instructions(), 'formal tone'));
+
+    expect($acme->refresh()->proposed)->toBe(['name' => 'Acme', 'description' => 'Firm'])
+        ->and($acme->comments[0])->toMatchArray(['text' => 'Be formal.', 'scope' => 'all'])
+        ->and($bolt->refresh()->draft_comment)->toBeNull()
+        ->and($run->refresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and(SeedCategory::count())->toBe(0);
+});
+
+it('keeps the overlay open when applying the message is refused, sending nothing', function () {
+    [$page, $run] = openImportReview();
+    $acme = stagedRow($run, 0);
+    $acme->exclude();
+
+    $page->callMountedAction([
+        'reviewRunId' => $run->id,
+        'reviewOperation' => 'refine_all',
+        'reviewMessage' => 'Be formal.',
+        'reviewRows' => [(string) $acme->id],
+    ])
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: false)
+        ->assertNotified((string) filament_solaris_trans('review.nothing_to_apply'))
+        ->assertActionMounted(overlayMounted());
+
+    AiGenerateAction::assertCalledTimes(1); // the staging call only
+});
+
 it('approves: writes the refined rows, closes the overlay and sends the completion notification', function () {
     [$page, $run] = openImportReview();
     $acme = stagedRow($run, 0);

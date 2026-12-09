@@ -173,6 +173,7 @@ return [
         'notifications' => [
             'not_found' => 'Cette revue n\'existe plus.',
             'refined' => 'L\'IA a revu les lignes commentées.',
+            'refined_all' => 'L\'IA a revu les lignes.',
             'discarded' => 'Revue abandonnée. Rien n\'a été écrit.',
             'refine_failed' => 'L\'IA n\'a pas pu revoir les lignes.',
             'refine_all_failed' => 'L\'IA n\'a pas pu revoir les lignes.',

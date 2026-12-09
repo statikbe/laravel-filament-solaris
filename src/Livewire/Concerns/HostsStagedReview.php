@@ -70,7 +70,10 @@ trait HostsStagedReview
     protected function stagedReviewHandled(string $runId, ReviewOperation $operation, bool $ok): void {}
 
     #[On(ReviewStagedRun::REQUESTED)]
-    public function handleStagedReviewRequest(string $runId, string $operation, ?string $message = null): void
+    /**
+     * @param  array<int, mixed>|null  $rows  the row ids of a {@see ReviewOperation::RefineAll} (spec 64), checked against the run by the generator
+     */
+    public function handleStagedReviewRequest(string $runId, string $operation, ?string $message = null, ?array $rows = null): void
     {
         $op = ReviewOperation::tryFrom($operation);
         $run = SolarisBatchRun::query()->find($runId);
@@ -84,6 +87,7 @@ trait HostsStagedReview
             fn (SolarisBatchRun $run): AiGenerator => $this->stagedReviewGenerator($run),
             $message,
             fn (SolarisBatchRun $run): ?Inline => $this->stagedReviewOptions($run),
+            $rows,
         );
 
         $this->dispatch(ReviewStagedRun::UPDATED, runId: $runId, operation: $op->value, ok: $ok);

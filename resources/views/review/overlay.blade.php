@@ -8,7 +8,7 @@
 --}}
 <div
     x-data="{ runId: @js($runId) }"
-    x-on:solaris-review-requested.window="if ($event.detail.runId === runId) $wire.callMountedAction({ reviewRunId: $event.detail.runId, reviewOperation: $event.detail.operation, reviewMessage: $event.detail.message ?? null })"
+    x-on:solaris-review-requested.window="if ($event.detail.runId === runId) $wire.callMountedAction({ reviewRunId: $event.detail.runId, reviewOperation: $event.detail.operation, reviewMessage: $event.detail.message ?? null, reviewRows: $event.detail.rows ?? null })"
 >
     @livewire('filament-solaris.review-staged-run', ['runId' => $runId], key('solaris-review-'.$runId))
 </div>

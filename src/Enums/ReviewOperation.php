@@ -21,19 +21,25 @@ use Throwable;
 enum ReviewOperation: string
 {
     case Refine = 'refine';
+    /** Apply the general message to a set of rows (spec 64): the rows on the review's current tab. */
+    case RefineAll = 'refine_all';
     case Commit = 'commit';
     case Discard = 'discard';
 
     /**
      * Run the operation on the generator. The generator checks the acting user
-     * and the run's status itself.
+     * and the run's status itself — and, for {@see self::RefineAll}, that the
+     * rows belong to the run and are not excluded.
+     *
+     * @param  array<int, mixed>|null  $rows  the staged row ids of a {@see self::RefineAll}; ignored otherwise
      *
      * @throws StagedRunException
      */
-    public function perform(AiGenerator $generator, SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): void
+    public function perform(AiGenerator $generator, SolarisBatchRun $run, ?string $message = null, ?Inline $options = null, ?array $rows = null): void
     {
         match ($this) {
             self::Refine => $generator->refine($run, filled($message) ? $message : null, $options),
+            self::RefineAll => $generator->refineAll($run, $rows ?? [], (string) $message, $options),
             self::Commit => $generator->commit($run, $options),
             self::Discard => $generator->discard($run),
         };
@@ -55,8 +61,9 @@ enum ReviewOperation: string
      *
      * @param  Closure(SolarisBatchRun): AiGenerator  $generator  builds the generator for the authorised run
      * @param  Inline|(Closure(SolarisBatchRun): ?Inline)|null  $options
+     * @param  array<int, mixed>|null  $rows  the staged row ids of a {@see self::RefineAll}, from the client: the generator keeps only the run's non-excluded rows
      */
-    public function handle(string $runId, Closure $generator, ?string $message = null, Inline|Closure|null $options = null): bool
+    public function handle(string $runId, Closure $generator, ?string $message = null, Inline|Closure|null $options = null, ?array $rows = null): bool
     {
         $run = SolarisBatchRun::query()->find($runId);
 
@@ -75,6 +82,7 @@ enum ReviewOperation: string
                 // The event comes from the client: cap the message like the form does.
                 $message === null ? null : mb_substr($message, 0, ReviewStagedRun::MESSAGE_MAX_LENGTH),
                 $options instanceof Closure ? $options($run) : $options,
+                $rows,
             );
         } catch (StagedRunException $e) {
             Notification::make()->warning()->title($e->getMessage())->send();
@@ -100,6 +108,7 @@ enum ReviewOperation: string
 
         match ($this) {
             self::Refine => Notification::make()->success()->title((string) filament_solaris_trans('review.notifications.refined'))->send(),
+            self::RefineAll => Notification::make()->success()->title((string) filament_solaris_trans('review.notifications.refined_all'))->send(),
             self::Discard => Notification::make()->success()->title((string) filament_solaris_trans('review.notifications.discarded'))->send(),
             self::Commit => null,
         };

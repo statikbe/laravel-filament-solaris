@@ -177,6 +177,7 @@ return [
         'notifications' => [
             'not_found' => 'This review no longer exists.',
             'refined' => 'The AI revised the commented rows.',
+            'refined_all' => 'The AI revised the rows.',
             'discarded' => 'Review discarded. Nothing was written.',
             'refine_failed' => 'The AI could not revise the rows.',
             'refine_all_failed' => 'The AI could not revise the rows.',

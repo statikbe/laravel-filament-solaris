@@ -131,6 +131,12 @@
                             @isset($entry['turn'])
                                 <span>{{ filament_solaris_trans('review.row.turn', ['turn' => $entry['turn']]) }}</span>
                             @endisset
+                            @if (($entry['scope'] ?? null) === \Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement::SCOPE_ALL)
+                                {{-- A message applied to all rows of a tab (spec 64). --}}
+                                <x-filament::badge size="sm" color="info" icon="heroicon-m-queue-list">
+                                    {{ filament_solaris_trans('review.row.sent_to_all') }}
+                                </x-filament::badge>
+                            @endif
                             @isset($entry['outcome'])
                                 <x-filament::badge size="sm" :color="match ($entry['outcome']) { 'updated' => 'success', 'failed' => 'danger', default => 'gray' }">
                                     {{ filament_solaris_trans('review.outcome.'.$entry['outcome']) }}

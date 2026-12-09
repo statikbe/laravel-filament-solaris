@@ -450,6 +450,29 @@ it('refines, then approves from the page, rebuilding the generator from the run'
         ->and($run->fresh()->status)->toBe(BatchRunStatus::Completed);
 });
 
+it('applies the message to all rows from the page, rebuilding the generator from the run', function () {
+    $me = rpSignIn(1);
+    $run = rpStage($me);
+    [$a, $b] = [rpRow($run, 0), rpRow($run, 1)];
+    $b->exclude();
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'name' => 'Alpha']], 'failed' => []]);
+
+    rpPage($run)
+        ->dispatch(ReviewStagedRun::REQUESTED, runId: $run->id, operation: 'refine_all', message: 'Write names in full.', rows: [(string) $a->id, (string) $b->id])
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine_all', ok: true)
+        ->assertNotified('The AI revised the rows.')
+        ->assertSeeHtml('data-state="review"');
+
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => array_column($rows, '_row') === [$a->id]
+        && $rows[0]['_comment'] === 'Write names in full.');
+
+    expect($a->fresh()->proposed)->toBe(['name' => 'Alpha'])
+        ->and($a->fresh()->comments[0])->toMatchArray(['scope' => 'all'])
+        ->and($b->fresh()->comments)->toBe([])
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Staged);
+});
+
 it('discards from the page and shows the review closed', function () {
     $me = rpSignIn(1);
     $run = rpStage($me);

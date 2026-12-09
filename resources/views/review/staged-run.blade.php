@@ -59,7 +59,8 @@
                     {{ filament_solaris_trans_choice('review.drafts_pending', $counts['drafts'], ['count' => $counts['drafts']]) }}
                 </span>
 
-                <div x-bind:inert="pending" x-bind:class="{ 'opacity-50': pending }">
+                <div class="flex flex-wrap items-center gap-3" x-bind:inert="pending" x-bind:class="{ 'opacity-50': pending }">
+                    {{ $this->applyToAllAction }}
                     {{ $this->submitReviewAction }}
                 </div>
             </div>
