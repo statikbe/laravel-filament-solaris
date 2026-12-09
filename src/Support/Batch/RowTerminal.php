@@ -20,8 +20,9 @@ interface RowTerminal
      * @param  array<string, mixed>|Model|null  $input  the matched source row; null on the from-scratch path
      * @param  array<string, mixed>  $attrs  the AI output for the row, identifier key stripped
      * @param  array<int, File>  $attachments  the row's own files (one-call-per-row mode); [] in batched mode
+     * @param  array<string, array<string, mixed>>  $metadata  the row's per-field metadata (spec 61); [] without field metadata
      */
-    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): mixed;
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): mixed;
 
     /** Per-row follow-up on what writeRow() returned. May throw. */
     public function afterRow(mixed $produced): void;

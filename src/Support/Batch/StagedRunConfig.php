@@ -40,6 +40,9 @@ final readonly class StagedRunConfig
 
     public const PART_TOOLS = 'tools';
 
+    /** A closure field metadata (spec 61). */
+    public const PART_FIELD_METADATA = 'fieldMetadata';
+
     /** Only the review page and the staged rebuild need these; a queued job carries its prompts and files. */
     public const PART_PROMPT = 'prompt';
 
@@ -63,6 +66,7 @@ final readonly class StagedRunConfig
      * @param  array<int, string>  $restoreParts  machine-readable `restore` (self::PART_* values): what the rebuilt generator must have again after configure(); an unknown part fails closed
      * @param  array<int, string>  $restoreSanitizers  the closure sanitizers left out, by field ({@see DEFAULT_SANITIZER} for the default one); each must be back after configure()
      * @param  array{type: string, key: string}|null  $tenant  the Filament tenant it was staged in ({@see StagedRunTenant}); trusted copy of `meta.review.tenant`
+     * @param  string|null  $fieldMetadataInstructions  the field metadata instructions, resolved (spec 61); the metadata itself travels on {@see BatchRunConfig::$fieldMetadata}
      */
     public function __construct(
         public BatchRunConfig $run,
@@ -83,5 +87,6 @@ final readonly class StagedRunConfig
         public array $restoreParts = [],
         public array $restoreSanitizers = [],
         public ?array $tenant = null,
+        public ?string $fieldMetadataInstructions = null,
     ) {}
 }

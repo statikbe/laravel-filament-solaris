@@ -80,8 +80,9 @@ final class StagingWriter implements BatchSink, RowTerminal
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>  $attrs
      * @param  array<int, File>  $attachments  not staged: a commit resolves the row's files again
+     * @param  array<string, array<string, mixed>>  $metadata  not staged (yet)
      */
-    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): SolarisStagedRecord
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): SolarisStagedRecord
     {
         if ($this->columns !== null) {
             $attrs = array_intersect_key($attrs, array_flip($this->columns));

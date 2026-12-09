@@ -15,17 +15,23 @@ use Laravel\Ai\Files\File;
  * for the per-row and per-chunk hooks), and emit one BatchOutcome per batch to
  * the sink. No logging, no config, no Livewire — pure enough to unit-test with
  * plain arrays.
+ *
+ * With field metadata on (spec 61) every returned record is opened by its
+ * {@see FieldEnvelopes} first: the terminal gets the plain values and the
+ * per-field metadata, and an incomplete record fails its row.
  */
 final class BatchProcessor
 {
     /**
      * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generateResponse  real or faked; throws BatchGenerationException on an AI-call failure
+     * @param  FieldEnvelopes|null  $envelopes  field metadata on: opens each returned record before it is written
      */
     public function __construct(
         private string $identifierKey,
         private Closure $generateResponse,
         private RowTerminal $terminal,
         private BatchSink $sink,
+        private ?FieldEnvelopes $envelopes = null,
     ) {}
 
     /**
@@ -108,7 +114,13 @@ final class BatchProcessor
             return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row, isError: true)]);
         }
 
-        [$succeeded, $failures, $hookErrors, $results] = $this->writeRows([[$identifier, $row, $attrs, $row, $identifier, $files]]);
+        [$attrs, $metadata, $incomplete] = $this->open($attrs);
+
+        if ($incomplete !== null) {
+            return new BatchOutcome(0, [new FailedRecord($identifier, $incomplete, $row)]);
+        }
+
+        [$succeeded, $failures, $hookErrors, $results] = $this->writeRows([[$identifier, $row, $attrs, $row, $identifier, $files, $metadata]]);
 
         return new BatchOutcome($succeeded, $failures, [], $hookErrors, $results);
     }
@@ -132,6 +144,7 @@ final class BatchProcessor
         $discarded = [];
         $consumed = [];
         $matched = [];
+        $incomplete = [];
 
         foreach ($response->records as $outputRecord) {
             $id = $outputRecord[$identifierKey] ?? null;
@@ -156,9 +169,17 @@ final class BatchProcessor
             $attrs = $outputRecord;
             unset($attrs[$identifierKey]);
 
+            [$attrs, $metadata, $reason] = $this->open($attrs);
+
+            if ($reason !== null) {
+                $incomplete[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: $reason, input: $row);
+
+                continue;
+            }
+
             // Element 4 is the row's run-wide position, for collected results — also
             // for write terminals, whose identifiers stay chunk-local.
-            $matched[$positions[$key]] = [$this->runWideIdentifier($id, $offset), $row, $attrs, $row, $offset + $positions[$key]];
+            $matched[$positions[$key]] = [$this->runWideIdentifier($id, $offset), $row, $attrs, $row, $offset + $positions[$key], [], $metadata];
         }
 
         // Run-wide terminals (handlers) see rows in input order; write terminals keep
@@ -169,6 +190,7 @@ final class BatchProcessor
         $matched = array_values($matched);
 
         [$succeeded, $failures, $hookErrors, $results] = $this->writeRows($matched);
+        $failures = [...$failures, ...$incomplete];
 
         foreach ($response->failed as $failure) {
             $id = $failure->identifier;
@@ -200,19 +222,28 @@ final class BatchProcessor
         $positional = $this->terminal->usesRunWideIdentifiers();
 
         $rows = [];
+        $incomplete = [];
         $position = 0;
         foreach ($response->records as $index => $record) {
             $attrs = $record;
             unset($attrs[$this->identifierKey]);
 
             $identifier = $positional ? $position : ($record[$this->identifierKey] ?? $index);
+            [$attrs, $metadata, $reason] = $this->open($attrs);
 
-            $rows[] = [$identifier, null, $attrs, $record, $position++];
+            if ($reason !== null) {
+                $incomplete[] = new FailedRecord($identifier, $reason);
+                $position++;
+
+                continue;
+            }
+
+            $rows[] = [$identifier, null, $attrs, $record, $position++, [], $metadata];
         }
 
         [$succeeded, $writeFailures, $hookErrors, $results] = $this->writeRows($rows);
 
-        return new BatchOutcome($succeeded, [...$response->failed, ...$writeFailures], [], $hookErrors, $results);
+        return new BatchOutcome($succeeded, [...$response->failed, ...$incomplete, ...$writeFailures], [], $hookErrors, $results);
     }
 
     /**
@@ -252,7 +283,7 @@ final class BatchProcessor
      * write or commit produces none. Collecting never fails a row: a throw is
      * report()ed and the chunk keeps no results.
      *
-     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed, 4: int, 5?: array<int, File>}>  $rows  [identifier, input, attrs, failure input, run-wide position, row files (one-call-per-row only)]
+     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: mixed, 4: int, 5?: array<int, File>, 6?: array<string, array<string, mixed>>}>  $rows  [identifier, input, attrs, failure input, run-wide position, row files (one-call-per-row only), per-field metadata]
      * @return array{0: int, 1: array<int, FailedRecord>, 2: array<int, HookError>, 3: array<int, CollectedResult>}
      */
     private function writeRows(array $rows): array
@@ -265,7 +296,7 @@ final class BatchProcessor
             [$identifier, $input, $attrs, $failureInput, $position] = $tuple;
 
             try {
-                $produced = $this->terminal->writeRow($identifier, $input, $attrs, $tuple[5] ?? []);
+                $produced = $this->terminal->writeRow($identifier, $input, $attrs, $tuple[5] ?? [], $tuple[6] ?? []);
             } catch (\Throwable $e) {
                 $failures[] = new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $failureInput, isError: true);
 
@@ -310,6 +341,18 @@ final class BatchProcessor
         }
 
         return [count($written), $failures, $hookErrors, $results];
+    }
+
+    /**
+     * A returned record (identifier removed) as [values, metadata, failure reason]:
+     * opened by the envelopes with field metadata on, as is without.
+     *
+     * @param  array<string, mixed>  $attrs
+     * @return array{0: array<string, mixed>, 1: array<string, array<string, mixed>>, 2: ?string}
+     */
+    private function open(array $attrs): array
+    {
+        return $this->envelopes?->open($attrs) ?? [$attrs, [], null];
     }
 
     /**

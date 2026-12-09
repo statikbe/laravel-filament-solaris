@@ -11,6 +11,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\Middleware\RateLimited;
@@ -40,6 +41,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchResponse;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\FieldEnvelopes;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\JobInterruptedException;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
@@ -49,6 +51,7 @@ use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Throwable;
@@ -98,6 +101,9 @@ class ProcessChunkJob implements ShouldQueue
 
     /** Staging, or a run with a configurator: the tools of the generator rebuilt from the run (set in handle(), never serialised with the job). */
     private ?iterable $tools = null;
+
+    /** Staging, or a run with a configurator: the field metadata of the rebuilt generator; false = not rebuilt, the config's applies (set in handle(), never serialised with the job). */
+    private FieldMetadata|false|null $rebuiltFieldMetadata = false;
 
     /**
      * @param  array<int, array<string, mixed>>  $rowDescriptors
@@ -249,6 +255,7 @@ class ProcessChunkJob implements ShouldQueue
         $encrypted = $this->config->rebuildConfig;
         $generator = AiGenerator::fromQueuedRunConfig($run, $encrypted, $this->config->userInput);
         $this->tools = $generator->getTools();
+        $this->rebuiltFieldMetadata = $generator->getFieldMetadata();
 
         return $generator->queuedTerminal($run);
     }
@@ -267,6 +274,7 @@ class ProcessChunkJob implements ShouldQueue
 
         $generator = AiGenerator::fromStagedRun($run);
         $this->tools = $generator->getTools();
+        $this->rebuiltFieldMetadata = $generator->getFieldMetadata();
         $writer = $generator->queuedStagingWriter($run, $this->rowDescriptors, $this->chunkOffset);
 
         Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->processWith($writer, new CompositeBatchSink([$collector, $writer])));
@@ -279,6 +287,7 @@ class ProcessChunkJob implements ShouldQueue
             fn (array $batch): BatchResponse => $this->generate(),
             $terminal,
             $sink,
+            $this->fieldEnvelopes(),
         );
 
         if ($this->config->onePerCall) {
@@ -607,40 +616,46 @@ class ProcessChunkJob implements ShouldQueue
         );
     }
 
-    /** @return Closure(JsonSchemaTypeFactory): array<string, mixed> */
+    /**
+     * The worker's response schema: the row properties (wrapped in the field
+     * metadata envelopes when on), as-is for one call per row, else in the
+     * records envelope.
+     *
+     * @return Closure(JsonSchemaTypeFactory): array<string, mixed>
+     */
     private function schemaResolver(): Closure
     {
         $config = $this->config;
+        $properties = $this->fieldMetadata()?->wrap($this->perRowSchema(...)) ?? $this->perRowSchema(...);
 
-        return function (JsonSchemaTypeFactory $schema) use ($config): array {
+        return static function (JsonSchemaTypeFactory $schema) use ($config, $properties): array {
             if ($config->onePerCall) {
-                return $this->perRowSchema($schema);
+                return $properties($schema);
             }
 
-            if ($config->customSchema !== null) {
-                return (new RecordsSchemaBuilder)->buildFromProperties($schema, $config->customSchema, $config->identifierKey);
-            }
-
-            /** @var class-string<Model> $modelClass */
-            $modelClass = $config->modelClass;
-
-            return (new RecordsSchemaBuilder)->build(
-                $schema,
-                $modelClass,
-                $config->identifierKey,
-                $config->onlyColumns,
-                $config->exceptColumns,
-                $config->columnHints,
-                $config->columnEnums,
-            );
+            return (new RecordsSchemaBuilder)->buildFromProperties($schema, $properties($schema), $config->identifierKey);
         };
     }
 
+    /** The run's field metadata: the rebuilt generator's, else the config's (spec 61). */
+    private function fieldMetadata(): ?FieldMetadata
+    {
+        return $this->rebuiltFieldMetadata === false ? $this->config->fieldMetadata : $this->rebuiltFieldMetadata;
+    }
+
+    /** What opens each returned record; null without field metadata. */
+    private function fieldEnvelopes(): ?FieldEnvelopes
+    {
+        $metadata = $this->fieldMetadata();
+
+        return $metadata === null ? null : FieldEnvelopes::for($metadata, $this->perRowSchema(...));
+    }
+
     /**
-     * One call per row: the response schema as-is — the resolved custom map, or
-     * the forModel() property map — with no records/failed envelope.
+     * The row properties: the resolved custom map, or the forModel() property
+     * map — the whole schema of one call per row (no records/failed envelope).
      *
-     * @return array<string, mixed>
+     * @return array<string, Type>
      */
     private function perRowSchema(JsonSchemaTypeFactory $schema): array
     {

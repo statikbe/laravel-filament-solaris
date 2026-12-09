@@ -35,7 +35,7 @@ function runInline(InlineRunner $runner, array $responses, array &$written, ?Sol
         {
             public function __construct(private Closure $record, private Closure $afterRow) {}
 
-            public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): mixed
+            public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): mixed
             {
                 ($this->record)($attrs);
 

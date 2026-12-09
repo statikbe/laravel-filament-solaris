@@ -1,0 +1,99 @@
+<?php
+
+namespace Statikbe\FilamentSolaris\Support\Batch;
+
+use Closure;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\JsonSchema\Types\Type;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
+
+/**
+ * The per-field metadata envelopes of a generate run (spec 61): opens each
+ * returned record into its plain values and its metadata before anything else
+ * sees the row. Only the response schema's fields are unwrapped, so the row
+ * identifier (`_index`, a primary key, `_row`) passes through.
+ *
+ * A required field without a value — a malformed envelope, or a null value —
+ * makes the record incomplete: the row fails with
+ * `incomplete answer: missing …`, as a refine turn's incomplete answer does.
+ *
+ * @internal
+ */
+final readonly class FieldEnvelopes
+{
+    /**
+     * @param  array<int, string>  $fields  the response schema's fields (unwrapped)
+     * @param  array<int, string>  $required  the fields a record must have a value for
+     */
+    public function __construct(
+        public FieldMetadata $metadata,
+        public array $fields,
+        public array $required,
+    ) {}
+
+    /**
+     * For a response schema's (unwrapped) property map.
+     *
+     * @param  Closure(JsonSchemaTypeFactory): array<string, Type>  $properties
+     */
+    public static function for(FieldMetadata $metadata, Closure $properties): self
+    {
+        $schema = new JsonSchemaTypeFactory;
+        $map = $properties($schema);
+        $required = $schema->object($map)->toArray()['required'] ?? [];
+
+        return new self(
+            $metadata,
+            array_map('strval', array_keys($map)),
+            array_values(array_map('strval', is_array($required) ? $required : [])),
+        );
+    }
+
+    /**
+     * The record's plain values and per-field metadata, or the reason it fails.
+     *
+     * @param  array<string, mixed>  $record
+     * @return array{0: array<string, mixed>, 1: array<string, array<string, mixed>>, 2: ?string} [values, metadata, failure reason]
+     */
+    public function open(array $record): array
+    {
+        $unwrapped = $this->metadata->unwrap($record, $this->fields);
+
+        $missing = array_values(array_filter(
+            $this->required,
+            static fn (string $field): bool => ($unwrapped->values[$field] ?? null) === null,
+        ));
+
+        return [
+            $unwrapped->values,
+            $unwrapped->metadata,
+            $missing === [] ? null : 'incomplete answer: missing '.implode(', ', $missing),
+        ];
+    }
+
+    /**
+     * A batched response with every record opened: an incomplete record moves
+     * to `failed` under its identifier. The metadata is dropped (a refine turn
+     * stores none yet).
+     */
+    public function openResponse(BatchResponse $response, string $identifierKey): BatchResponse
+    {
+        $records = [];
+        $failed = $response->failed;
+
+        foreach ($response->records as $record) {
+            [$values, , $reason] = $this->open($record);
+
+            if ($reason === null) {
+                $records[] = $values;
+
+                continue;
+            }
+
+            $identifier = $record[$identifierKey] ?? null;
+            $failed[] = new FailedRecord(is_scalar($identifier) ? $identifier : null, $reason);
+        }
+
+        return new BatchResponse($records, $failed);
+    }
+}

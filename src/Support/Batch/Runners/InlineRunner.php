@@ -21,6 +21,7 @@ use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionMessageResolver;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\FieldEnvelopes;
 use Statikbe\FilamentSolaris\Support\Batch\HookError;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
@@ -58,10 +59,11 @@ final class InlineRunner
         array $completionHandlers,
         array $userInput,
         string|Closure|null $completionMessage = null,
+        ?FieldEnvelopes $envelopes = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
-        (new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink))->process($rows, $batchSize);
+        (new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink, $envelopes))->process($rows, $batchSize);
 
         return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
     }
@@ -91,13 +93,14 @@ final class InlineRunner
         array $completionHandlers,
         array $userInput,
         string|Closure|null $completionMessage = null,
+        ?FieldEnvelopes $envelopes = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
         // processEach() never calls the batched response closure; it is only required by the constructor.
         $unused = static fn (): never => throw new LogicException('InlineRunner::runEach() makes no batched AI call.');
 
-        (new BatchProcessor($identifierKey, $unused, $terminal, $sink))->processEach($rows, $resolveAttachments, $callOne, renderPrompt: $renderPrompt);
+        (new BatchProcessor($identifierKey, $unused, $terminal, $sink, $envelopes))->processEach($rows, $resolveAttachments, $callOne, renderPrompt: $renderPrompt);
 
         return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
     }
@@ -121,11 +124,12 @@ final class InlineRunner
         array $completionHandlers,
         array $userInput,
         string|Closure|null $completionMessage = null,
+        ?FieldEnvelopes $envelopes = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
         // writeAll() never calls the response closure; it is only required by the constructor.
-        $processor = new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink);
+        $processor = new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink, $envelopes);
         $sink->record($processor->writeAll($generateResponse([])));
 
         return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);

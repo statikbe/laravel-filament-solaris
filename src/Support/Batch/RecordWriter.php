@@ -49,11 +49,12 @@ class RecordWriter implements CollectingTerminal, RowTerminal
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>  $attrs
      * @param  array<int, File>  $attachments  ignored: write-back has nowhere to put files
+     * @param  array<string, array<string, mixed>>  $metadata  handed on to the afterWritten hooks, never written
      */
-    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): WrittenRecord
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): WrittenRecord
     {
         // The create terminal ignores the row, so the from-scratch path's null input is safe.
-        return new WrittenRecord($identifier, $this->write($input ?? [], $attrs), $input);
+        return new WrittenRecord($identifier, $this->write($input ?? [], $attrs), $input, $metadata);
     }
 
     /** @param  WrittenRecord  $produced */

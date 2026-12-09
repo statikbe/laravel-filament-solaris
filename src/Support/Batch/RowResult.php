@@ -12,6 +12,10 @@ use Laravel\Ai\Files\File;
  * is [] in batched mode; they serialise with PHP serialize(), and
  * `File::toArray()` is their portable form. `index` is run-wide; `key` is "{runId}:{index}"
  * (a per-run UUID stands in for runId when the run is untracked).
+ *
+ * `output` holds plain values; with `->fieldMetadata()` on (spec 61) `metadata`
+ * holds each field's metadata (field => keys, e.g. `['evidence' => 'derived']`),
+ * and is [] without it.
  */
 final readonly class RowResult
 {
@@ -19,6 +23,7 @@ final readonly class RowResult
      * @param  array<string, mixed>  $output
      * @param  array<int, File>  $attachments
      * @param  array<string, mixed>  $userInput
+     * @param  array<string, array<string, mixed>>  $metadata
      */
     public function __construct(
         public array $output,
@@ -28,5 +33,6 @@ final readonly class RowResult
         public string $key,
         public ?string $runId,
         public array $userInput,
+        public array $metadata = [],
     ) {}
 }

@@ -27,7 +27,7 @@ function eachTerminal(): RowTerminal
         /** @var array<int, array<int, mixed>> */
         public array $afterChunkCalls = [];
 
-        public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): mixed
+        public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): mixed
         {
             $this->writes[] = [$identifier, $input, $attrs, $attachments];
 

@@ -52,8 +52,9 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>  $attrs
      * @param  array<int, File>  $attachments
+     * @param  array<string, array<string, mixed>>  $metadata
      */
-    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = []): RowResult
+    public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): RowResult
     {
         $row = new RowResult(
             output: $this->sanitizers?->execute($attrs) ?? $attrs,
@@ -63,6 +64,7 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
             key: $this->keyPrefix.':'.$identifier,
             runId: $this->runId,
             userInput: $this->userInput,
+            metadata: $metadata,
         );
 
         if (! $this->handle->isPerChunk()) {

@@ -48,6 +48,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\FieldEnvelopes;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
@@ -59,6 +60,9 @@ use Statikbe\FilamentSolaris\Support\Batch\StagedRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
+use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
+use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
@@ -170,6 +174,12 @@ class AiGenerator
 
     /** @var class-string<StagedRunConfigurator>|null set by {@see reviewUsing()} */
     protected ?string $reviewConfigurator = null;
+
+    /** Per-field metadata asked beside every value of a generated row (spec 61); null = off. */
+    protected ?FieldMetadata $fieldMetadata = null;
+
+    /** @var (Closure(array<string, mixed>): ?string)|string|null */
+    protected Closure|string|null $fieldMetadataInstructions = null;
 
     public function __construct()
     {
@@ -512,6 +522,91 @@ class AiGenerator
     }
 
     /**
+     * Ask the model for metadata beside every field of a generated row (spec 61):
+     * each field is sent as a `{value, ...metadata}` envelope and unwrapped before
+     * anything else sees the row — sanitizers, writes and handlers get the plain
+     * values, the metadata goes to `RowResult->metadata` (handlers) and
+     * `WrittenRecord->metadata` (afterWritten hooks). Solaris never stores it.
+     *
+     * Without an argument: {@see EvidenceMetadata}. Pass any preset or your own
+     * {@see FieldMetadata}, or a closure returning the keys
+     * (`fn (JsonSchemaTypeFactory $schema) => [...]`); `null` turns it off. A
+     * closure cannot reach a queue worker: on `runQueued()` / `stageQueued()`
+     * only with a {@see reviewUsing()} configurator that restores it.
+     *
+     * Applies to runs with ->resultsTo(); a single structured call is not wrapped.
+     *
+     * @param  (Closure(JsonSchemaTypeFactory): array<string, Type>)|FieldMetadata|null  $metadata
+     */
+    public function fieldMetadata(FieldMetadata|Closure|null $metadata = null): static
+    {
+        $this->fieldMetadata = match (true) {
+            func_num_args() === 0 => EvidenceMetadata::make(),
+            $metadata instanceof Closure => new ClosureFieldMetadata($metadata),
+            default => $metadata,
+        };
+
+        return $this;
+    }
+
+    public function getFieldMetadata(): ?FieldMetadata
+    {
+        return $this->fieldMetadata;
+    }
+
+    /**
+     * Prompt language explaining the metadata keys; overrides the metadata's own
+     * instructions(). A closure receives the run's `$userInput` array.
+     *
+     * @param  (Closure(array<string, mixed>): ?string)|string|null  $instructions
+     */
+    public function fieldMetadataInstructions(Closure|string|null $instructions): static
+    {
+        $this->fieldMetadataInstructions = $instructions;
+
+        return $this;
+    }
+
+    /** The metadata instructions, a closure called with the run's user input; null for the metadata's own. */
+    public function getFieldMetadataInstructions(): ?string
+    {
+        $instructions = $this->fieldMetadataInstructions instanceof Closure
+            ? ($this->fieldMetadataInstructions)($this->resolveUserInput())
+            : $this->fieldMetadataInstructions;
+
+        return $instructions === null ? null : (string) $instructions;
+    }
+
+    /** The prompt with the metadata fragment appended when field metadata is on. */
+    protected function withMetadataPrompt(string $prompt): string
+    {
+        if ($this->fieldMetadata === null) {
+            return $prompt;
+        }
+
+        return $prompt."\n\n".$this->fieldMetadata->promptFragment($this->getFieldMetadataInstructions());
+    }
+
+    /**
+     * A row's property map, every field wrapped in its metadata envelope when on.
+     *
+     * @param  Closure(JsonSchemaTypeFactory): array<string, Type>  $properties
+     * @return Closure(JsonSchemaTypeFactory): array<string, Type>
+     */
+    protected function wrapFields(Closure $properties): Closure
+    {
+        return $this->fieldMetadata?->wrap($properties) ?? $properties;
+    }
+
+    /** What opens each returned record; null without field metadata. */
+    protected function fieldEnvelopes(): ?FieldEnvelopes
+    {
+        $properties = $this->resolveSingleCallSchemaResolver();
+
+        return $this->fieldMetadata === null || $properties === null ? null : FieldEnvelopes::for($this->fieldMetadata, $properties);
+    }
+
+    /**
      * Default sanitizer applied to every generated string value before write-back.
      * A closure wraps in CallableSanitizer, an array in CompositeSanitizer (pipeline).
      *
@@ -804,7 +899,7 @@ class AiGenerator
         $userInput = $this->resolveUserInput();
 
         if ($rows === null) {
-            $instruction = BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $userInput);
+            $instruction = $this->withMetadataPrompt(BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $userInput));
 
             return fn (SolarisBatchRun $run) => (new QueuedRunner)->dispatchSingleCall($run, $this->stagingRunConfig($run, 1), $instruction, $attachments);
         }
@@ -814,7 +909,7 @@ class AiGenerator
         if ($this->inputRows instanceof PerRowSource) {
             $prepared = [];
             foreach ($rows as $row) {
-                $prepared[] = [$row, $promptBuilder->buildSingle($this->prompt, $row, $userInput), $this->stagingDescriptors([$row])[0]];
+                $prepared[] = [$row, $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)), $this->stagingDescriptors([$row])[0]];
             }
 
             $resolver = $this->inputRows->getAttachmentsResolver();
@@ -838,7 +933,7 @@ class AiGenerator
             run: $run,
             config: $this->stagingRunConfig($run, count($chunks)),
             chunks: $chunks,
-            renderPrompt: fn (array $chunk): string => $promptBuilder->build($this->prompt, $chunk, $userInput),
+            renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->prompt, $chunk, $userInput)),
             buildDescriptors: fn (array $chunk): array => $this->stagingDescriptors($chunk),
             attachments: $attachments,
         );
@@ -993,11 +1088,13 @@ class AiGenerator
 
         $this->runOptions = $options;
 
+        $rowProperties = $this->wrapFields($propertiesResolver);
         $schemaResolver = fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->buildFromProperties(
             $schema,
-            $propertiesResolver($schema),
+            $rowProperties($schema),
             BatchPromptBuilder::ROW_KEY,
         );
+        $envelopes = $this->fieldEnvelopes();
 
         $columns = $this->schemaColumns($propertiesResolver);
         $required = $this->requiredColumns($propertiesResolver);
@@ -1018,7 +1115,7 @@ class AiGenerator
                 ? null
                 : $chunk->map(fn (SolarisStagedRecord $row): array => $context->contextForRow($row->source ?? []))->values()->all();
 
-            $instruction = BatchPromptBuilder::refineInstruction($this->prompt, $contextRows, $userInput);
+            $instruction = $this->withMetadataPrompt(BatchPromptBuilder::refineInstruction($this->prompt, $contextRows, $userInput));
             $prompt = BatchPromptBuilder::refineTurn($message, $records);
 
             $response = $this->withAiRetries(function () use ($instruction, $schemaResolver, $prompt, $records, $run, $user): StructuredAgentResponse {
@@ -1052,7 +1149,10 @@ class AiGenerator
 
             SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
 
-            StagedRowRefinement::apply($chunk->all(), BatchResponse::fromArray($response->toArray()), $turn, $sanitizers, now()->toIso8601String(), $columns, $required);
+            $answer = BatchResponse::fromArray($response->toArray());
+            $answer = $envelopes?->openResponse($answer, BatchPromptBuilder::ROW_KEY) ?? $answer;
+
+            StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required);
         }
 
         return $run;
@@ -1533,7 +1633,8 @@ class AiGenerator
     protected function stageRows(SolarisBatchRun $run, ?array $rows, array $columns): void
     {
         $writer = $this->buildStagingWriter($run, $rows, $columns);
-        $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer);
+        $envelopes = $this->fieldEnvelopes();
+        $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer, $envelopes);
 
         if ($rows === null) {
             $generateResponse = $this->withAiRetries($this->buildFromScratchResponseGenerator());
@@ -1562,7 +1663,7 @@ class AiGenerator
             $rows,
             fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
             $this->withAiRetries($this->buildRowCaller()),
-            renderPrompt: fn (array|Model $row): string => $promptBuilder->buildSingle($this->prompt, $row, $userInput),
+            renderPrompt: fn (array|Model $row): string => $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)),
         );
     }
 
@@ -1782,6 +1883,7 @@ class AiGenerator
                 StagedRunConfig::PART_AFTER_WRITTEN => [$write?->getAfterWritten() !== null, 'the afterWritten hook'],
                 StagedRunConfig::PART_AFTER_CHUNK_WRITTEN => [$write?->getAfterChunkWritten() !== null, 'the afterChunkWritten hook'],
                 StagedRunConfig::PART_TOOLS => [self::hasTools($this->tools), 'tools'],
+                StagedRunConfig::PART_FIELD_METADATA => [$this->fieldMetadata !== null, 'the fieldMetadata'],
                 StagedRunConfig::PART_PROMPT => [$this->prompt !== '', 'the prompt'],
                 StagedRunConfig::PART_ATTACHMENTS => [$this->attachments !== [], 'the attachments'],
                 default => [false, $part],
@@ -1839,6 +1941,10 @@ class AiGenerator
 
         if (self::hasTools($this->tools)) {
             $parts[] = StagedRunConfig::PART_TOOLS;
+        }
+
+        if ($this->fieldMetadata instanceof ClosureFieldMetadata) {
+            $parts[] = StagedRunConfig::PART_FIELD_METADATA;
         }
 
         if ($this->prompt instanceof Closure && $this->sourceRows() !== null) {
@@ -2052,6 +2158,10 @@ class AiGenerator
             $restore[] = 'tools';
         }
 
+        if ($this->fieldMetadata instanceof ClosureFieldMetadata) {
+            $restore[] = 'a closure fieldMetadata';
+        }
+
         if ($this->storableAttachments() === null) {
             $restore[] = 'local attachments';
         }
@@ -2144,6 +2254,7 @@ class AiGenerator
             restoreParts: $requirements['parts'],
             restoreSanitizers: $requirements['sanitizers'],
             tenant: StagedRunTenant::current(),
+            fieldMetadataInstructions: $this->getFieldMetadataInstructions(),
         );
     }
 
@@ -2219,6 +2330,12 @@ class AiGenerator
         foreach ($config->fieldSanitizers as $field => $sanitizer) {
             $this->sanitizeField($field, $sanitizer);
         }
+
+        if ($batch->fieldMetadata !== null) {
+            $this->fieldMetadata($batch->fieldMetadata);
+        }
+
+        $this->fieldMetadataInstructions($config->fieldMetadataInstructions);
 
         $rows = match ($config->rowsMode) {
             StagedRunConfig::ROWS_SCRATCH => Rows::generate($config->recordCount),
@@ -2379,6 +2496,10 @@ class AiGenerator
             throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure retryWhen to the worker — use a class implementing RetryDecider, or run inline.');
         }
 
+        if ($this->fieldMetadata instanceof ClosureFieldMetadata) {
+            throw new RuntimeException('AiGenerator ->runQueued() cannot serialise a closure fieldMetadata to the worker — use a FieldMetadata class (e.g. EvidenceMetadata::make()), or run inline.');
+        }
+
         $this->ensureNoClosureCompletionMessage();
     }
 
@@ -2412,7 +2533,7 @@ class AiGenerator
             run: $run,
             config: $config,
             chunks: $chunks,
-            renderPrompt: fn (array $chunk): string => $promptBuilder->build($this->prompt, $chunk, $userInput),
+            renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->prompt, $chunk, $userInput)),
             buildDescriptors: fn (array $chunk): array => $this->buildChunkDescriptors($chunk),
             attachments: $attachments,
         );
@@ -2437,7 +2558,7 @@ class AiGenerator
 
         $prepared = [];
         foreach ($rows as $row) {
-            $prepared[] = [$row, $promptBuilder->buildSingle($this->prompt, $row, $userInput), $this->buildChunkDescriptors([$row])[0]];
+            $prepared[] = [$row, $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)), $this->buildChunkDescriptors([$row])[0]];
         }
 
         $run = $this->createTrackedRun(count($prepared));
@@ -2458,7 +2579,7 @@ class AiGenerator
 
     protected function dispatchQueuedFromScratch(): SolarisBatchRun
     {
-        $instruction = BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $this->resolveUserInput());
+        $instruction = $this->withMetadataPrompt(BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $this->resolveUserInput()));
 
         $run = $this->createTrackedRun(null);   // total unknown until the model answers
         $config = $this->buildRunConfig($run);
@@ -2558,6 +2679,7 @@ class AiGenerator
             collectResults: $this->collectsResults(),
             staging: $staging,
             rebuildConfig: $rebuildConfig,
+            fieldMetadata: $this->fieldMetadata instanceof ClosureFieldMetadata ? null : $this->fieldMetadata,
         );
     }
 
@@ -2658,6 +2780,7 @@ class AiGenerator
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
             completionMessage: $this->runOptions?->getCompletionMessage(),
+            envelopes: $this->fieldEnvelopes(),
         );
     }
 
@@ -2682,7 +2805,7 @@ class AiGenerator
             actionName: $this->sourceName,
             rows: $rows,
             identifierKey: $this->resolveIdentifierKey(),
-            renderPrompt: fn (array|Model $row): string => $promptBuilder->buildSingle($this->prompt, $row, $userInput),
+            renderPrompt: fn (array|Model $row): string => $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)),
             resolveAttachments: fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
             callOne: $this->withAiRetries($this->buildRowCaller()),
             terminal: $this->buildTerminal($run),
@@ -2690,6 +2813,7 @@ class AiGenerator
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
             completionMessage: $this->runOptions?->getCompletionMessage(),
+            envelopes: $this->fieldEnvelopes(),
         );
     }
 
@@ -2765,6 +2889,7 @@ class AiGenerator
             completionHandlers: $this->completionHandlers(),
             userInput: $this->resolveUserInput(),
             completionMessage: $this->runOptions?->getCompletionMessage(),
+            envelopes: $this->fieldEnvelopes(),
         );
     }
 
@@ -2848,7 +2973,7 @@ class AiGenerator
         $userInput = $this->resolveUserInput();
 
         return function (array $batch) use ($schemaResolver, $count, $userInput): BatchResponse {
-            $instruction = BatchPromptBuilder::fromScratch($this->prompt, $count, $userInput);
+            $instruction = $this->withMetadataPrompt(BatchPromptBuilder::fromScratch($this->prompt, $count, $userInput));
 
             $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
 
@@ -2883,6 +3008,7 @@ class AiGenerator
 
         return function (array $batch) use ($promptBuilder, $schemaResolver, $userInput): BatchResponse {
             [$instruction, $rows] = $promptBuilder->buildWithRows($this->prompt, $batch, $userInput);
+            $instruction = $this->withMetadataPrompt($instruction);
 
             $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
 
@@ -2907,29 +3033,16 @@ class AiGenerator
      */
     protected function resolveBatchSchemaResolver(): Closure
     {
-        $modelClass = $this->modelClass;
         $identifierKey = $this->resolveIdentifierKey();
+        // forModel() or a Handle run's custom ->schema() (validateRun() guarantees one is set).
+        $properties = $this->resolveSingleCallSchemaResolver();
+        assert($properties !== null);
+        $properties = $this->wrapFields($properties);
 
-        if ($modelClass === null) {
-            // A Handle run with a custom ->schema() (validateRun() guarantees one is set).
-            $schemaResolver = $this->schemaResolver;
-            assert($schemaResolver !== null);
-
-            return fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->buildFromProperties(
-                $schema,
-                $schemaResolver($schema),
-                $identifierKey,
-            );
-        }
-
-        return fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->build(
+        return fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->buildFromProperties(
             $schema,
-            $modelClass,
+            $properties($schema),
             $identifierKey,
-            $this->onlyColumns,
-            $this->exceptColumns,
-            $this->columnHints,
-            $this->columnEnums,
         );
     }
 
@@ -3061,7 +3174,8 @@ class AiGenerator
     /**
      * Schema for one call per row: the response is the row's own output, so no
      * `records`/`failed` envelope. Identical to the single-call schema (custom
-     * ->schema() as-is, or the forModel() property map), so it reuses it.
+     * ->schema() as-is, or the forModel() property map), so it reuses it — each
+     * field wrapped in its metadata envelope with ->fieldMetadata() on.
      *
      * @return Closure(JsonSchemaTypeFactory): array<string, Type>
      */
@@ -3070,7 +3184,7 @@ class AiGenerator
         $resolver = $this->resolveSingleCallSchemaResolver();
         assert($resolver !== null, 'A per-row run needs ->schema() or ->forModel().');
 
-        return $resolver;
+        return $this->wrapFields($resolver);
     }
 
     protected function runSingleStructuredCall(): GenerationResult

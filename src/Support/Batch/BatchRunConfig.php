@@ -11,6 +11,8 @@ use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
+use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 
 /**
  * Pure-scalar snapshot of an AiGenerateAction's records-loop configuration —
@@ -58,6 +60,11 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * configurator ({@see AiGenerator::fromQueuedRunConfig()}), so the tools and
  * the closures it restores (handler, sanitizer, write hooks) are used;
  * `sanitizers` is then null — the worker takes them from that generator.
+ *
+ * `fieldMetadata` (spec 61) is the run's class field metadata: the worker wraps
+ * the row schema in its envelopes and unwraps every returned record. A
+ * {@see ClosureFieldMetadata} never travels (rejected at dispatch, or restored
+ * by the configurator of a worker that rebuilds the generator).
  */
 final readonly class BatchRunConfig
 {
@@ -116,5 +123,6 @@ final readonly class BatchRunConfig
         public bool $collectResults = false,
         public bool $staging = false,
         public ?string $rebuildConfig = null,
+        public ?FieldMetadata $fieldMetadata = null,
     ) {}
 }
