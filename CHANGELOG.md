@@ -24,6 +24,11 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 
 ## Unreleased
 
+### Added
+
+- Field metadata on the generate side (spec 61, part A): `AiGenerator::fieldMetadata()` / `fieldMetadataInstructions()` and `AiGenerateAction::fieldMetadata()` / `fieldMetadataInstructions()` / `fieldMetadataBadge()`. Every field of a generated row (per-row, batched inside `records[].items`, from scratch, staging and refine) is asked as a `{value, ...metadata}` envelope, the row identifier never; the prompt gets the metadata instructions. Records are unwrapped before reconciliation, sanitizing and writing: handlers get the plain values on `RowResult->output` and the metadata on the new `RowResult->metadata`; `afterWritten()` hooks get it on `WrittenRecord->metadata` (no longer always `[]`). A required field without a value (a malformed envelope, or null) fails the row with `incomplete answer: missing …`. A class metadata travels to queue workers and staged-run rebuilds; a closure one is rejected on `runQueued()` / `stageQueued()` unless a `reviewUsing()` configurator restores it. See [AiGenerator › Field metadata](documentation/ai-generator.md#field-metadata) and its "Keep the metadata" recipe. The review does not show metadata yet.
+- `->fieldMetadata()` without an argument means `EvidenceMetadata::make()`, on `AiGenerator`, `AiGenerateAction` and `AiFormAction` (backwards compatible: passing a value, or `null`, works as before).
+
 ### Changed
 
 - Review page: the problems of a completed or failed run are a table (#, input, kind, reason) with search, pagination, kind tabs and a row modal with the full reason and input, instead of the first 50 as a list; the failure report downloads move into its header. `#` matches the review table's row number (identifier + 1); an `Update` run shows record keys. Runs now record `meta.staging.identified_by` (`position` or `key`); runs staged before show the raw identifier.

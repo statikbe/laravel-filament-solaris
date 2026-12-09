@@ -243,7 +243,8 @@ A `WrittenRecord` carries:
 - `model`: the model after the write (created or updated).
 - `input`: the source row as given (a `Model` or an array) inline; the plain-array descriptor on
   the queued worker; `null` for a from-scratch create.
-- `metadata`: always `[]` on the generate side for now.
+- `metadata`: each written field's metadata with [`->fieldMetadata()`](#field-metadata) on
+  (field => keys, e.g. `['email' => ['evidence' => 'derived']]`), `[]` otherwise.
 
 Order is per row `write` then `afterWritten`, then `afterChunkWritten` once for the chunk. There
 is no transaction around a write and its hook. A row whose `afterWritten` threw is still passed
@@ -312,6 +313,8 @@ A `RowResult` carries:
   UUID generated per run as the prefix.
 - `runId`: the `SolarisBatchRun` id of a tracked or queued run, `null` for an untracked inline run.
 - `userInput`: the run's user input (`[]` when none), so a class handler can read per-run options.
+- `metadata`: each field's metadata with [`->fieldMetadata()`](#field-metadata) on (field => keys),
+  `[]` otherwise. `output` always holds the plain values.
 
 A handler that throws fails the row, not the run: per row, that row becomes a failure with reason
 `handler error: <message>`; per chunk, every row passed to the handler does. The run continues,
@@ -531,6 +534,90 @@ class ProposalsReadyMessage implements CompletionMessage
 - A `Stringable` (such as `str('...')`) is cast to a string. `null`, `''` or any other non-string return means no custom message. A message that throws is `report()`-ed and the default title is used; so is a class that is missing on the worker.
 - On the queue the class name travels in the run's `meta`. `SolarisBatchRun::start()` always writes the `meta` keys `collect_results` and `completionMessage` (`false` / `null` when off); the finalizer relies on them, so create run rows only through `start()`.
 
+### Field metadata
+
+A reviewer, or your own code, often needs to know more than the value: did the AI copy it from
+the source or make it up? `->fieldMetadata()` asks for that beside every field of every
+generated row — the same per-field metadata [`AiFormAction`](ai-form-action.md#per-field-metadata)
+has.
+
+```php
+use Statikbe\FilamentSolaris\Support\Metadata\Presets\ConfidenceMetadata;
+
+AiGenerator::make()
+    ->prompt('Turn each line into a user.')
+    ->forModel(User::class)
+    ->only(['name', 'email'])
+    ->inputRows(Rows::from($lines))
+    ->resultsTo(Create::records())
+    ->fieldMetadata()                         // no argument: EvidenceMetadata (verbatim / derived)
+    // ->fieldMetadata(ConfidenceMetadata::make(reasoning: true))
+    // ->fieldMetadata(fn (JsonSchemaTypeFactory $s) => ['source' => $s->string()->required()])
+    // ->fieldMetadataInstructions('evidence: "verbatim" only when …')
+    ->runInline();
+```
+
+- **Nothing is on by default.** Without the call no metadata is asked; `->fieldMetadata(null)`
+  turns it off again. Any preset, your own `FieldMetadata` class or a closure returning the keys
+  works, as on `AiFormAction`. `->fieldMetadataInstructions()` (a string, or a closure receiving
+  the run's `$userInput` array) overrides the preset's own prompt instructions.
+- **The schema.** Every field of a row is sent as a `{value, ...metadata}` envelope: the row's
+  properties of a one-call-per-row or from-scratch call, the properties inside `records[].items`
+  of a batched call. The row identifier (`_index`, the primary key, `_row` on a refine turn) is
+  never wrapped. The prompt gets the metadata instructions appended.
+- **Unwrapped first.** Each returned record is unwrapped before anything else sees it:
+  reconciliation, sanitizers, writes and handlers get the plain values.
+- **A required field without a value fails the row.** A malformed envelope (null, not an
+  object, no `value`) becomes a null value; a required field (a non-nullable `forModel()` column,
+  or a `->required()` key of your `->schema()`) whose value is null fails the row with
+  `incomplete answer: missing <field>` — a problem in the failure report, a failed row in a
+  review. The evidence preset tells the AI to return null for a value it cannot support from
+  the source, so on an import that is the point: the row is not written with a guess. A nullable
+  field may be null.
+- **Where the metadata goes.** A handler gets it on [`RowResult->metadata`](#send-results-to-your-code-handleusing--handlebulk),
+  an `afterWritten()` hook on [`WrittenRecord->metadata`](#act-on-what-was-written-afterwritten--afterchunkwritten)
+  (field => keys; a field whose envelope was malformed has none). Solaris never stores it after
+  the write: keep it there if you need it ([Keep the metadata](#keep-the-metadata)).
+- **Review.** Staging and refine turns send the same wrapped schema; staged rows hold the plain
+  values. The review does not show the metadata yet.
+- **The queue.** A `FieldMetadata` class (a preset, your own) travels to the worker and is
+  rebuilt with a staged run (`stageQueued()`, `fromStagedRun()`); the instructions are resolved
+  at dispatch. A closure metadata cannot reach a worker: `runQueued()` throws a
+  `RuntimeException` and `stageQueued()` an `InvalidArgumentException`, unless a
+  [`reviewUsing()` configurator](#configurators-reviewusing) restores it with `->fieldMetadata(...)`.
+- **Single calls** (no `resultsTo()`) are not wrapped: the setting applies to runs only.
+
+#### Keep the metadata
+
+Solaris does not keep metadata after the write. To keep it, store it in an `afterWritten()` hook
+(or in your handler, from `RowResult->metadata`):
+
+```php
+use Statikbe\FilamentSolaris\Contracts\AfterWritten;
+use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
+
+class StoreFieldEvidence implements AfterWritten
+{
+    public function handle(WrittenRecord $record): void
+    {
+        foreach ($record->metadata as $field => $metadata) {
+            FieldEvidence::create([
+                'user_id' => $record->model->getKey(),
+                'field' => $field,
+                'evidence' => $metadata['evidence'] ?? null,
+            ]);
+        }
+    }
+}
+
+$generator
+    ->fieldMetadata()
+    ->resultsTo(Create::records()->afterWritten(StoreFieldEvidence::class));
+```
+
+A class hook works inline and on the queue. Rows that failed, or that a reviewer excluded, are
+not written, so their metadata goes nowhere.
+
 ### Mistakes that throw
 
 All are `InvalidArgumentException`s, except the `runQueued()` closure guards (closure sanitizer, closure write hook, closure handler or closure `retryWhen` without a configurator; a closure `completionMessage()` always), which are `RuntimeException`s thrown before dispatch. All throw before any AI call (the first two, plus `perCall()` /
@@ -546,7 +633,7 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `runQueued()` without a `Create` / `Update` / `Handle` destination.
 - `Handle::using()` / `Handle::bulk()` with a class that does not implement `RowHandler` / `ChunkHandler`.
 - `completionMessage()` with a class that does not implement `CompletionMessage`; `runQueued()` with a closure `completionMessage()` (a `RuntimeException`, with or without a configurator).
-- `runQueued()` without a `->reviewUsing()` configurator and with a closure sanitizer, closure write hook, closure handler or closure `retryWhen` (a `RuntimeException`, not an `InvalidArgumentException`).
+- `runQueued()` without a `->reviewUsing()` configurator and with a closure sanitizer, closure write hook, closure handler, closure `retryWhen` or closure `fieldMetadata()` (a `RuntimeException`, not an `InvalidArgumentException`).
 - `reviewUsing()` with a class that does not implement `StagedRunConfigurator`.
 - `stageQueued()`, and `runQueued()` with a configurator, when the generator's config cannot be stored (see [What can't be rebuilt](#what-cant-be-rebuilt)).
 - `perCall()` or `Rows::generate()` below 1.
@@ -761,6 +848,7 @@ After `configure()` every rebuild (review page, staging worker, approve probe an
 | a closure handler | a `Handle` destination |
 | a closure `retryWhen` / `afterWritten` / `afterChunkWritten` | a `retryWhen` / `afterWritten` / `afterChunkWritten` again |
 | tools | a non-empty tools list |
+| a closure `fieldMetadata()` | a field metadata (any) |
 | a closure prompt over the rows (not on plain queued runs: their prompts are rendered at dispatch) | a non-empty prompt |
 | local attachments (not on plain queued runs) | some attachments |
 

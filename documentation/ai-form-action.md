@@ -456,6 +456,7 @@ Two presets ship with Solaris, so the common cases need no schema of your own:
 use Statikbe\FilamentSolaris\Support\Metadata\Presets\ConfidenceMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 
+->fieldMetadata()                                            // no argument: EvidenceMetadata::make()
 ->fieldMetadata(EvidenceMetadata::make())                    // ships the Evidence enum
 ->fieldMetadata(EvidenceMetadata::make(SourceQuality::class)) // your enum is the vocabulary
 ->fieldMetadata(ConfidenceMetadata::make())                  // ships the ConfidenceLevel enum
@@ -463,6 +464,8 @@ use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 ->fieldMetadata(ConfidenceMetadata::make(reasoning: true))   // adds a `reasoning` key
 ```
 
+- `->fieldMetadata()` without an argument is `EvidenceMetadata::make()`; `->fieldMetadata(null)`
+  turns metadata off.
 - **Evidence** asks for a key `evidence` restricted to the enum's values. `Evidence` has
   `Verbatim` (traceable to an explicit statement in the source) and `Derived` (inferred,
   summarised or reformatted).

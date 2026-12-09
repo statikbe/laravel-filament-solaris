@@ -241,6 +241,37 @@ execution. Hook errors count in `BatchSummary::$hookErrors` and appear in the fa
 
 On the action, hook class validation (and the one-hook-per-kind rule) happens when the action runs, not at the setter; setting the same hook twice on the action keeps the last one.
 
+### Field metadata: `->fieldMetadata()`
+
+Ask for metadata beside every field of every generated row — where a value came from, how sure
+the AI is — on sourced runs (`->sourceRecords()`) and from-scratch runs (`->count()`), inline,
+queued and in a review:
+
+```php
+AiGenerateAction::make('importUsers')
+    ->forModel(User::class)
+    ->sourceRecords(fn () => $lines)
+    ->createRecords()
+    ->fieldMetadata()                                         // no argument: EvidenceMetadata
+    ->fieldMetadataInstructions(fn (array $userInput) => '…') // optional, overrides the preset's
+    ->afterWritten(StoreFieldEvidence::class);                // receives WrittenRecord->metadata
+```
+
+- `->fieldMetadata()` takes the same values as on [`AiFormAction`](ai-form-action.md#per-field-metadata):
+  no argument (evidence), a preset, your own `FieldMetadata`, or a closure — evaluated with
+  Filament injection and `$userInput` — returning the keys, a preset or null. `null` turns it off.
+- `->fieldMetadataInstructions()` takes a string or a closure (`$userInput` injected).
+- `->fieldMetadataBadge()` takes a closure, as on `AiFormAction`. It is stored for the review
+  table; the review does not show metadata yet.
+- Values are unwrapped before they are sanitized and written; handlers get
+  `RowResult->metadata`, write hooks `WrittenRecord->metadata`. A required field without a value
+  fails its row (`incomplete answer: missing …`). The rules — schema, queue, keeping the
+  metadata — are those of the [generator](ai-generator.md#field-metadata).
+- With `->queued()` a closure that returns an array of keys cannot reach the worker (a
+  `RuntimeException`); one that returns a preset or your class can. A
+  [`->reviewUsing()` configurator](#configurators--reviewusing) can restore a closure metadata.
+- A single call with `->outputSchema()` (no rows) is not wrapped: the handler gets the raw response.
+
 ### Completion handlers
 
 When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`).
