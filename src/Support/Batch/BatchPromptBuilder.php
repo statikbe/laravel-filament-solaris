@@ -65,7 +65,7 @@ class BatchPromptBuilder
             // (promptContextColumns + auto-exclusions), without the synthetic
             // identifier key — so a closure echoing $rows can't leak columns the
             // dev deliberately withheld via ->promptContextColumns().
-            $rows = array_map(fn ($row): array => $this->contextForRow($row), $batch);
+            $rows = array_map(fn ($row): array => $this->contextForRow($row), array_values($batch));
             $instruction = $instruction($rows, $userInput);
         }
 
@@ -112,7 +112,10 @@ class BatchPromptBuilder
 
     /**
      * Enrich a batch into the keyed rows the AI sees: each context row plus its
-     * identifier (positional `_index`, or the model key for updates).
+     * identifier (positional `_index`, or the model key for updates). A batch's
+     * keys are its rows' positions in the chunk, so a chunk with rows left out
+     * (the context-column guard, spec 62) keeps each row's own `_index`; the
+     * rows come back as a list either way.
      *
      * @param  array<int, array<string, mixed>|Model>  $batch
      * @return array{0: string, 1: array<int, array<string, mixed>>}
@@ -127,7 +130,7 @@ class BatchPromptBuilder
                 $attrs[$this->identifierKey] = $row->getKey();
 
                 return $attrs;
-            }, $batch);
+            }, array_values($batch));
 
             return [$this->identifierKey, $rows];
         }
@@ -239,6 +242,23 @@ TXT;
         $json = json_encode($filtered, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 
         return trim($instruction)."\n\n## User context\n```json\n{$json}\n```";
+    }
+
+    /**
+     * The context-column guard (spec 62): with context columns set, a row that
+     * has none of them ({@see contextForRow()} is empty) would reach the AI with
+     * only its identifier, so it fails before the call with this reason. Null
+     * without context columns, or when the row has at least one of them.
+     *
+     * @param  array<string, mixed>|Model  $row
+     */
+    public function missingContextReason(array|Model $row): ?string
+    {
+        if ($this->promptContextColumns === [] || $this->contextForRow($row) !== []) {
+            return null;
+        }
+
+        return 'none of the prompt context columns ('.implode(', ', $this->promptContextColumns).') are in this row';
     }
 
     /**

@@ -26,6 +26,7 @@ final class BatchProcessor
     /**
      * @param  Closure(array<int, array<string, mixed>|Model>): BatchResponse  $generateResponse  real or faked; throws BatchGenerationException on an AI-call failure
      * @param  FieldEnvelopes|null  $envelopes  field metadata on: opens each returned record before it is written
+     * @param  (Closure(array<string, mixed>|Model, int): ?string)|null  $precheck  a reason to fail a row before its AI call (the context-column guard, spec 62), or null to send it; gets the row and its position in its chunk (process()) or in the rows given (processEach())
      */
     public function __construct(
         private string $identifierKey,
@@ -33,6 +34,7 @@ final class BatchProcessor
         private RowTerminal $terminal,
         private BatchSink $sink,
         private ?FieldEnvelopes $envelopes = null,
+        private ?Closure $precheck = null,
     ) {}
 
     /**
@@ -44,15 +46,49 @@ final class BatchProcessor
         $offset = $startOffset;
 
         foreach ($this->chunk($rows, $batchSize) as $batch) {
-            try {
-                $outcome = $this->reconcile($batch, ($this->generateResponse)($batch), $offset);
-            } catch (BatchGenerationException $e) {
-                $outcome = new BatchOutcome(0, $this->markFailed($batch, $e->getMessage(), $offset, isError: true), []);
-            }
-
-            $this->sink->record($outcome);
+            $this->sink->record($this->processChunk($batch, $offset));
             $offset += count($batch);
         }
+    }
+
+    /**
+     * One chunk: rows the precheck fails are failed first and left out of the
+     * AI call; the rest keep their chunk positions as keys, so their identifiers
+     * (and run-wide positions) are the ones they would have had. A chunk left
+     * without rows makes no call.
+     *
+     * @param  array<int, array<string, mixed>|Model>  $batch
+     */
+    private function processChunk(array $batch, int $offset): BatchOutcome
+    {
+        $skipped = [];
+
+        if ($this->precheck !== null) {
+            foreach ($batch as $index => $row) {
+                $reason = ($this->precheck)($row, $index);
+
+                if ($reason !== null) {
+                    $skipped[] = new FailedRecord(identifier: $this->runWideIdentifier($this->identifierFor($index, $row), $offset), reason: $reason, input: $row);
+                    unset($batch[$index]);
+                }
+            }
+
+            if ($batch === []) {
+                return new BatchOutcome(0, $skipped);
+            }
+        }
+
+        try {
+            $outcome = $this->reconcile($batch, ($this->generateResponse)($batch), $offset);
+        } catch (BatchGenerationException $e) {
+            $outcome = new BatchOutcome(0, $this->markFailed($batch, $e->getMessage(), $offset, isError: true), []);
+        }
+
+        if ($skipped === []) {
+            return $outcome;
+        }
+
+        return new BatchOutcome($outcome->succeeded, [...$skipped, ...$outcome->failures], $outcome->discarded, $outcome->hookErrors, $outcome->results);
     }
 
     /**
@@ -63,7 +99,8 @@ final class BatchProcessor
      * chunk-local `_index` here. One BatchOutcome per row goes to the sink. A
      * row whose files or call fail becomes a FailedRecord (not report()ed) and
      * the run continues; an empty array response is a valid (empty) result, a
-     * non-empty JSON list is not (no attribute object).
+     * non-empty JSON list is not (no attribute object). A row the precheck
+     * fails is failed before its prompt, files and call.
      *
      * The row's prompt is rendered by `$renderPrompt` OUTSIDE the guarded call:
      * a prompt closure/View that throws is a developer bug and propagates out
@@ -82,6 +119,14 @@ final class BatchProcessor
         $identifier = $startOffset;
 
         foreach ($rows as $row) {
+            $reason = $this->precheck === null ? null : ($this->precheck)($row, $identifier - $startOffset);
+
+            if ($reason !== null) {
+                $this->sink->record(new BatchOutcome(0, [new FailedRecord($identifier++, $reason, $row)]));
+
+                continue;
+            }
+
             $prompt = $renderPrompt === null ? null : $renderPrompt($row);
 
             $this->sink->record($this->processOne($identifier++, $row, $prompt, $resolveAttachments, $callOne));

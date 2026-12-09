@@ -47,6 +47,7 @@ final class InlineRunner
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
      * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
+     * @param  (Closure(array<string, mixed>|Model, int): ?string)|null  $precheck  fails a row before its AI call (the context-column guard, spec 62)
      */
     public function run(
         string $actionName,
@@ -60,10 +61,11 @@ final class InlineRunner
         array $userInput,
         string|Closure|null $completionMessage = null,
         ?FieldEnvelopes $envelopes = null,
+        ?Closure $precheck = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
-        (new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink, $envelopes))->process($rows, $batchSize);
+        (new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink, $envelopes, $precheck))->process($rows, $batchSize);
 
         return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
     }
@@ -80,6 +82,7 @@ final class InlineRunner
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
      * @param  class-string<CompletionMessage>|Closure|null  $completionMessage
+     * @param  (Closure(array<string, mixed>|Model, int): ?string)|null  $precheck  fails a row before its prompt, files and AI call (the context-column guard, spec 62)
      */
     public function runEach(
         string $actionName,
@@ -94,13 +97,14 @@ final class InlineRunner
         array $userInput,
         string|Closure|null $completionMessage = null,
         ?FieldEnvelopes $envelopes = null,
+        ?Closure $precheck = null,
     ): BatchSummary {
         [$collector, $sink] = $this->sinks($run);
 
         // processEach() never calls the batched response closure; it is only required by the constructor.
         $unused = static fn (): never => throw new LogicException('InlineRunner::runEach() makes no batched AI call.');
 
-        (new BatchProcessor($identifierKey, $unused, $terminal, $sink, $envelopes))->processEach($rows, $resolveAttachments, $callOne, renderPrompt: $renderPrompt);
+        (new BatchProcessor($identifierKey, $unused, $terminal, $sink, $envelopes, $precheck))->processEach($rows, $resolveAttachments, $callOne, renderPrompt: $renderPrompt);
 
         return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
     }

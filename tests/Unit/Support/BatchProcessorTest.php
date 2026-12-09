@@ -768,3 +768,92 @@ it('keeps a rejection from an afterRow hook a hook error', function () {
         ->and($sink->failures())->toBe([])
         ->and($sink->hookErrors()[0]->reason)->toBe('row hook error: too late');
 });
+
+// ── Pre-call row check: the context-column guard (spec 62) ───────
+
+it('fails a row the precheck rejects before the AI call and sends only the others, keeping their identifiers', function () {
+    $sink = new InMemoryBatchSink;
+    $sent = [];
+    $terminal = recordingTerminal();
+
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: function (array $batch) use (&$sent): BatchResponse {
+            $sent[] = $batch;
+
+            return BatchResponse::fromArray(['records' => [['_index' => 0, 'name' => 'A'], ['_index' => 2, 'name' => 'C']], 'failed' => []]);
+        },
+        terminal: $terminal,
+        sink: $sink,
+        precheck: fn (array $row, int $position): ?string => isset($row['x']) ? null : "no x at {$position}",
+    );
+
+    $processor->process([['x' => 0], ['y' => 1], ['x' => 2]], 10);
+
+    expect($sent)->toBe([[0 => ['x' => 0], 2 => ['x' => 2]]])
+        ->and($sink->succeeded())->toBe(2)
+        ->and(array_column($terminal->writes, 0))->toBe([0, 2])
+        ->and($sink->failures())->toHaveCount(1)
+        ->and($sink->failures()[0]->identifier)->toBe(1)
+        ->and($sink->failures()[0]->reason)->toBe('no x at 1')
+        ->and($sink->failures()[0]->input)->toBe(['y' => 1])
+        ->and($sink->failures()[0]->isError)->toBeFalse();
+});
+
+it('makes no AI call for a chunk whose rows all fail the precheck', function () {
+    $sink = new InMemoryBatchSink;
+    $calls = 0;
+
+    $processor = new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: function (array $batch) use (&$calls): BatchResponse {
+            $calls++;
+
+            return BatchResponse::fromArray(['records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => 'ok'], array_keys($batch)), 'failed' => []]);
+        },
+        terminal: recordingTerminal(runWide: true),
+        sink: $sink,
+        precheck: fn (array $row): ?string => isset($row['x']) ? null : 'no x',
+    );
+
+    $processor->process([['y' => 0], ['y' => 1], ['x' => 2]], 2);
+
+    expect($calls)->toBe(1)
+        ->and($sink->succeeded())->toBe(1)
+        ->and(array_map(fn ($f) => $f->identifier, $sink->failures()))->toBe([0, 1]);
+});
+
+it('fails a row the precheck rejects before its files and call in one-call-per-row mode', function () {
+    $sink = new InMemoryBatchSink;
+    $calls = [];
+    $files = [];
+
+    (new BatchProcessor(
+        identifierKey: '_index',
+        generateResponse: fn () => throw new LogicException('batched path must not be used'),
+        terminal: recordingTerminal(),
+        sink: $sink,
+        precheck: fn (array $row, int $position): ?string => isset($row['x']) ? null : "no x at {$position}",
+    ))->processEach(
+        [['x' => 0], ['y' => 1]],
+        function (array $row) use (&$files): array {
+            $files[] = $row;
+
+            return [];
+        },
+        function (array $row) use (&$calls): array {
+            $calls[] = $row;
+
+            return ['name' => 'ok'];
+        },
+        startOffset: 5,
+        renderPrompt: fn (array $row): string => isset($row['x']) ? 'prompt' : throw new LogicException('not rendered'),
+    );
+
+    expect($calls)->toBe([['x' => 0]])
+        ->and($files)->toBe([['x' => 0]])
+        ->and($sink->succeeded())->toBe(1)
+        ->and($sink->failures()[0]->identifier)->toBe(6)
+        ->and($sink->failures()[0]->reason)->toBe('no x at 1')
+        ->and($sink->failures()[0]->isError)->toBeFalse();
+});

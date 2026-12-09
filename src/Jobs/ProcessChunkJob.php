@@ -106,10 +106,21 @@ class ProcessChunkJob implements ShouldQueue
     private FieldMetadata|false|null $rebuiltFieldMetadata = false;
 
     /**
+     * Rows of the chunk the context-column guard failed at dispatch (spec 62),
+     * by their position in `rowDescriptors`, with the reason: the prompt was
+     * rendered without them, so they fail here without being sent. A plain
+     * property with a default, so a job queued before it existed still reads.
+     *
+     * @var array<int, string>
+     */
+    public array $skippedRows = [];
+
+    /**
      * @param  array<int, array<string, mixed>>  $rowDescriptors
      * @param  array<int, array<string, mixed>>  $attachments  serialized File::toArray() payloads
      * @param  int  $chunkOffset  run-wide position of this chunk's first row (0 for a single call)
      * @param  array<int, array<string, mixed>>  $rowAttachments  one call per row: serialized File::toArray() payloads of this job's one row
+     * @param  array<int, string>  $skippedRows  see {@see $skippedRows}
      */
     public function __construct(
         public BatchRunConfig $config,
@@ -118,7 +129,9 @@ class ProcessChunkJob implements ShouldQueue
         public array $attachments = [],
         public int $chunkOffset = 0,
         public array $rowAttachments = [],
+        array $skippedRows = [],
     ) {
+        $this->skippedRows = $skippedRows;
         $this->markerId = (string) Str::uuid();
 
         $this->applyThrottleWindow();
@@ -284,10 +297,11 @@ class ProcessChunkJob implements ShouldQueue
     {
         $processor = new BatchProcessor(
             $this->config->identifierKey,
-            fn (array $batch): BatchResponse => $this->generate(),
+            fn (array $batch): BatchResponse => $this->generate(array_values($batch)),
             $terminal,
             $sink,
             $this->fieldEnvelopes(),
+            $this->skippedRows === [] ? null : fn (array|Model $row, int $position): ?string => $this->skippedRows[$position] ?? null,
         );
 
         if ($this->config->onePerCall) {
@@ -384,14 +398,17 @@ class ProcessChunkJob implements ShouldQueue
      * The chunk's AI call, retried in place per the run's AI-call retries (spec 55).
      * A final failure becomes a BatchGenerationException carrying the original as
      * previous, so the processor fails the chunk with its message.
+     *
+     * @param  array<int, array<string, mixed>>|null  $rows  the descriptors sent (the chunk's, less the rows the guard failed); null = all of them
      */
-    private function generate(): BatchResponse
+    private function generate(?array $rows = null): BatchResponse
     {
         $agent = $this->makeAgent();
+        $rows ??= $this->rowDescriptors;
 
         try {
             $files = $this->rehydrateAttachments();
-            $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, $this->rowDescriptors));
+            $response = $this->aiRetries()->run(fn (): StructuredAgentResponse => $this->callAgent($agent, $files, $rows));
         } catch (Throwable $e) {
             // A rehydrate or AI failure fails the chunk, not the job.
             throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);

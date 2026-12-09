@@ -678,6 +678,25 @@ class AiGenerator
     }
 
     /**
+     * The context-column guard (spec 62) as a {@see BatchProcessor} precheck: with
+     * context columns set, a row that has none of them fails before its AI call
+     * ({@see BatchPromptBuilder::missingContextReason()}). Null without context
+     * columns: every row is sent.
+     *
+     * @return (Closure(array<string, mixed>|Model): ?string)|null
+     */
+    protected function contextGuard(): ?Closure
+    {
+        if ($this->contextColumns() === []) {
+            return null;
+        }
+
+        $builder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
+
+        return static fn (array|Model $row): ?string => $builder->missingContextReason($row);
+    }
+
+    /**
      * Records to invent on a from-scratch run; Create without inputRows() means one.
      */
     protected function recordCount(): int
@@ -909,7 +928,9 @@ class AiGenerator
         if ($this->inputRows instanceof PerRowSource) {
             $prepared = [];
             foreach ($rows as $row) {
-                $prepared[] = [$row, $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)), $this->stagingDescriptors([$row])[0]];
+                $skip = $promptBuilder->missingContextReason($row);
+                $prompt = $skip === null ? $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)) : '';
+                $prepared[] = [$row, $prompt, $this->stagingDescriptors([$row])[0], $skip];
             }
 
             $resolver = $this->inputRows->getAttachmentsResolver();
@@ -936,6 +957,7 @@ class AiGenerator
             renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->prompt, $chunk, $userInput)),
             buildDescriptors: fn (array $chunk): array => $this->stagingDescriptors($chunk),
             attachments: $attachments,
+            precheck: $this->contextGuard(),
         );
     }
 
@@ -1638,7 +1660,8 @@ class AiGenerator
     {
         $writer = $this->buildStagingWriter($run, $rows, $columns);
         $envelopes = $this->fieldEnvelopes();
-        $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer, $envelopes);
+        $guard = $this->contextGuard();
+        $processor = fn (Closure $generateResponse): BatchProcessor => new BatchProcessor($this->resolveIdentifierKey(), $generateResponse, $writer, $writer, $envelopes, $guard);
 
         if ($rows === null) {
             $generateResponse = $this->withAiRetries($this->buildFromScratchResponseGenerator());
@@ -2554,6 +2577,7 @@ class AiGenerator
             renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->prompt, $chunk, $userInput)),
             buildDescriptors: fn (array $chunk): array => $this->buildChunkDescriptors($chunk),
             attachments: $attachments,
+            precheck: $this->contextGuard(),
         );
 
         return $run;
@@ -2576,7 +2600,10 @@ class AiGenerator
 
         $prepared = [];
         foreach ($rows as $row) {
-            $prepared[] = [$row, $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)), $this->buildChunkDescriptors([$row])[0]];
+            // The context-column guard (spec 62): such a row gets no prompt and no job.
+            $skip = $promptBuilder->missingContextReason($row);
+            $prompt = $skip === null ? $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)) : '';
+            $prepared[] = [$row, $prompt, $this->buildChunkDescriptors([$row])[0], $skip];
         }
 
         $run = $this->createTrackedRun(count($prepared));
@@ -2799,6 +2826,7 @@ class AiGenerator
             userInput: $this->resolveUserInput(),
             completionMessage: $this->runOptions?->getCompletionMessage(),
             envelopes: $this->fieldEnvelopes(),
+            precheck: $this->contextGuard(),
         );
     }
 
@@ -2832,6 +2860,7 @@ class AiGenerator
             userInput: $this->resolveUserInput(),
             completionMessage: $this->runOptions?->getCompletionMessage(),
             envelopes: $this->fieldEnvelopes(),
+            precheck: $this->contextGuard(),
         );
     }
 

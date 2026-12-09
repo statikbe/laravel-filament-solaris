@@ -29,10 +29,17 @@ final class QueuedRunner
      * lazily via the supplied closures. Each job carries its chunk offset (the
      * number of rows before it) so run-wide row indexes stay continuous.
      *
+     * With a `$precheck` (the context-column guard, spec 62) a row it fails is
+     * left out of its chunk's prompt — the others keep their chunk positions as
+     * keys, so their `_index` stays theirs — and handed to the job as skipped,
+     * which fails it without sending it. A chunk with every row skipped gets no
+     * prompt and its job makes no AI call.
+     *
      * @param  iterable<int, array<int, mixed>>  $chunks
      * @param  Closure(array<int, mixed>): string  $renderPrompt
      * @param  Closure(array<int, mixed>): array<int, array<string, mixed>>  $buildDescriptors
      * @param  array<int, array<string, mixed>>  $attachments
+     * @param  (Closure(mixed, int): ?string)|null  $precheck  a reason to fail a row before its AI call, or null to send it
      */
     public function dispatch(
         SolarisBatchRun $run,
@@ -41,17 +48,32 @@ final class QueuedRunner
         Closure $renderPrompt,
         Closure $buildDescriptors,
         array $attachments = [],
+        ?Closure $precheck = null,
     ): void {
         $jobs = [];
         $offset = 0;
 
         foreach ($chunks as $chunk) {
+            $chunk = array_values($chunk);
+            $skipped = [];
+
+            if ($precheck !== null) {
+                foreach ($chunk as $position => $row) {
+                    if (($reason = $precheck($row, $position)) !== null) {
+                        $skipped[$position] = $reason;
+                    }
+                }
+            }
+
+            $sent = array_diff_key($chunk, $skipped);
+
             $jobs[] = new ProcessChunkJob(
                 config: $config,
-                prompt: $renderPrompt($chunk),
+                prompt: $sent === [] ? '' : $renderPrompt($sent),
                 rowDescriptors: array_values($buildDescriptors($chunk)),
                 attachments: $attachments,
                 chunkOffset: $offset,
+                skippedRows: $skipped,
             );
 
             $offset += count($chunk);
@@ -70,8 +92,11 @@ final class QueuedRunner
      *
      * Prompts and descriptors arrive pre-rendered (the caller renders them
      * before creating the run, so a throwing prompt leaves no run behind).
+     * A row that carries a skip reason (the context-column guard, spec 62) is
+     * not dispatched either: it is recorded as failed with that reason, its
+     * files never resolved.
      *
-     * @param  array<int, array{0: array<string, mixed>|Model, 1: string, 2: array<string, mixed>}>  $rows  [row, prompt, descriptor] in source order
+     * @param  array<int, array{0: array<string, mixed>|Model, 1: string, 2: array<string, mixed>, 3?: ?string}>  $rows  [row, prompt, descriptor, skip reason] in source order
      * @param  Closure(array<string, mixed>|Model): array<int, array<string, mixed>>  $serializeRowFiles  may throw
      * @param  array<int, array<string, mixed>>  $attachments  run-level files, sent with every call
      * @param  BatchSink|null  $failureSink  where such a row's failure goes: the run's counts and problems by default; a queued staging run stages it
@@ -87,7 +112,14 @@ final class QueuedRunner
         $sink = $failureSink ?? new DatabaseBatchSink($run->id);
         $jobs = [];
 
-        foreach (array_values($rows) as $offset => [$row, $prompt, $descriptor]) {
+        foreach (array_values($rows) as $offset => $prepared) {
+            [$row, $prompt, $descriptor] = $prepared;
+
+            if (($prepared[3] ?? null) !== null) {
+                $sink->record(new BatchOutcome(0, [new FailedRecord($offset, $prepared[3], $row)]));
+
+                continue;
+            }
 
             try {
                 $rowAttachments = $serializeRowFiles($row);
