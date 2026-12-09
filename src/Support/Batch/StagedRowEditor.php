@@ -161,12 +161,18 @@ final class StagedRowEditor
         $booleans = [];
 
         foreach ($this->fields() as $field) {
-            if (! array_key_exists($field, $values) || ($kind = $this->kind($field, $before[$field] ?? null)) === null) {
+            if (! array_key_exists($field, $values)) {
+                continue;
+            }
+
+            $old = $before[$field] ?? null;
+            $kind = $this->kind($field, $old);
+
+            if ($kind === null) {
                 continue;
             }
 
             $new = $this->cast($field, $kind, $values[$field]);
-            $old = $before[$field] ?? null;
 
             // A toggle cannot show "no value": off over a missing value is no change by itself.
             if ($kind === self::BOOLEAN && $old === null && $new === false) {
@@ -206,12 +212,18 @@ final class StagedRowEditor
             }
         }
 
+        $history = [];
+
+        foreach ($changes as $field => $new) {
+            $history[$field] = [$before[$field] ?? null, $new];
+        }
+
         $entry = [
             'kind' => self::HISTORY_KIND,
             'user_id' => $editor?->getAuthIdentifier(),
             'user_name' => self::editorName($editor),
             'edited_at' => $at ?? now()->toIso8601String(),
-            'changes' => array_map(fn (string $field): array => [$before[$field] ?? null, $changes[$field]], array_combine(array_keys($changes), array_keys($changes))),
+            'changes' => $history,
         ];
 
         $metadata = array_diff_key($row->metadata ?? [], $changes);

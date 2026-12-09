@@ -773,7 +773,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $proposed = $record->proposed ?? [];
         $fields = [];
 
-        foreach (array_unique([...$editor->fields(), ...array_map('strval', array_keys($proposed))]) as $field) {
+        foreach ($this->editFieldNames($editor, $proposed) as $field) {
             $fields[] = $this->editField($editor, $field, $proposed[$field] ?? null, enforceRequired: $record->reason === null);
         }
 
@@ -784,6 +784,18 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 ->compact()
                 ->schema($fields),
         ];
+    }
+
+    /**
+     * The row modal's edit fields, in order: the schema's, then the proposed
+     * values it doesn't describe.
+     *
+     * @param  array<string, mixed>  $proposed
+     * @return array<int, string>
+     */
+    protected function editFieldNames(StagedRowEditor $editor, array $proposed): array
+    {
+        return array_values(array_unique([...$editor->fields(), ...array_map('strval', array_keys($proposed))]));
     }
 
     protected function editField(StagedRowEditor $editor, string $field, mixed $value, bool $enforceRequired): Field
@@ -810,10 +822,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                     $editor->enumValues($field),
                     array_map(fn (mixed $v): string => (string) $v, $editor->enumValues($field)),
                 )),
-            // Lists, objects and fields the schema doesn't describe: shown, never sent back.
-            default => (is_array($value) || (is_string($value) && mb_strlen($value) > StagedRowEditor::LONG_TEXT_VALUE_LENGTH) ? Textarea::make($field)->rows(3)->columnSpanFull() : TextInput::make($field))
-                ->disabled()
-                ->dehydrated(false),
+            default => $this->readOnlyField($field, $value),
         };
 
         $component->label(Str::headline($field));
@@ -827,6 +836,18 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         }
 
         return $component;
+    }
+
+    /** Lists, objects and fields the schema doesn't describe: shown, never sent back. */
+    protected function readOnlyField(string $field, mixed $value): Field
+    {
+        $isLong = is_array($value) || (is_string($value) && mb_strlen($value) > StagedRowEditor::LONG_TEXT_VALUE_LENGTH);
+
+        $component = $isLong
+            ? Textarea::make($field)->rows(3)->columnSpanFull()
+            : TextInput::make($field);
+
+        return $component->disabled()->dehydrated(false);
     }
 
     protected function intConstraint(StagedRowEditor $editor, string $field, string $key): ?int
@@ -853,7 +874,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $proposed = $record->proposed ?? [];
         $values = [];
 
-        foreach (array_unique([...$editor->fields(), ...array_map('strval', array_keys($proposed))]) as $field) {
+        foreach ($this->editFieldNames($editor, $proposed) as $field) {
             $value = $proposed[$field] ?? null;
 
             $values[$field] = $editor->kind($field, $value) === null
