@@ -6,6 +6,7 @@ use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Contracts\StagedRunConfigurator;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
+use Statikbe\FilamentSolaris\Support\Concerns\UnserializesWithDefaults;
 
 /**
  * What {@see AiGenerator::fromStagedRun()} needs to rebuild a staged run's
@@ -23,6 +24,8 @@ use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
  */
 final readonly class StagedRunConfig
 {
+    use UnserializesWithDefaults;
+
     public const ROWS_SCRATCH = 'scratch';
 
     public const ROWS_BATCHED = 'batched';

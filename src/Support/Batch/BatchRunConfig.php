@@ -11,6 +11,7 @@ use Statikbe\FilamentSolaris\Contracts\RetryDecider;
 use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
+use Statikbe\FilamentSolaris\Support\Concerns\UnserializesWithDefaults;
 use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 
@@ -68,6 +69,8 @@ use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
  */
 final readonly class BatchRunConfig
 {
+    use UnserializesWithDefaults;
+
     /**
      * @param  array<int, string>  $onlyColumns
      * @param  array<int, string>  $exceptColumns
