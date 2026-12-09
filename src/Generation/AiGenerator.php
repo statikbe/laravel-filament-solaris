@@ -55,6 +55,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRowEditor;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
@@ -2088,6 +2089,52 @@ class AiGenerator
         } catch (InvalidArgumentException|UnexpectedValueException) {
             return null;
         }
+    }
+
+    /**
+     * The hand editor of a staged run's rows (spec 63), from its encrypted
+     * config: the response schema it was staged with (the stored `->schema()`
+     * properties, or the `->forModel()` columns) and its sanitizers. Closure
+     * sanitizers are not stored: only the run's configurator can put them back
+     * ({@see fromStagedRun()}, on save); without one the editor cannot save.
+     * Null when the config cannot be read or holds no schema.
+     */
+    public static function stagedRowEditor(SolarisBatchRun $run): ?StagedRowEditor
+    {
+        try {
+            $config = self::decryptStagedConfig($run);
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return null;
+        }
+
+        $batch = $config->run;
+
+        if ($batch->customSchema !== null) {
+            $properties = $batch->customSchema;
+        } elseif ($batch->modelClass !== null) {
+            $properties = (new ModelSchemaResolver)->resolve(
+                new JsonSchemaTypeFactory,
+                $batch->modelClass,
+                $batch->onlyColumns,
+                $batch->exceptColumns,
+                $batch->columnHints,
+                $batch->columnEnums,
+            );
+        } else {
+            return null;
+        }
+
+        if ($config->restoreSanitizers !== []) {
+            return StagedRowEditor::fromSchema(
+                $properties,
+                static fn (): ?SanitizerExecutor => static::fromStagedRun($run)->resolveSanitizers(),
+                canSave: $config->configurator !== null,
+            );
+        }
+
+        $sanitizers = new SanitizerExecutor($config->sanitizer, $config->fieldSanitizers);
+
+        return StagedRowEditor::fromSchema($properties, static fn (): ?SanitizerExecutor => $sanitizers->isEmpty() ? null : $sanitizers);
     }
 
     /**

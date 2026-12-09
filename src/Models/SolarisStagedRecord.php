@@ -125,11 +125,32 @@ class SolarisStagedRecord extends Model
         return $query->whereNotNull('draft_comment')->where('draft_comment', '!=', '');
     }
 
-    /** Constrain a query to rows with a draft comment or a comment sent in an earlier turn. */
+    /**
+     * Constrain a query to rows with a draft comment or a comment sent in an
+     * earlier turn. Hand edits (spec 63) share the history but are no comment:
+     * a row with edits counts only with a history entry that is not one.
+     */
     public static function whereCommented(Builder $query): Builder
     {
         return $query->where(fn (Builder $q) => static::whereHasDraft($q))
-            ->orWhereJsonLength('comments', '>', 0);
+            ->orWhere(fn (Builder $q) => $q->whereJsonLength('comments', '>', 0)
+                ->where(fn (Builder $q) => $q->whereNull('edited_fields')->orWhereRaw(static::sentCommentSql($q))));
+    }
+
+    /**
+     * SQL that is true when the row's history holds an entry without a `kind`
+     * — a sent comment, not a hand edit. Unknown drivers count any history.
+     */
+    protected static function sentCommentSql(Builder $query): string
+    {
+        $column = $query->getQuery()->getGrammar()->wrap($query->qualifyColumn('comments'));
+
+        return match ($query->getConnection()->getDriverName()) {
+            'sqlite' => 'exists (select 1 from json_each('.$column.') where json_extract(json_each.value, \'$.kind\') is null)',
+            'pgsql' => 'exists (select 1 from json_array_elements('.$column.'::json) as solaris_entry where solaris_entry->>\'kind\' is null)',
+            'mysql', 'mariadb' => 'json_length('.$column.') > coalesce(json_length(json_extract('.$column.', \'$[*].kind\')), 0)',
+            default => '1 = 1',
+        };
     }
 
     public function hasDraftComment(): bool
@@ -180,7 +201,7 @@ class SolarisStagedRecord extends Model
      *
      * @param  array<string, mixed>  $attributes
      */
-    protected function updateWhileStaged(array $attributes): bool
+    public function updateWhileStaged(array $attributes): bool
     {
         $this->fill($attributes);
 

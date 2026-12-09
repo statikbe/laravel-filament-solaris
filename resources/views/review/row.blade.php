@@ -83,6 +83,44 @@
         @else
             <ol class="flex flex-col gap-3 text-sm">
                 @foreach ($record->comments as $entry)
+                    @if (($entry['kind'] ?? null) === \Statikbe\FilamentSolaris\Support\Batch\StagedRowEditor::HISTORY_KIND)
+                        {{-- A hand edit (spec 63): who, when, and per changed field the old and the new value. --}}
+                        <li class="fi-solaris-review-edit rounded-lg border border-gray-200 p-3 dark:border-white/10">
+                            <div class="mb-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                                <x-filament::badge size="sm" color="gray" icon="heroicon-m-pencil-square">
+                                    {{ filled($entry['user_name'] ?? null)
+                                        ? filament_solaris_trans('review.row.edited_by', ['name' => $entry['user_name']])
+                                        : filament_solaris_trans('review.row.edited_by_unknown') }}
+                                </x-filament::badge>
+                                @if ($entry['fixed'] ?? false)
+                                    <x-filament::badge size="sm" color="success">{{ filament_solaris_trans('review.row.fixed_by_hand') }}</x-filament::badge>
+                                @endif
+                                @if (filled($entry['edited_at'] ?? null))
+                                    <span>{{ \Illuminate\Support\Carbon::parse($entry['edited_at'])->isoFormat('lll') }}</span>
+                                @endif
+                            </div>
+
+                            <dl class="flex flex-col gap-1">
+                                @foreach ($entry['changes'] ?? [] as $field => [$old, $new])
+                                    <div class="flex flex-wrap gap-1">
+                                        <dt class="font-medium">{{ \Illuminate\Support\Str::headline((string) $field) }}:</dt>
+                                        <dd class="break-words">
+                                            <span class="text-gray-500 line-through dark:text-gray-400">{{ ReviewStagedRun::displayValue($old) ?? filament_solaris_trans('review.row.empty_value') }}</span>
+                                            →
+                                            <span>{{ ReviewStagedRun::displayValue($new) ?? filament_solaris_trans('review.row.empty_value') }}</span>
+                                        </dd>
+                                    </div>
+                                @endforeach
+                            </dl>
+
+                            @if (filled($entry['reason'] ?? null))
+                                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ filament_solaris_trans('review.row.failed_because', ['reason' => $entry['reason']]) }}</p>
+                            @endif
+                        </li>
+
+                        @continue
+                    @endif
+
                     <li class="rounded-lg border border-gray-200 p-3 dark:border-white/10">
                         <div class="mb-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
                             @isset($entry['turn'])

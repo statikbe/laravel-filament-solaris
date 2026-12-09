@@ -7,8 +7,14 @@ use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
+use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Text;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
@@ -38,8 +44,10 @@ use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRowEditor;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\MetadataBadgeRenderer;
+use Throwable;
 
 /**
  * Review the rows of a Staged run before they are written (spec 59): a table
@@ -101,6 +109,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
     public const PENDING_TIMEOUT_MS = 60000;
 
+    /** The row modal's argument that makes its submit Save changes (spec 63). */
+    protected const SAVE_ARGUMENT = 'save';
+
     /** Selected row keys per bulk update query (stays below every database's bound-parameter limit). */
     protected const BULK_CHUNK = 500;
 
@@ -124,6 +135,9 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
     /** The run's field metadata, per request; false = not loaded yet. */
     protected FieldMetadata|false|null $loadedFieldMetadata = false;
+
+    /** The hand editor of the run's rows (spec 63), per request; false = not loaded yet. */
+    protected StagedRowEditor|false|null $loadedRowEditor = false;
 
     /** @var list<int>|null the keys of the rows on the Needs attention tab, per request, reset by edits */
     protected ?array $loadedAttentionKeys = null;
@@ -230,6 +244,22 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         return $this->loadedFieldMetadata;
     }
 
+    /**
+     * The hand editor of the run's rows (spec 63): the response schema and the
+     * sanitizers the run was staged with, from its stored config — the same
+     * on the review page and in the action's overlay. Null without a readable
+     * config or schema: the row modal then offers no editing.
+     */
+    #[Unexposed]
+    public function rowEditor(): ?StagedRowEditor
+    {
+        if ($this->loadedRowEditor === false) {
+            $this->loadedRowEditor = AiGenerator::stagedRowEditor($this->run());
+        }
+
+        return $this->loadedRowEditor;
+    }
+
     /** Whether the run has the Needs attention tab: staged with a field metadata, and some row has metadata. */
     #[Unexposed]
     public function showsNeedsAttention(): bool
@@ -244,6 +274,16 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     #[Unexposed]
     public function metadataBadge(SolarisStagedRecord $record, string $field): ?Htmlable
     {
+        // A value set by hand (spec 63) has no AI metadata to show: it is marked Edited instead.
+        if (in_array($field, $record->edited_fields ?? [], true)) {
+            $badge = Text::make((string) filament_solaris_trans('review.edited'))
+                ->badge()
+                ->color('gray')
+                ->icon(Heroicon::PencilSquare);
+
+            return new HtmlString('<span style="margin-inline-start: 0.5rem; display: inline-flex; vertical-align: middle;">'.MetadataBadgeRenderer::render($badge, $this)->toHtml().'</span>');
+        }
+
         $metadata = $record->metadata[$field] ?? null;
         $badge = is_array($metadata) ? $this->fieldMetadata()?->badge($metadata) : null;
 
@@ -267,7 +307,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         $badges = [];
 
-        foreach (array_keys($record->metadata ?? []) as $field) {
+        foreach (array_unique([...array_keys($record->metadata ?? []), ...($record->edited_fields ?? [])]) as $field) {
             $badge = $this->metadataBadge($record, (string) $field);
 
             if ($badge !== null) {
@@ -297,10 +337,11 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             $this->rows()
                 ->whereNotNull('metadata')
                 ->where('status', '!=', StagedRecordStatus::Excluded)
-                ->select(['id', 'metadata'])
+                ->select(['id', 'metadata', 'edited_fields'])
                 ->lazyById()
                 ->each(function (SolarisStagedRecord $row) use ($fieldMetadata, &$keys): void {
-                    foreach ($row->metadata ?? [] as $metadata) {
+                    // A field set by hand (spec 63) needs no attention, whatever metadata it had.
+                    foreach (array_diff_key($row->metadata ?? [], array_flip($row->edited_fields ?? [])) as $metadata) {
                         if ($fieldMetadata->needsAttention($metadata)) {
                             $keys[] = (int) $row->getKey();
 
@@ -658,13 +699,15 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 'columns' => $this->columns(),
                 'badges' => $this->metadataBadges($record),
             ]))
-            ->schema(fn (): array => $this->isOpen() ? [
+            ->schema(fn (?SolarisStagedRecord $record): array => $this->isOpen() ? [
+                ...($record === null ? [] : $this->editSchema($record)),
                 Textarea::make('comment')
                     ->label((string) filament_solaris_trans('review.comment_field'))
                     ->placeholder((string) filament_solaris_trans('review.comment_placeholder'))
                     ->maxLength(self::COMMENT_MAX_LENGTH)
                     ->rows(3),
             ] : [])
+            ->fillForm(fn (SolarisStagedRecord $record): array => ['values' => $this->editValues($record)])
             ->modalSubmitActionLabel((string) filament_solaris_trans('review.actions.add_comment'))
             ->modalSubmitAction(fn (Action $action): Action => $action->visible($this->isOpen()))
             // Filament builds these once per request, bound to the record the modal had then; after
@@ -672,15 +715,190 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->extraModalFooterActions(fn (Action $action): array => array_map(
                 fn (Action $footerAction): Action => $footerAction->record(fn (): ?Model => $action->getRecord()),
                 [
+                    $this->saveRowAction($action),
                     $this->navigateRowAction('previousRow', -1),
                     $this->navigateRowAction('nextRow', 1),
                     $this->moveOnAfter($this->excludeRowAction('excludeInModal')),
                     $this->moveOnAfter($this->includeRowAction('includeInModal')),
                 ],
             ))
-            ->action(fn (SolarisStagedRecord $record, array $data) => $this->whileOpen(
-                fn () => $record->addDraftComment((string) ($data['comment'] ?? '')),
-            ));
+            ->action(function (SolarisStagedRecord $record, array $data, array $arguments, Action $action): void {
+                if ($arguments[self::SAVE_ARGUMENT] ?? false) {
+                    $this->saveRowEdits($record, (array) ($data['values'] ?? []), $action);
+
+                    // Save keeps the modal open: Previous / Next and the comment box still work.
+                    $action->halt();
+                }
+
+                $this->whileOpen(fn () => $record->addDraftComment((string) ($data['comment'] ?? '')));
+            });
+    }
+
+    /**
+     * Save changes (spec 63): submits the row modal's form with the save
+     * argument, so its fields are validated as usual — required fields only
+     * then ({@see savingEdits()}), so adding a comment never trips on them.
+     */
+    protected function saveRowAction(Action $review): Action
+    {
+        return $review->makeModalSubmitAction('saveRow', [self::SAVE_ARGUMENT => true])
+            ->label((string) filament_solaris_trans('review.actions.save_changes'))
+            ->icon(Heroicon::PencilSquare)
+            ->visible(fn (): bool => $this->isOpen() && ($this->rowEditor()?->canSave() ?? false));
+    }
+
+    /** Whether the row modal is being submitted by Save changes (not Add comment). */
+    protected function savingEdits(): bool
+    {
+        return ($this->getMountedAction()?->getArguments()[self::SAVE_ARGUMENT] ?? false) === true;
+    }
+
+    /**
+     * The row modal's edit fields: an input per schema field (spec 63 decision
+     * 2), and the proposed values the schema doesn't describe read-only. Every
+     * field is read-only when the run's sanitizers cannot run here. A failed
+     * row's required fields are marked but not enforced: a partial fix is
+     * saved and the row stays Failed until its values are complete.
+     *
+     * @return array<int, Section>
+     */
+    protected function editSchema(SolarisStagedRecord $record): array
+    {
+        $editor = $this->rowEditor();
+
+        if ($editor === null) {
+            return [];
+        }
+
+        $proposed = $record->proposed ?? [];
+        $fields = [];
+
+        foreach (array_unique([...$editor->fields(), ...array_map('strval', array_keys($proposed))]) as $field) {
+            $fields[] = $this->editField($editor, $field, $proposed[$field] ?? null, enforceRequired: $record->reason === null);
+        }
+
+        return [
+            Section::make((string) filament_solaris_trans('review.row.edit'))
+                ->statePath('values')
+                ->columns(2)
+                ->compact()
+                ->schema($fields),
+        ];
+    }
+
+    protected function editField(StagedRowEditor $editor, string $field, mixed $value, bool $enforceRequired): Field
+    {
+        $kind = $editor->kind($field, $value);
+
+        $component = match ($kind) {
+            StagedRowEditor::TEXT => TextInput::make($field)
+                ->minLength(fn (): ?int => $this->intConstraint($editor, $field, 'minLength'))
+                ->maxLength(fn (): ?int => $this->intConstraint($editor, $field, 'maxLength')),
+            StagedRowEditor::TEXTAREA => Textarea::make($field)
+                ->rows(4)
+                ->columnSpanFull()
+                ->minLength(fn (): ?int => $this->intConstraint($editor, $field, 'minLength'))
+                ->maxLength(fn (): ?int => $this->intConstraint($editor, $field, 'maxLength')),
+            StagedRowEditor::NUMBER, StagedRowEditor::INTEGER => TextInput::make($field)
+                ->numeric()
+                ->integer($kind === StagedRowEditor::INTEGER)
+                ->minValue($editor->constraint($field, 'minimum'))
+                ->maxValue($editor->constraint($field, 'maximum')),
+            StagedRowEditor::BOOLEAN => Toggle::make($field),
+            StagedRowEditor::ENUM => Select::make($field)
+                ->options(array_combine(
+                    $editor->enumValues($field),
+                    array_map(fn (mixed $v): string => (string) $v, $editor->enumValues($field)),
+                )),
+            // Lists, objects and fields the schema doesn't describe: shown, never sent back.
+            default => (is_array($value) || (is_string($value) && mb_strlen($value) > StagedRowEditor::LONG_TEXT_VALUE_LENGTH) ? Textarea::make($field)->rows(3)->columnSpanFull() : TextInput::make($field))
+                ->disabled()
+                ->dehydrated(false),
+        };
+
+        $component->label(Str::headline($field));
+
+        if ($kind !== null && $kind !== StagedRowEditor::BOOLEAN && $editor->isRequired($field)) {
+            $component->markAsRequired()->required(fn (): bool => $enforceRequired && $this->savingEdits());
+        }
+
+        if (! $editor->canSave()) {
+            $component->disabled()->dehydrated(false);
+        }
+
+        return $component;
+    }
+
+    protected function intConstraint(StagedRowEditor $editor, string $field, string $key): ?int
+    {
+        $value = $editor->constraint($field, $key);
+
+        return is_int($value) ? $value : null;
+    }
+
+    /**
+     * The edit fields' values: the proposed values as their inputs show them,
+     * read-only ones as the table shows them.
+     *
+     * @return array<string, mixed>
+     */
+    protected function editValues(SolarisStagedRecord $record): array
+    {
+        $editor = $this->rowEditor();
+
+        if ($editor === null) {
+            return [];
+        }
+
+        $proposed = $record->proposed ?? [];
+        $values = [];
+
+        foreach (array_unique([...$editor->fields(), ...array_map('strval', array_keys($proposed))]) as $field) {
+            $value = $proposed[$field] ?? null;
+
+            $values[$field] = $editor->kind($field, $value) === null
+                ? static::displayValue($value)
+                : $editor->formValue($field, $value);
+        }
+
+        return $values;
+    }
+
+    /**
+     * Save the row modal's edits while the review is open, then show the
+     * stored (sanitized) values in its fields.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    protected function saveRowEdits(SolarisStagedRecord $record, array $values, Action $review): void
+    {
+        $this->whileOpen(function () use ($record, $values, $review): void {
+            $editor = $this->rowEditor();
+
+            if ($editor === null || ! $editor->canSave()) {
+                return;
+            }
+
+            try {
+                $saved = $editor->save($record, $values, auth()->user());
+            } catch (Throwable $e) {
+                report($e);
+
+                Notification::make()->danger()->title((string) filament_solaris_trans('review.notifications.edit_failed'))->send();
+
+                return;
+            }
+
+            if (! $saved) {
+                Notification::make()->info()->title((string) filament_solaris_trans('review.notifications.edit_unchanged'))->send();
+
+                return;
+            }
+
+            data_set($this->mountedActions, $review->getNestingIndex().'.data.values', $this->editValues($record));
+
+            Notification::make()->success()->title((string) filament_solaris_trans('review.notifications.edit_saved'))->send();
+        });
     }
 
     /**
