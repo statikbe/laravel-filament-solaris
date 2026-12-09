@@ -1,6 +1,8 @@
 <?php
 
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
@@ -74,4 +76,29 @@ it('rejects a closure hook on a queued action', function () {
 
     expect(fn () => Livewire::test(GenerateFormComponent::class)->callAction('queuedClosureHook'))
         ->toThrow(RuntimeException::class, 'cannot serialise a closure afterWritten hook');
+});
+
+it('forwards field metadata to a records run: plain values written, metadata on afterWritten', function () {
+    AiGenerateAction::fake(['records' => [
+        ['_index' => 0, 'name' => ['value' => 'A', 'evidence' => 'verbatim'], 'slug' => ['value' => 'a', 'evidence' => 'derived']],
+        ['_index' => 1, 'name' => ['value' => 'B', 'evidence' => 'derived'], 'slug' => ['value' => 'b', 'evidence' => 'derived']],
+    ], 'failed' => []]);
+
+    Livewire::test(GenerateFormComponent::class)->callAction('metadataImport');
+
+    expect(SeedCategory::query()->orderBy('id')->pluck('name')->all())->toBe(['A', 'B'])
+        ->and(RecordingAfterWritten::$received[0]->metadata)->toBe(['name' => ['evidence' => 'verbatim'], 'slug' => ['evidence' => 'derived']]);
+    AiGenerateAction::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Rate every value.')
+        && array_keys($prompt->agent->schema(new JsonSchemaTypeFactory)['records']->toArray()['items']['properties']['name']['properties']) === ['value', 'evidence']);
+});
+
+it('forwards field metadata to a from-scratch run', function () {
+    AiGenerateAction::fake(['records' => [
+        ['_index' => 0, 'name' => ['value' => 'P', 'evidence' => 'derived'], 'slug' => ['value' => 'p', 'evidence' => 'derived']],
+    ], 'failed' => []]);
+
+    Livewire::test(GenerateFormComponent::class)->callAction('metadataFromScratch');
+
+    expect(SeedCategory::query()->pluck('name')->all())->toBe(['P'])
+        ->and(RecordingAfterWritten::$received[0]->metadata)->toBe(['name' => ['evidence' => 'derived'], 'slug' => ['evidence' => 'derived']]);
 });

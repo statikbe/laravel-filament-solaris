@@ -1070,3 +1070,21 @@ it('binds a header action\'s review to the owner record of a relation-manager-li
         ->and(OwnedReviewGenerateComponent::$handled)->toHaveCount(1)
         ->and(OwnedReviewGenerateComponent::$handled[0]->output['name'])->toBe('Alpha child');
 });
+
+it('stages a review run with field metadata as plain values (spec 61)', function () {
+    actAsReviewer();
+    AiGenerateAction::fakeEach([[
+        'records' => [
+            ['_index' => 0, 'name' => ['value' => 'Acme', 'evidence' => 'verbatim'], 'description' => ['value' => 'A company', 'evidence' => 'derived']],
+            ['_index' => 1, 'name' => ['value' => 'Bolt', 'evidence' => 'verbatim'], 'description' => null],
+        ],
+        'failed' => [],
+    ]]);
+
+    Livewire::test(ReviewGenerateComponent::class)->callAction('reviewMetadataImport', ['tone' => 'formal']);
+
+    $run = SolarisBatchRun::sole();
+
+    expect(stagedRow($run, 0)->proposed)->toBe(['name' => 'Acme', 'description' => 'A company'])
+        ->and(stagedRow($run, 1)->proposed)->toBe(['name' => 'Bolt', 'description' => null]);
+});

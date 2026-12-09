@@ -47,6 +47,12 @@ class ReviewGenerateComponent extends FormsComponent
             ->withPreview();
     }
 
+    /** Spec 61: a review run with field metadata. */
+    public function reviewMetadataImportAction(): AiGenerateAction
+    {
+        return $this->reviewImportAction()->name('reviewMetadataImport')->fieldMetadata();
+    }
+
     /** A second action with a modal form on this page. */
     public function reviewImportCopyAction(): AiGenerateAction
     {

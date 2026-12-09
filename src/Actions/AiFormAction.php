@@ -7,11 +7,11 @@ use Filament\Schemas\Components\Component;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use InvalidArgumentException;
 use Laravel\Ai\Prompts\AgentPrompt;
+use Statikbe\FilamentSolaris\Concerns\HasFieldMetadata;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
-use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\MetadataBadgeRenderer;
@@ -19,18 +19,16 @@ use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 
 class AiFormAction extends SolarisAction
 {
+    use HasFieldMetadata {
+        HasFieldMetadata::getFieldMetadata insteadof HasPromptPipeline;
+        HasFieldMetadata::getFieldMetadataInstructions insteadof HasPromptPipeline;
+    }
     use HasFormPipeline;
     use HasPromptPipeline;
     use HasSourceFields;
 
     /** @var bool|array<int, string> */
     protected bool|array $selectablePreviewFields = false;
-
-    protected Closure|FieldMetadata|null $fieldMetadata = null;
-
-    protected Closure|string|null $fieldMetadataInstructions = null;
-
-    protected ?Closure $fieldMetadataBadge = null;
 
     protected ?Closure $afterFieldsWritten = null;
 
@@ -150,46 +148,6 @@ class AiFormAction extends SolarisAction
     }
 
     /**
-     * Ask the model for metadata beside every target field's value: a closure
-     * returning the keys (`fn (JsonSchemaTypeFactory $s) => [...]`) or a
-     * reusable FieldMetadata preset (`MyMetadata::make()`). null turns it off.
-     *
-     * A closure is evaluated on every use with Filament injection (`$livewire`,
-     * `$record`, ...) and may also return a FieldMetadata preset or null, so a
-     * preset can be picked at runtime.
-     */
-    public function fieldMetadata(Closure|FieldMetadata|null $metadata): static
-    {
-        $this->fieldMetadata = $metadata;
-
-        return $this;
-    }
-
-    /**
-     * Prompt language explaining the metadata keys. Overrides a preset's own
-     * instructions(). A closure receives `$sourceData`, `$userInput` and `$locale`.
-     */
-    public function fieldMetadataInstructions(Closure|string|null $instructions): static
-    {
-        $this->fieldMetadataInstructions = $instructions;
-
-        return $this;
-    }
-
-    /**
-     * The badge shown beside each field in the preview. Overrides the
-     * metadata's own badge(). Receives `$metadata` (that field's metadata),
-     * `$fieldName` and `$value` (the previewed value); returns a schema
-     * Component, or null for no badge.
-     */
-    public function fieldMetadataBadge(?Closure $badge): static
-    {
-        $this->fieldMetadataBadge = $badge;
-
-        return $this;
-    }
-
-    /**
      * Called after fields are written to the form — on the direct path and on
      * preview Accept — with `$values` (what was written) and `$metadata`
      * (keyed by field; [] when metadata is off). Not called when nothing is written.
@@ -221,33 +179,6 @@ class AiFormAction extends SolarisAction
     public function shouldAnnotateFields(): bool
     {
         return $this->annotateFields !== false;
-    }
-
-    public function getFieldMetadata(): ?FieldMetadata
-    {
-        if (! $this->fieldMetadata instanceof Closure) {
-            return $this->fieldMetadata;
-        }
-
-        $resolved = $this->evaluate($this->fieldMetadata, [], [JsonSchemaTypeFactory::class => new JsonSchemaTypeFactory]);
-
-        return match (true) {
-            is_array($resolved) => new ClosureFieldMetadata(fn () => $resolved),
-            $resolved instanceof FieldMetadata, $resolved === null => $resolved,
-            default => throw new InvalidArgumentException('fieldMetadata() closure must return an array of keys, a FieldMetadata or null; got '.get_debug_type($resolved).'.'),
-        };
-    }
-
-    /**
-     * @param  array<string, mixed>  $injections
-     */
-    public function getFieldMetadataInstructions(array $injections = []): ?string
-    {
-        $instructions = $this->fieldMetadataInstructions instanceof Closure
-            ? $this->evaluate($this->fieldMetadataInstructions, $injections)
-            : $this->fieldMetadataInstructions;
-
-        return $instructions === null ? null : (string) $instructions;
     }
 
     /**

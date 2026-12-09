@@ -23,6 +23,7 @@ use Laravel\Ai\Files\File;
 use Laravel\Ai\Prompts\AgentPrompt;
 use LogicException;
 use RuntimeException;
+use Statikbe\FilamentSolaris\Concerns\HasFieldMetadata;
 use Statikbe\FilamentSolaris\Concerns\HasGenerationOptions;
 use Statikbe\FilamentSolaris\Concerns\HasQueuedExecution;
 use Statikbe\FilamentSolaris\Concerns\HasUserInput;
@@ -72,6 +73,7 @@ use Throwable;
  */
 class AiGenerateAction extends SolarisAction
 {
+    use HasFieldMetadata;
     use HasGenerationOptions;
     use HasQueuedExecution;
     use HasUserInput;
@@ -429,6 +431,24 @@ class AiGenerateAction extends SolarisAction
         $this->fieldSanitizers[$field] = $sanitizer;
 
         return $this;
+    }
+
+    /**
+     * Pass the field metadata on to a rows generator (spec 61): the closure
+     * forms resolved here with Filament injection and `$userInput`.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function applyFieldMetadataTo(AiGenerator $generator, array $userInput): void
+    {
+        $metadata = $this->getFieldMetadata(['userInput' => $userInput]);
+
+        if ($metadata === null) {
+            return;
+        }
+
+        $generator->fieldMetadata($metadata)
+            ->fieldMetadataInstructions($this->getFieldMetadataInstructions(['userInput' => $userInput]));
     }
 
     protected function applySanitizersTo(AiGenerator $generator): void
@@ -803,6 +823,7 @@ class AiGenerateAction extends SolarisAction
             ->prompt($this->wrapInstruction(withRows: false));
 
         $this->applySanitizersTo($generator);
+        $this->applyFieldMetadataTo($generator, $userInput);
 
         return $generator;
     }
@@ -1904,6 +1925,7 @@ class AiGenerateAction extends SolarisAction
             ->prompt($this->wrapInstruction(withRows: true));
 
         $this->applySanitizersTo($generator);
+        $this->applyFieldMetadataTo($generator, $userInput);
 
         return $generator;
     }

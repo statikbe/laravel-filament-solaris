@@ -14,6 +14,7 @@ use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnBatchCompletion;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
+use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 class GenerateFormComponent extends FormsComponent
@@ -465,6 +466,33 @@ class GenerateFormComponent extends FormsComponent
             ->batchSize(10)
             ->updateRecords()
             ->afterChunkWritten(RecordingAfterChunkWritten::class);
+    }
+
+    /** Spec 61: field metadata on a sourced create run. */
+    public function metadataImportAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('metadataImport')
+            ->forModel(SeedCategory::class)
+            ->only(['name', 'slug'])
+            ->prompt('Create the records below.')
+            ->sourceRecords([['name' => 'a'], ['name' => 'b']])
+            ->createRecords()
+            ->fieldMetadata()
+            ->fieldMetadataInstructions(fn (array $userInput): string => 'Rate every value.')
+            ->afterWritten(RecordingAfterWritten::class);
+    }
+
+    /** Spec 61: field metadata on a from-scratch create run. */
+    public function metadataFromScratchAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('metadataFromScratch')
+            ->forModel(SeedCategory::class)
+            ->only(['name', 'slug'])
+            ->prompt('Generate categories.')
+            ->count(1)
+            ->createRecords()
+            ->fieldMetadata(fn () => EvidenceMetadata::make())
+            ->afterWritten(RecordingAfterWritten::class);
     }
 
     public function hookedFromScratchAction(): AiGenerateAction
