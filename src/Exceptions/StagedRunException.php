@@ -42,4 +42,10 @@ class StagedRunException extends RuntimeException
     {
         return new self((string) filament_solaris_trans('review.nothing_to_refine'));
     }
+
+    /** A turn applying a message to all rows (spec 64) without a message, or without a non-excluded row to send. */
+    public static function nothingToApply(): self
+    {
+        return new self((string) filament_solaris_trans('review.nothing_to_apply'));
+    }
 }

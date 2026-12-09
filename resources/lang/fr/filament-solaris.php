@@ -70,6 +70,7 @@ return [
     'review' => [
         'heading' => 'Vérifier les lignes générées',
         'nothing_to_refine' => 'Commentez des lignes, ou sélectionnez des lignes et commentez-les, avant d\'envoyer la revue.',
+        'nothing_to_apply' => 'Écrivez un message à l\'IA et affichez les lignes auxquelles l\'appliquer.',
         'not_staged' => 'Cette exécution n\'attend pas de revue (statut : :status).',
         'not_owner' => 'Cette revue appartient à un autre utilisateur.',
         'not_reviewable' => 'Cette exécution n\'a pas de propriétaire et ne peut donc pas être revue ici.',
@@ -92,7 +93,7 @@ return [
         'comment_placeholder' => 'Que doit changer l\'IA dans cette ligne ?',
         'bulk_comment_help' => 'Ajouté sur une nouvelle ligne au brouillon de commentaire de chaque ligne sélectionnée.',
         'message_field' => 'Message à l\'IA',
-        'message_placeholder' => 'Consigne générale pour ce tour (facultatif). Elle est envoyée avec les lignes commentées.',
+        'message_placeholder' => 'Consigne générale pour ce tour (facultatif). Elle est envoyée avec les lignes commentées, ou appliquée à chaque ligne de l\'onglet.',
         'errors' => [
             'heading' => '{1} :count ligne a échoué à cause d\'une erreur et ne sera pas enregistrée. Première erreur :|[2,*] :count lignes ont échoué à cause d\'une erreur et ne seront pas enregistrées. Première erreur :',
         ],
@@ -128,6 +129,8 @@ return [
             'edit' => 'Modifier',
             'cancel_edit' => 'Annuler la modification',
             'submit' => 'Envoyer la revue',
+            'apply_to_tab' => '{1} Appliquer à :count ligne dans :tab|[0,*] Appliquer à :count lignes dans :tab',
+            'apply_to_all' => '{1} Appliquer à :count ligne|[0,*] Appliquer aux :count lignes',
             'approve' => '{0,1} Approuver & écrire :count ligne|[2,*] Approuver & écrire :count lignes',
             'discard' => 'Abandonner',
         ],
@@ -136,6 +139,11 @@ return [
             'approve_description' => '{0,1} :count ligne sera écrite. Les lignes en échec sont signalées comme échecs ; les lignes exclues sont ignorées.|[2,*] :count lignes seront écrites. Les lignes en échec sont signalées comme échecs ; les lignes exclues sont ignorées.',
             'discard_heading' => 'Abandonner cette revue ?',
             'discard_description' => 'Toutes les lignes générées sont supprimées et rien n\'est écrit.',
+            'apply_heading' => 'Appliquer le message à ces lignes ?',
+            'apply_description' => 'Ceci envoie :rows à l\'IA en :calls. Chaque ligne reçoit le message comme commentaire, après son brouillon de commentaire si elle en a un.',
+            'apply_description_without_calls' => 'Ceci envoie :rows à l\'IA. Chaque ligne reçoit le message comme commentaire, après son brouillon de commentaire si elle en a un.',
+            'apply_rows' => '{1} :count ligne|[0,*] :count lignes',
+            'apply_calls' => '{1} :count appel|[0,*] :count appels',
         ],
         'row' => [
             'heading' => 'Ligne :position',
@@ -154,6 +162,7 @@ return [
             'edited_by_unknown' => 'Modifié',
             'fixed_by_hand' => 'Corrigée à la main',
             'failed_because' => 'Échec précédent : :reason',
+            'sent_to_all' => 'Envoyé à toutes les lignes',
             'empty_value' => 'vide',
         ],
         'outcome' => [
@@ -166,6 +175,7 @@ return [
             'refined' => 'L\'IA a revu les lignes commentées.',
             'discarded' => 'Revue abandonnée. Rien n\'a été écrit.',
             'refine_failed' => 'L\'IA n\'a pas pu revoir les lignes.',
+            'refine_all_failed' => 'L\'IA n\'a pas pu revoir les lignes.',
             'commit_failed' => 'L\'écriture des lignes a échoué.',
             'discard_failed' => 'L\'abandon de la revue a échoué.',
             'edit_saved' => 'Modifications enregistrées.',

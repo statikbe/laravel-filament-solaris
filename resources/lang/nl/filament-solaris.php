@@ -70,6 +70,7 @@ return [
     'review' => [
         'heading' => 'Gegenereerde rijen nakijken',
         'nothing_to_refine' => 'Geef commentaar op rijen, of selecteer rijen en geef er commentaar op, voor u de review verstuurt.',
+        'nothing_to_apply' => 'Schrijf een bericht aan de AI en toon de rijen waarop het moet worden toegepast.',
         'not_staged' => 'Deze run wacht niet op een review (status: :status).',
         'not_owner' => 'Deze review is van een andere gebruiker.',
         'not_reviewable' => 'Deze run heeft geen eigenaar en kan hier dus niet nagekeken worden.',
@@ -92,7 +93,7 @@ return [
         'comment_placeholder' => 'Wat moet de AI aan deze rij veranderen?',
         'bulk_comment_help' => 'Wordt op een nieuwe regel toegevoegd aan het conceptcommentaar van elke geselecteerde rij.',
         'message_field' => 'Bericht aan de AI',
-        'message_placeholder' => 'Algemene richtlijn voor deze beurt (optioneel). Wordt samen met de rijen met commentaar verstuurd.',
+        'message_placeholder' => 'Algemene richtlijn voor deze beurt (optioneel). Wordt samen met de rijen met commentaar verstuurd, of toegepast op elke rij van het tabblad.',
         'errors' => [
             'heading' => '{1} :count rij is mislukt door een fout en wordt niet weggeschreven. Eerste fout:|[2,*] :count rijen zijn mislukt door een fout en worden niet weggeschreven. Eerste fout:',
         ],
@@ -128,6 +129,8 @@ return [
             'edit' => 'Bewerken',
             'cancel_edit' => 'Bewerken annuleren',
             'submit' => 'Review versturen',
+            'apply_to_tab' => '{1} Toepassen op :count rij in :tab|[0,*] Toepassen op :count rijen in :tab',
+            'apply_to_all' => '{1} Toepassen op :count rij|[0,*] Toepassen op alle :count rijen',
             'approve' => '{1} Goedkeuren & :count rij wegschrijven|[0,*] Goedkeuren & :count rijen wegschrijven',
             'discard' => 'Verwerpen',
         ],
@@ -136,6 +139,11 @@ return [
             'approve_description' => '{1} :count rij wordt weggeschreven. Mislukte rijen worden als fouten gemeld; uitgesloten rijen worden overgeslagen.|[0,*] :count rijen worden weggeschreven. Mislukte rijen worden als fouten gemeld; uitgesloten rijen worden overgeslagen.',
             'discard_heading' => 'Deze review verwerpen?',
             'discard_description' => 'Alle gegenereerde rijen worden verwijderd en er wordt niets weggeschreven.',
+            'apply_heading' => 'Het bericht op deze rijen toepassen?',
+            'apply_description' => 'Dit stuurt :rows naar de AI in :calls. Elke rij krijgt het bericht als commentaar, na haar conceptcommentaar als ze er een heeft.',
+            'apply_description_without_calls' => 'Dit stuurt :rows naar de AI. Elke rij krijgt het bericht als commentaar, na haar conceptcommentaar als ze er een heeft.',
+            'apply_rows' => '{1} :count rij|[0,*] :count rijen',
+            'apply_calls' => '{1} :count oproep|[0,*] :count oproepen',
         ],
         'row' => [
             'heading' => 'Rij :position',
@@ -154,6 +162,7 @@ return [
             'edited_by_unknown' => 'Bewerkt',
             'fixed_by_hand' => 'Met de hand hersteld',
             'failed_because' => 'Eerder mislukt: :reason',
+            'sent_to_all' => 'Naar alle rijen gestuurd',
             'empty_value' => 'leeg',
         ],
         'outcome' => [
@@ -166,6 +175,7 @@ return [
             'refined' => 'De AI heeft de rijen met commentaar herwerkt.',
             'discarded' => 'Review verworpen. Er is niets weggeschreven.',
             'refine_failed' => 'De AI kon de rijen niet herwerken.',
+            'refine_all_failed' => 'De AI kon de rijen niet herwerken.',
             'commit_failed' => 'Het wegschrijven van de rijen is mislukt.',
             'discard_failed' => 'Het verwerpen van de review is mislukt.',
             'edit_saved' => 'Wijzigingen opgeslagen.',

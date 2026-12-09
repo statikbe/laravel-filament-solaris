@@ -701,3 +701,141 @@ it('drops the metadata the AI returns for a hand-edited field', function () {
     expect($a->fresh()->metadata)->toBe(['description' => ['evidence' => 'verbatim']])
         ->and($a->fresh()->proposed)->toBe(['name' => 'Acme Corp', 'description' => 'new']);
 });
+
+// ── Apply guidance to all rows (spec 64) ─────────────────────────
+
+it('sends the given rows with the message as each row\'s comment, after its draft, and no separate message', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A', 'description' => 'a']],
+        ['proposed' => ['name' => 'B', 'description' => 'b'], 'draft_comment' => 'Shorter'],
+        ['proposed' => ['name' => 'C', 'description' => 'c'], 'draft_comment' => 'Not in the scope'],
+    ]);
+    [$a, $b, $c] = [refineRowAt($run, 0), refineRowAt($run, 1), refineRowAt($run, 2)];
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator()->refineAll($run, [$b->id, (string) $a->id], 'Write names as First Last.');
+
+    AiGenerator::assertCalledTimes(1);
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => $rows === [
+        ['_row' => $a->id, '_input' => ['name' => 'src-0'], 'name' => 'A', 'description' => 'a', '_comment' => 'Write names as First Last.'],
+        ['_row' => $b->id, '_input' => ['name' => 'src-1'], 'name' => 'B', 'description' => 'b', '_comment' => "Shorter\n\nWrite names as First Last."],
+    ]);
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => ! str_contains($prompt->prompt, '## Reviewer message')
+        && substr_count($prompt->prompt, 'Write names as First Last.') === 2
+        && ! str_contains($prompt->prompt, 'Not in the scope'));
+
+    // A row outside the scope keeps its draft.
+    expect($c->refresh()->draft_comment)->toBe('Not in the scope');
+});
+
+it('marks the history entry of every row sent to all rows, the draft moving into it', function () {
+    $this->travelTo('2026-12-09 10:00:00');
+
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A', 'description' => 'a']],
+        ['proposed' => ['name' => 'B', 'description' => 'b'], 'draft_comment' => 'Shorter'],
+    ]);
+    [$a, $b] = [refineRowAt($run, 0), refineRowAt($run, 1)];
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'name' => 'A2', 'description' => 'a']], 'failed' => [['identifier' => (string) $b->id, 'reason' => 'cannot']]]);
+
+    refineGenerator()->refineAll($run, [$a->id, $b->id], 'Be formal.');
+
+    expect($a->refresh()->comments)->toBe([[
+        'text' => 'Be formal.',
+        'sent_at' => now()->toIso8601String(),
+        'turn' => 1,
+        'outcome' => 'updated',
+        'scope' => 'all',
+        'changed' => ['name'],
+    ]])
+        ->and($a->status)->toBe(StagedRecordStatus::Ready)
+        ->and($b->refresh()->draft_comment)->toBeNull()
+        ->and($b->status)->toBe(StagedRecordStatus::Failed)
+        ->and($b->reason)->toBe('cannot')
+        ->and($b->comments[0])->toMatchArray(['text' => "Shorter\n\nBe formal.", 'outcome' => 'failed', 'scope' => 'all'])
+        ->and($run->fresh()->meta['staging']['turn'])->toBe(1);
+});
+
+it('leaves out excluded rows and rows of another run', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A']],
+        ['proposed' => ['name' => 'B'], 'status' => StagedRecordStatus::Excluded],
+    ]);
+    $other = refineStagedRun([['proposed' => ['name' => 'Z']]]);
+    [$a, $b, $z] = [refineRowAt($run, 0), refineRowAt($run, 1), refineRowAt($other, 0)];
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator()->refineAll($run, [$a->id, $b->id, $z->id, 'not-an-id'], 'm');
+
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => array_column($rows, '_row') === [$a->id]);
+
+    expect($b->refresh()->comments)->toBe([])
+        ->and($z->refresh()->comments)->toBe([]);
+});
+
+it('keeps hand-edited fields when applying guidance to all rows', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'Acme Corp', 'description' => 'old'], 'edited_fields' => ['name']],
+    ]);
+    $a = refineRowAt($run, 0);
+
+    AiGenerator::fake(['records' => [['_row' => $a->id, 'name' => 'ACME', 'description' => 'new']], 'failed' => []]);
+
+    refineGenerator()->refineAll($run, [$a->id], 'More detail');
+
+    AiGenerator::assertCalledWithRows(fn (array $rows): bool => $rows[0]['_edited'] === ['name']);
+
+    expect($a->refresh()->proposed)->toBe(['name' => 'Acme Corp', 'description' => 'new']);
+});
+
+it('chunks the rows sent to all by the run\'s rows per call', function () {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A']],
+        ['proposed' => ['name' => 'B']],
+        ['proposed' => ['name' => 'C']],
+    ]);
+
+    $sent = [];
+    EchoGeneratorFake::using(function (array $rows) use (&$sent): array {
+        $sent[] = count($rows);
+
+        return ['records' => [], 'failed' => []];
+    });
+
+    refineGenerator(perCall: 2)->refineAll($run, $run->stagedRecords()->pluck('id')->all(), 'm');
+
+    expect($sent)->toBe([2, 1]);
+});
+
+it('refuses to apply guidance without a message or without rows', function (string $message, bool $withRows) {
+    $run = refineStagedRun([
+        ['proposed' => ['name' => 'A']],
+        ['proposed' => ['name' => 'B'], 'status' => StagedRecordStatus::Excluded],
+    ]);
+    $ids = $withRows ? [refineRowAt($run, 0)->id] : [refineRowAt($run, 1)->id];
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    expect(fn () => refineGenerator()->refineAll($run, $ids, $message))
+        ->toThrow(StagedRunException::class, 'Write a message to the AI, and show the rows to apply it to.');
+
+    AiGenerator::assertNotCalled();
+})->with([
+    'blank message' => ['  ', true],
+    'only excluded rows' => ['m', false],
+]);
+
+it('refuses to apply guidance to a run that is not staged', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A']]]);
+    $run->update(['status' => BatchRunStatus::Completed]);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    expect(fn () => refineGenerator()->refineAll($run, [refineRowAt($run, 0)->id], 'm'))
+        ->toThrow(StagedRunException::class, 'This run is not awaiting review (status: completed).');
+
+    AiGenerator::assertNotCalled();
+});

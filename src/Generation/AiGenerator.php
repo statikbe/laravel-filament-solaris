@@ -9,6 +9,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
@@ -1090,6 +1091,60 @@ class AiGenerator
      */
     public function refine(SolarisBatchRun $run, ?string $message = null, ?Inline $options = null): SolarisBatchRun
     {
+        return $this->refineRows(
+            $run,
+            fn (HasMany $rows): HasMany => $rows->whereNotNull('draft_comment')->where('draft_comment', '!=', ''),
+            StagedRunException::nothingToRefine(...),
+            $message,
+            null,
+            $options,
+        );
+    }
+
+    /**
+     * A refine turn that applies one message to a set of rows (spec 64): the
+     * review's "Apply to all rows" for the rows on its current tab. Each of the
+     * given rows that belongs to the run and is not excluded is sent with the
+     * message as its comment — after its draft when it has one, the draft then
+     * moving to its history as usual — and the message is not sent again as the
+     * turn's general message. Otherwise a normal {@see refine()} turn: same
+     * chunks, conversation, turn number and outcome per row; the history entry
+     * of every sent row is marked `scope: all`.
+     *
+     * The row ids may come from the client: ids of other runs, of excluded rows
+     * or that are no ids at all are ignored.
+     *
+     * @param  array<int, mixed>  $rowIds  the staged rows' ids
+     *
+     * @throws StagedRunException when the acting user may not review the run, the run is not Staged, the message is blank or none of the rows can be sent
+     */
+    public function refineAll(SolarisBatchRun $run, array $rowIds, string $message, ?Inline $options = null): SolarisBatchRun
+    {
+        // A blank message sends nothing: no rows.
+        $ids = trim($message) === '' ? [] : array_values(array_filter(
+            $rowIds,
+            fn (mixed $id): bool => is_int($id) || (is_string($id) && ctype_digit($id)),
+        ));
+
+        return $this->refineRows(
+            $run,
+            fn (HasMany $rows): HasMany => $rows->whereIntegerInRaw('id', $ids),
+            StagedRunException::nothingToApply(...),
+            null,
+            $message,
+            $options,
+        );
+    }
+
+    /**
+     * One refine turn on the run's non-excluded rows `$scope` narrows to: the
+     * general `$message`, or `$guidance` sent as each row's comment.
+     *
+     * @param  Closure(HasMany<SolarisStagedRecord, SolarisBatchRun>): HasMany<SolarisStagedRecord, SolarisBatchRun>  $scope
+     * @param  Closure(): StagedRunException  $nothingToSend
+     */
+    protected function refineRows(SolarisBatchRun $run, Closure $scope, Closure $nothingToSend, ?string $message, ?string $guidance, ?Inline $options): SolarisBatchRun
+    {
         $this->ensureStagedFor($run);
 
         $this->validateRun(queued: false, options: $options);
@@ -1097,16 +1152,14 @@ class AiGenerator
         $propertiesResolver = $this->resolveSingleCallSchemaResolver()
             ?? throw new InvalidArgumentException('AiGenerator: ->refine() needs the response schema the run was staged with: ->forModel() or ->schema().');
 
-        $rows = $run->stagedRecords()
-            ->whereNotNull('draft_comment')
-            ->where('draft_comment', '!=', '')
+        $rows = $scope($run->stagedRecords())
             ->where('status', '!=', StagedRecordStatus::Excluded)
             ->orderBy('position')
             ->orderBy('id')
             ->get();
 
         if ($rows->isEmpty()) {
-            throw StagedRunException::nothingToRefine();
+            throw $nothingToSend();
         }
 
         $this->runOptions = $options;
@@ -1133,7 +1186,7 @@ class AiGenerator
         $context = new BatchPromptBuilder(BatchPromptBuilder::ROW_KEY, $this->contextColumns());
 
         foreach ($rows->chunk($this->refineChunkSize()) as $chunk) {
-            $records = $chunk->map(fn (SolarisStagedRecord $row): array => StagedRowRefinement::payload($row, $context))->values()->all();
+            $records = $chunk->map(fn (SolarisStagedRecord $row): array => StagedRowRefinement::payload($row, $context, $guidance))->values()->all();
             $contextRows = $this->sourceRows() === null
                 ? null
                 : $chunk->map(fn (SolarisStagedRecord $row): array => $context->contextForRow($row->source ?? []))->values()->all();
@@ -1179,7 +1232,7 @@ class AiGenerator
                 [$answer, $metadata] = $envelopes->openResponse($answer, BatchPromptBuilder::ROW_KEY);
             }
 
-            StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata);
+            StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance);
         }
 
         return $run;

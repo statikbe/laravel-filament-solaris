@@ -23,6 +23,10 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  * - in `failed` → `failed` with the AI's reason, `proposed` kept; outcome `failed`;
  * - neither → left as it was; outcome `no_response`.
  *
+ * A turn that applies a message to all rows (spec 64) sends each row the
+ * message as its comment (after its draft, if any), and marks the history
+ * entry `scope: all`.
+ *
  * Either way the draft comment moves to the `comments` history — it was sent and
  * is part of the conversation, so leaving it as a draft would send it again on the
  * next turn — as `{text, sent_at, turn, outcome, changed[, reason]}`, `changed`
@@ -42,15 +46,32 @@ final class StagedRowRefinement
 
     public const NO_RESPONSE = 'no_response';
 
+    /** A history entry's `scope` when the comment was a message sent to all rows (spec 64). */
+    public const SCOPE_ALL = 'all';
+
+    /**
+     * The comment a row is sent with: its draft, or — when the turn applies a
+     * message to all rows (spec 64) — the message, after the draft when there is one.
+     */
+    public static function comment(SolarisStagedRecord $row, ?string $guidance = null): ?string
+    {
+        if ($guidance === null) {
+            return $row->draft_comment;
+        }
+
+        return $row->hasDraftComment() ? $row->draft_comment."\n\n".$guidance : $guidance;
+    }
+
     /**
      * The row as the refine turn sends it: its id, the input it was generated
      * from (narrowed to the prompt's context columns, as the staging prompt
      * showed it), its current proposed values, why it failed (a failed row),
-     * the fields the reviewer set by hand (spec 63) and the draft comment.
+     * the fields the reviewer set by hand (spec 63) and its comment
+     * ({@see comment()}: the draft, and the message sent to all rows, if any).
      *
      * @return array<string, mixed>
      */
-    public static function payload(SolarisStagedRecord $row, BatchPromptBuilder $context): array
+    public static function payload(SolarisStagedRecord $row, BatchPromptBuilder $context, ?string $guidance = null): array
     {
         $payload = [BatchPromptBuilder::ROW_KEY => $row->id];
         $input = $context->contextForRow($row->source ?? []);
@@ -69,7 +90,7 @@ final class StagedRowRefinement
             $payload[BatchPromptBuilder::EDITED_KEY] = array_values($row->edited_fields);
         }
 
-        $payload[BatchPromptBuilder::COMMENT_KEY] = $row->draft_comment;
+        $payload[BatchPromptBuilder::COMMENT_KEY] = self::comment($row, $guidance);
 
         return $payload;
     }
@@ -79,8 +100,9 @@ final class StagedRowRefinement
      * @param  array<int, string>  $columns  the response schema's fields; other returned keys are dropped
      * @param  array<int, string>  $required  the fields a ready row must have
      * @param  array<int|string, array<string, array<string, mixed>>>|null  $metadata  with field metadata on (spec 61): each returned record's metadata by row id, replacing an updated row's; null leaves it alone
+     * @param  string|null  $guidance  the message sent to all rows (spec 64): part of each row's comment, its history entry marked `scope: all`
      */
-    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = [], ?array $metadata = null): void
+    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = [], ?array $metadata = null, ?string $guidance = null): void
     {
         $byId = [];
         foreach ($rows as $row) {
@@ -116,7 +138,7 @@ final class StagedRowRefinement
                 $row->metadata = array_diff_key($metadata[$id] ?? [], array_flip($row->edited_fields ?? [])) ?: null;
             }
 
-            self::applyTo($row, $outcome, $answer, $turn, $sanitizers, $sentAt);
+            self::applyTo($row, $outcome, $answer, $turn, $sanitizers, $sentAt, $guidance);
         }
     }
 
@@ -140,10 +162,14 @@ final class StagedRowRefinement
     /**
      * @param  array<string, mixed>|string|null  $answer  the returned fields, the failure reason, or null
      */
-    private static function applyTo(SolarisStagedRecord $row, string $outcome, array|string|null $answer, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt): void
+    private static function applyTo(SolarisStagedRecord $row, string $outcome, array|string|null $answer, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, ?string $guidance): void
     {
         $before = $row->proposed ?? [];
-        $entry = ['text' => $row->draft_comment, 'sent_at' => $sentAt, 'turn' => $turn, 'outcome' => $outcome];
+        $entry = ['text' => self::comment($row, $guidance), 'sent_at' => $sentAt, 'turn' => $turn, 'outcome' => $outcome];
+
+        if ($guidance !== null) {
+            $entry['scope'] = self::SCOPE_ALL;
+        }
 
         if ($outcome === self::UPDATED) {
             assert(is_array($answer));

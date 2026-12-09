@@ -74,6 +74,7 @@ return [
     'review' => [
         'heading' => 'Review the generated rows',
         'nothing_to_refine' => 'Comment on rows, or select rows and comment on them, before submitting the review.',
+        'nothing_to_apply' => 'Write a message to the AI, and show the rows to apply it to.',
         'not_staged' => 'This run is not awaiting review (status: :status).',
         'not_owner' => 'This review belongs to another user.',
         'not_reviewable' => 'This run has no owner, so it cannot be reviewed here.',
@@ -96,7 +97,7 @@ return [
         'comment_placeholder' => 'What should the AI change in this row?',
         'bulk_comment_help' => 'Added to the draft comment of every selected row, on a new line.',
         'message_field' => 'Message to the AI',
-        'message_placeholder' => 'General guidance for this turn (optional). It is sent with the commented rows.',
+        'message_placeholder' => 'General guidance for this turn (optional). It is sent with the commented rows, or applied to every row on the tab.',
         'errors' => [
             'heading' => '{1} :count row failed with an error and will not be written. First error:|[2,*] :count rows failed with an error and will not be written. First error:',
         ],
@@ -132,6 +133,8 @@ return [
             'edit' => 'Edit',
             'cancel_edit' => 'Cancel edit',
             'submit' => 'Submit review',
+            'apply_to_tab' => '{1} Apply to :count row on :tab|[0,*] Apply to :count rows on :tab',
+            'apply_to_all' => '{1} Apply to :count row|[0,*] Apply to all :count rows',
             'approve' => '{1} Approve & write :count row|[0,*] Approve & write :count rows',
             'discard' => 'Discard',
         ],
@@ -140,6 +143,11 @@ return [
             'approve_description' => '{1} :count row will be written. Failed rows are reported as failures; excluded rows are skipped.|[0,*] :count rows will be written. Failed rows are reported as failures; excluded rows are skipped.',
             'discard_heading' => 'Discard this review?',
             'discard_description' => 'All generated rows are deleted and nothing is written.',
+            'apply_heading' => 'Apply the message to these rows?',
+            'apply_description' => 'This sends :rows to the AI in :calls. Each row gets the message as its comment, after its draft comment if it has one.',
+            'apply_description_without_calls' => 'This sends :rows to the AI. Each row gets the message as its comment, after its draft comment if it has one.',
+            'apply_rows' => '{1} :count row|[0,*] :count rows',
+            'apply_calls' => '{1} :count call|[0,*] :count calls',
         ],
         'row' => [
             'heading' => 'Row :position',
@@ -158,6 +166,7 @@ return [
             'edited_by_unknown' => 'Edited',
             'fixed_by_hand' => 'Fixed by hand',
             'failed_because' => 'Failed before: :reason',
+            'sent_to_all' => 'Sent to all rows',
             'empty_value' => 'empty',
         ],
         'outcome' => [
@@ -170,6 +179,7 @@ return [
             'refined' => 'The AI revised the commented rows.',
             'discarded' => 'Review discarded. Nothing was written.',
             'refine_failed' => 'The AI could not revise the rows.',
+            'refine_all_failed' => 'The AI could not revise the rows.',
             'commit_failed' => 'Writing the rows failed.',
             'discard_failed' => 'Discarding the review failed.',
             'edit_saved' => 'Changes saved.',
