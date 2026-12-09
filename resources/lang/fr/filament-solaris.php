@@ -98,6 +98,7 @@ return [
         'tabs' => [
             'all' => 'Toutes',
             'ready' => 'Prêtes',
+            'needs_attention' => 'À vérifier',
             'failed' => 'Échouées',
             'commented' => 'Commentées',
             'excluded' => 'Exclues',

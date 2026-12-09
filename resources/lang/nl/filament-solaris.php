@@ -98,6 +98,7 @@ return [
         'tabs' => [
             'all' => 'Alle',
             'ready' => 'Klaar',
+            'needs_attention' => 'Aandacht nodig',
             'failed' => 'Mislukt',
             'commented' => 'Met commentaar',
             'excluded' => 'Uitgesloten',

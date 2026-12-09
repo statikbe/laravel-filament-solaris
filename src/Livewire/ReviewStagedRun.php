@@ -20,10 +20,12 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
@@ -33,8 +35,11 @@ use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\ReviewOperation;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
+use Statikbe\FilamentSolaris\Support\Metadata\MetadataBadgeRenderer;
 
 /**
  * Review the rows of a Staged run before they are written (spec 59): a table
@@ -80,10 +85,15 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     public const MESSAGE_MAX_LENGTH = 5000;
 
     /** The buttons stay disabled while a request awaits its host, at most this long (a missing host can't lock the UI). */
+    /** The tab of rows with a field to look at (spec 61). */
+    public const NEEDS_ATTENTION = 'needs_attention';
+
     /** The table's tabs: icon and badge colour. */
     public const TABS = [
         'all' => ['icon' => 'heroicon-o-queue-list', 'color' => 'gray'],
         'ready' => ['icon' => 'heroicon-o-check-circle', 'color' => 'success'],
+        // Only on a run with field metadata (spec 61): rows with a field whose metadata needsAttention().
+        self::NEEDS_ATTENTION => ['icon' => 'heroicon-o-exclamation-triangle', 'color' => 'warning'],
         'failed' => ['icon' => 'heroicon-o-x-circle', 'color' => 'danger'],
         'commented' => ['icon' => 'heroicon-o-chat-bubble-left', 'color' => 'primary'],
         'excluded' => ['icon' => 'heroicon-o-eye-slash', 'color' => 'gray'],
@@ -112,6 +122,15 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     /** @var list<string>|null the table's row keys, in its order, for the row modal's previous / next */
     protected ?array $loadedRowKeys = null;
 
+    /** The run's field metadata, per request; false = not loaded yet. */
+    protected FieldMetadata|false|null $loadedFieldMetadata = false;
+
+    /** @var list<int>|null the keys of the rows on the Needs attention tab, per request, reset by edits */
+    protected ?array $loadedAttentionKeys = null;
+
+    /** Whether the run has the Needs attention tab, per request; reset when the host answers. */
+    protected ?bool $loadedShowsNeedsAttention = null;
+
     public function mount(string $runId): void
     {
         $this->runId = $runId;
@@ -137,6 +156,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
         $this->loadedRun = null;
         $this->loadedCounts = null;
+        $this->loadedAttentionKeys = null;
+        $this->loadedShowsNeedsAttention = null;
         $this->deselectAllTableRecords();
     }
 
@@ -176,13 +197,119 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $counts = $this->counts();
         $counts['all'] = $counts['ready'] + $counts['failed'] + $counts['excluded'];
 
+        $attention = $this->showsNeedsAttention();
+
+        if ($attention) {
+            $counts[self::NEEDS_ATTENTION] = count($this->attentionKeys());
+        }
+
         $tabs = [];
 
         foreach (self::TABS as $key => $tab) {
+            if ($key === self::NEEDS_ATTENTION && ! $attention) {
+                continue;
+            }
+
             $tabs[$key] = [...$tab, 'count' => $counts[$key]];
         }
 
         return $tabs;
+    }
+
+    /**
+     * The field metadata the run was staged with (spec 61), as stored in its
+     * config; null without, for a closure metadata, or when it cannot be read.
+     */
+    #[Unexposed]
+    public function fieldMetadata(): ?FieldMetadata
+    {
+        if ($this->loadedFieldMetadata === false) {
+            $this->loadedFieldMetadata = AiGenerator::stagedFieldMetadata($this->run());
+        }
+
+        return $this->loadedFieldMetadata;
+    }
+
+    /** Whether the run has the Needs attention tab: staged with a field metadata, and some row has metadata. */
+    #[Unexposed]
+    public function showsNeedsAttention(): bool
+    {
+        return $this->loadedShowsNeedsAttention ??= $this->fieldMetadata() !== null && $this->rows()->whereNotNull('metadata')->exists();
+    }
+
+    /**
+     * The badge of one field of a row, from the run's field metadata, with its
+     * `reasoning` (when there is one) as the tooltip; null without metadata.
+     */
+    #[Unexposed]
+    public function metadataBadge(SolarisStagedRecord $record, string $field): ?Htmlable
+    {
+        $metadata = $record->metadata[$field] ?? null;
+        $badge = is_array($metadata) ? $this->fieldMetadata()?->badge($metadata) : null;
+
+        if ($badge === null) {
+            return null;
+        }
+
+        $reasoning = $metadata['reasoning'] ?? null;
+        $title = is_string($reasoning) && $reasoning !== '' ? ' title="'.e($reasoning).'"' : '';
+
+        return new HtmlString('<span class="ms-2 inline-flex align-middle"'.$title.'>'.MetadataBadgeRenderer::render($badge, $this)->toHtml().'</span>');
+    }
+
+    /**
+     * Every field's badge of a row (spec 61), by field; fields without one are left out.
+     *
+     * @return array<string, Htmlable>
+     */
+    protected function metadataBadges(SolarisStagedRecord $record): array
+    {
+        $badges = [];
+
+        foreach (array_keys($record->metadata ?? []) as $field) {
+            $badge = $this->metadataBadge($record, (string) $field);
+
+            if ($badge !== null) {
+                $badges[(string) $field] = $badge;
+            }
+        }
+
+        return $badges;
+    }
+
+    /**
+     * The keys of the rows that need attention: not excluded, with a field whose
+     * metadata needsAttention(). Computed in PHP from the run's rows with metadata.
+     *
+     * @return list<int>
+     */
+    protected function attentionKeys(): array
+    {
+        if ($this->loadedAttentionKeys !== null) {
+            return $this->loadedAttentionKeys;
+        }
+
+        $fieldMetadata = $this->fieldMetadata();
+        $keys = [];
+
+        if ($fieldMetadata !== null) {
+            $this->rows()
+                ->whereNotNull('metadata')
+                ->where('status', '!=', StagedRecordStatus::Excluded)
+                ->select(['id', 'metadata'])
+                ->lazyById()
+                ->each(function (SolarisStagedRecord $row) use ($fieldMetadata, &$keys): void {
+                    foreach ($row->metadata ?? [] as $metadata) {
+                        if ($fieldMetadata->needsAttention($metadata)) {
+                            $keys[] = (int) $row->getKey();
+
+                            return;
+                        }
+                    }
+                });
+        }
+
+        return $this->loadedAttentionKeys = $keys;
     }
 
     public function updatedActiveTab(): void
@@ -389,11 +516,18 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             'failed' => $query->where('status', StagedRecordStatus::Failed),
             'excluded' => $query->where('status', StagedRecordStatus::Excluded),
             'commented' => $query->where(fn (Builder $q) => SolarisStagedRecord::whereCommented($q)),
+            self::NEEDS_ATTENTION => $this->showsNeedsAttention()
+                ? $query->whereIntegerInRaw($query->qualifyColumn('id'), $this->attentionKeys())
+                : $query,
             default => $query,
         };
     }
 
-    /** The run's staged rows — the table query, scoped to the run. */
+    /**
+     * The run's staged rows — the table query, scoped to the run.
+     *
+     * @return Builder<SolarisStagedRecord>
+     */
     protected function rows(): Builder
     {
         return SolarisStagedRecord::query()->where('batch_run_id', $this->runId);
@@ -432,6 +566,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $edit();
 
         $this->loadedCounts = null;
+        $this->loadedAttentionKeys = null;
     }
 
     /**
@@ -489,6 +624,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
                 return is_string($state) && mb_strlen($state) > self::TRUNCATE_AT ? $state : null;
             })
+            ->suffix(fn (SolarisStagedRecord $record): ?Htmlable => $this->metadataBadge($record, $column))
             ->placeholder('—')
             ->searchable(query: fn (Builder $query, string $search): Builder => $this->whereProposedLike($query, $column, $search));
     }
@@ -519,6 +655,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->modalContent(fn (SolarisStagedRecord $record): View => view('filament-solaris::review.row', [
                 'record' => $record,
                 'columns' => $this->columns(),
+                'badges' => $this->metadataBadges($record),
             ]))
             ->schema(fn (): array => $this->isOpen() ? [
                 Textarea::make('comment')

@@ -102,6 +102,7 @@ return [
         'tabs' => [
             'all' => 'All',
             'ready' => 'Ready',
+            'needs_attention' => 'Needs attention',
             'failed' => 'Failed',
             'commented' => 'Commented',
             'excluded' => 'Excluded',

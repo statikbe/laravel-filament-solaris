@@ -5,6 +5,8 @@
     $source = $record->source ?? [];
     $proposed = $record->proposed ?? [];
     $proposedKeys = array_values(array_unique([...$columns, ...array_keys($proposed)]));
+    $metadata = $record->metadata ?? [];
+    $badges ??= [];
 @endphp
 
 <div class="flex flex-col gap-6">
@@ -45,8 +47,20 @@
                 <dl class="flex flex-col gap-2 text-sm">
                     @foreach ($proposedKeys as $key)
                         <div>
-                            <dt class="font-medium text-gray-500 dark:text-gray-400">{{ \Illuminate\Support\Str::headline((string) $key) }}</dt>
+                            <dt class="font-medium text-gray-500 dark:text-gray-400">
+                                {{ \Illuminate\Support\Str::headline((string) $key) }}
+                                @if ($badges[$key] ?? null)
+                                    {{ $badges[$key] }}
+                                @endif
+                            </dt>
                             <dd class="whitespace-pre-line break-words">{{ ReviewStagedRun::displayValue($proposed[$key] ?? null) ?? '—' }}</dd>
+                            @if (is_array($metadata[$key] ?? null) && $metadata[$key] !== [])
+                                <dd class="fi-solaris-review-metadata mt-1 flex flex-col gap-0.5 text-xs text-gray-500 dark:text-gray-400">
+                                    @foreach ($metadata[$key] as $metaKey => $metaValue)
+                                        <span><span class="font-medium">{{ \Illuminate\Support\Str::headline((string) $metaKey) }}:</span> {{ ReviewStagedRun::displayValue($metaValue) ?? '—' }}</span>
+                                    @endforeach
+                                </dd>
+                            @endif
                         </div>
                     @endforeach
                 </dl>
