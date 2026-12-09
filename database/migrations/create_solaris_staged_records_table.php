@@ -21,6 +21,7 @@ return new class extends Migration
             $table->string('source_key')->nullable();
             $table->json('proposed')->nullable();
             $table->json('metadata')->nullable(); // per-field metadata (spec 61)
+            $table->json('edited_fields')->nullable(); // the fields a reviewer set by hand (spec 63)
             $table->string('status')->default('ready');
             $table->text('reason')->nullable();
             $table->boolean('is_error')->default(false); // the reason is a caught exception's message

@@ -23,11 +23,12 @@ use Statikbe\FilamentSolaris\Models\Concerns\HasDisplayReason;
  * @property ?string $source_key a model row's key, set by the staging writer only
  * @property ?array $proposed
  * @property ?array<string, array<string, mixed>> $metadata per-field metadata (spec 61): field => keys; null without ->fieldMetadata() and on failed rows
+ * @property ?array<int, string> $edited_fields the fields a reviewer set by hand (spec 63); null when none
  * @property StagedRecordStatus $status
  * @property ?string $reason
  * @property bool $is_error the reason is a caught exception's message ({@see HasDisplayReason})
  * @property ?string $draft_comment
- * @property array<int, array<string, mixed>> $comments history: text, sent at, changed fields
+ * @property array<int, array<string, mixed>> $comments history: sent comments (text, sent at, turn, outcome, changed fields) and hand edits (`kind` edit: editor, time, changes)
  * @property ?int $changed_in_turn
  */
 class SolarisStagedRecord extends Model
@@ -42,6 +43,7 @@ class SolarisStagedRecord extends Model
         'source_key',
         'proposed',
         'metadata',
+        'edited_fields',
         'status',
         'reason',
         'is_error',
@@ -64,6 +66,7 @@ class SolarisStagedRecord extends Model
         'source' => 'array',
         'proposed' => 'array',
         'metadata' => 'array',
+        'edited_fields' => 'array',
         'status' => StagedRecordStatus::class,
         'comments' => 'array',
         'changed_in_turn' => 'integer',

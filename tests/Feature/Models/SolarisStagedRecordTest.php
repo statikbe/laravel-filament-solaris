@@ -268,3 +268,25 @@ it('adds conversation_id when upgrading a runs table created without it', functi
 
     expect(Schema::hasColumn($runs, 'conversation_id'))->toBeTrue();
 });
+
+it('adds edited_fields to a staged records table created without it, idempotently, and casts it (spec 63)', function () {
+    $staged = FilamentSolaris::config()->getBatchStagedRecordsTable();
+    $migration = dirname(__DIR__, 3).'/database/migrations/add_edited_fields_to_solaris_staged_records_table.php';
+
+    // A fresh install: the create stub has it; the add migration is a no-op.
+    expect(Schema::hasColumn($staged, 'edited_fields'))->toBeTrue();
+    (include $migration)->up();
+    expect(array_filter(Schema::getColumnListing($staged), fn (string $c) => $c === 'edited_fields'))->toHaveCount(1);
+
+    // An upgrade from a release without it: added once.
+    Schema::table($staged, fn ($table) => $table->dropColumn('edited_fields'));
+    (include $migration)->up();
+    (include $migration)->up();
+
+    expect(array_filter(Schema::getColumnListing($staged), fn (string $c) => $c === 'edited_fields'))->toHaveCount(1);
+
+    $row = stageRow(stagedRun(), ['edited_fields' => ['name']]);
+
+    expect($row->edited_fields)->toBe(['name'])
+        ->and(stageRow(stagedRun())->edited_fields)->toBeNull();
+});
