@@ -34,11 +34,12 @@ it('fails a record whose required field has no value', function () {
 });
 
 it('moves incomplete records of a response to failed under their identifier', function () {
-    $response = envelopesFor()->openResponse(new BatchResponse(
+    [$response, $metadata] = envelopesFor()->openResponse(new BatchResponse(
         [['_row' => 1, 'name' => ['value' => 'A', 'evidence' => 'verbatim']], ['_row' => 2, 'name' => null]],
         [new FailedRecord(3, 'nope')],
     ), '_row');
 
     expect($response->records)->toBe([['_row' => 1, 'name' => 'A']])
-        ->and(array_map(fn (FailedRecord $f): array => [$f->identifier, $f->reason], $response->failed))->toBe([[3, 'nope'], [2, 'incomplete answer: missing name']]);
+        ->and(array_map(fn (FailedRecord $f): array => [$f->identifier, $f->reason], $response->failed))->toBe([[3, 'nope'], [2, 'incomplete answer: missing name']])
+        ->and($metadata)->toBe(['1' => ['name' => ['evidence' => 'verbatim']]]);
 });

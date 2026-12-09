@@ -537,3 +537,120 @@ it('commits a staged run with metadata as plain values', function () {
     expect(SeedCategory::query()->get(['name', 'slug'])->toArray())->toBe([['name' => 'A', 'slug' => 'a']])
         ->and(SolarisStagedRecord::query()->count())->toBe(0);
 });
+
+// ── Staged metadata (part B) ────────────────────────────────────
+
+it('stores each staged row\'s metadata; failed rows have none', function () {
+    AiGenerator::fake(['records' => [
+        ['_index' => 0, 'name' => ev('A'), 'slug' => ev('a', 'derived')],
+        ['_index' => 1, 'name' => null, 'slug' => ev('b')],
+    ], 'failed' => []]);
+
+    $run = metadataGenerator()
+        ->fieldMetadata()
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b']]))
+        ->resultsTo(Create::records())
+        ->stageInline();
+
+    $rows = $run->stagedRecords()->orderBy('position')->get();
+
+    expect($rows[0]->metadata)->toBe(['name' => ['evidence' => 'verbatim'], 'slug' => ['evidence' => 'derived']])
+        ->and($rows[1]->metadata)->toBeNull();
+});
+
+it('stores no metadata on a run without field metadata', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = metadataGenerator()
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->stageInline();
+
+    expect($run->stagedRecords()->sole()->metadata)->toBeNull();
+});
+
+it('stores the metadata of rows staged on the queue', function () {
+    AiGenerator::fake(['name' => ev('A', 'derived'), 'slug' => ev('a')]);
+
+    $run = metadataGenerator()
+        ->fieldMetadata()
+        ->inputRows(Rows::from([['name' => 'a']])->onePerCall())
+        ->resultsTo(Create::records())
+        ->stageQueued();
+
+    expect($run->stagedRecords()->sole()->metadata)->toBe(['name' => ['evidence' => 'derived'], 'slug' => ['evidence' => 'verbatim']]);
+});
+
+it('replaces the metadata of revised rows on refine and keeps the others', function () {
+    AiGenerator::fake(['records' => [
+        ['_index' => 0, 'name' => ev('A'), 'slug' => ev('a')],
+        ['_index' => 1, 'name' => ev('B'), 'slug' => ev('b')],
+        ['_index' => 2, 'name' => ev('C'), 'slug' => ev('c')],
+    ], 'failed' => []]);
+
+    $staged = metadataGenerator()
+        ->fieldMetadata()
+        ->inputRows(Rows::from([['name' => 'a'], ['name' => 'b'], ['name' => 'c']]))
+        ->resultsTo(Create::records())
+        ->stageInline();
+    $rows = $staged->stagedRecords()->orderBy('position')->get();
+    $rows[0]->update(['draft_comment' => 'Longer']);
+    $rows[1]->update(['draft_comment' => 'Drop it']);
+
+    AiGeneratorFake::reset();
+    AiGenerator::fake(['records' => [
+        ['_row' => $rows[0]->id, 'name' => ev('Alpha', 'derived'), 'slug' => ev('alpha', 'derived')],
+        ['_row' => $rows[1]->id, 'name' => null, 'slug' => ev('b', 'derived')],
+    ], 'failed' => []]);
+
+    metadataGenerator()
+        ->fieldMetadata()
+        ->inputRows(Rows::from([])->perCall(10))
+        ->resultsTo(Create::records())
+        ->refine($staged, 'm');
+
+    expect($rows[0]->fresh()->metadata)->toBe(['name' => ['evidence' => 'derived'], 'slug' => ['evidence' => 'derived']])
+        ->and($rows[1]->fresh()->metadata)->toBe(['name' => ['evidence' => 'verbatim'], 'slug' => ['evidence' => 'verbatim']])
+        ->and($rows[2]->fresh()->metadata)->toBe(['name' => ['evidence' => 'verbatim'], 'slug' => ['evidence' => 'verbatim']]);
+});
+
+it('hands the staged metadata to afterWritten and handlers on approve', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => ev('A', 'derived'), 'slug' => ev('a')]], 'failed' => []]);
+
+    $written = [];
+    $generator = metadataGenerator()
+        ->fieldMetadata()
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records()->afterWritten(function (WrittenRecord $record) use (&$written): void {
+            $written[] = $record->metadata;
+        }));
+
+    $generator->commit($generator->stageInline());
+
+    $received = [];
+    AiGenerator::fake(['records' => [['_index' => 0, 'verdict' => ev('ok', 'derived')]], 'failed' => []]);
+    $handled = AiGenerator::make()
+        ->schema(fn (JsonSchemaTypeFactory $s): array => ['verdict' => $s->string()->required()])
+        ->fieldMetadata()
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
+            $received[] = $row->metadata;
+        }));
+    $handled->commit($handled->stageInline());
+
+    expect($written)->toBe([['name' => ['evidence' => 'derived'], 'slug' => ['evidence' => 'verbatim']]])
+        ->and($received)->toBe([['verdict' => ['evidence' => 'derived']]]);
+});
+
+it('reads the field metadata a run was staged with', function () {
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    $with = metadataGenerator()->fieldMetadata(ConfidenceMetadata::make())
+        ->inputRows(Rows::from([['name' => 'a']]))->resultsTo(Create::records())->stageInline();
+    $without = metadataGenerator()
+        ->inputRows(Rows::from([['name' => 'a']]))->resultsTo(Create::records())->stageInline();
+
+    expect(AiGenerator::stagedFieldMetadata($with))->toBeInstanceOf(ConfidenceMetadata::class)
+        ->and(AiGenerator::stagedFieldMetadata($without))->toBeNull()
+        ->and(AiGenerator::stagedFieldMetadata(SolarisBatchRun::start('x', null, null, 0, [], [], true, false, null)))->toBeNull();
+});

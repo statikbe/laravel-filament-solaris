@@ -253,13 +253,13 @@ final class BatchProcessor
      * identifier and run-wide position as decided by the caller; `$failures`
      * (rows that failed before this write) are carried into the outcome.
      *
-     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4?: array<int, File>}>  $rows  [identifier, input, attrs, run-wide position, row files]
+     * @param  array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4?: array<int, File>, 5?: array<string, array<string, mixed>>}>  $rows  [identifier, input, attrs, run-wide position, row files, per-field metadata]
      * @param  array<int, FailedRecord>  $failures
      */
     public function writeReconciled(array $rows, array $failures = []): BatchOutcome
     {
         [$succeeded, $writeFailures, $hookErrors, $results] = $this->writeRows(array_map(
-            static fn (array $row): array => [$row[0], $row[1], $row[2], $row[1], $row[3], $row[4] ?? []],
+            static fn (array $row): array => [$row[0], $row[1], $row[2], $row[1], $row[3], $row[4] ?? [], $row[5] ?? []],
             $rows,
         ));
 

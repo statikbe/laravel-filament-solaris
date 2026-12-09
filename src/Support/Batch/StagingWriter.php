@@ -80,7 +80,7 @@ final class StagingWriter implements BatchSink, RowTerminal
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>  $attrs
      * @param  array<int, File>  $attachments  not staged: a commit resolves the row's files again
-     * @param  array<string, array<string, mixed>>  $metadata  not staged (yet)
+     * @param  array<string, array<string, mixed>>  $metadata  stored on the row (spec 61); null when empty
      */
     public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): SolarisStagedRecord
     {
@@ -94,6 +94,7 @@ final class StagingWriter implements BatchSink, RowTerminal
             $this->sanitizers?->execute($attrs) ?? $attrs,
             StagedRecordStatus::Ready,
             null,
+            metadata: $metadata === [] ? null : $metadata,
         );
     }
 
@@ -173,8 +174,9 @@ final class StagingWriter implements BatchSink, RowTerminal
     /**
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>|null  $proposed
+     * @param  array<string, array<string, mixed>>|null  $metadata
      */
-    private function stage(int $position, array|Model|null $input, ?array $proposed, StagedRecordStatus $status, ?string $reason, bool $isError = false): SolarisStagedRecord
+    private function stage(int $position, array|Model|null $input, ?array $proposed, StagedRecordStatus $status, ?string $reason, bool $isError = false, ?array $metadata = null): SolarisStagedRecord
     {
         $this->nextFreePosition = max($this->nextFreePosition, $position + 1);
 
@@ -186,6 +188,7 @@ final class StagingWriter implements BatchSink, RowTerminal
             'source_type' => $described === null ? ($input instanceof Model ? $input->getMorphClass() : null) : $described['type'],
             'source_key' => $described === null ? ($input instanceof Model ? (string) $input->getKey() : null) : $described['key'],
             'proposed' => $proposed,
+            'metadata' => $metadata,
             'status' => $status,
             'reason' => $reason,
             'is_error' => $isError,

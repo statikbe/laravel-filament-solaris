@@ -22,6 +22,7 @@ use Statikbe\FilamentSolaris\Models\Concerns\HasDisplayReason;
  * @property ?string $source_type a model row's morph class, set by the staging writer only
  * @property ?string $source_key a model row's key, set by the staging writer only
  * @property ?array $proposed
+ * @property ?array<string, array<string, mixed>> $metadata per-field metadata (spec 61): field => keys; null without ->fieldMetadata() and on failed rows
  * @property StagedRecordStatus $status
  * @property ?string $reason
  * @property bool $is_error the reason is a caught exception's message ({@see HasDisplayReason})
@@ -40,6 +41,7 @@ class SolarisStagedRecord extends Model
         'source_type',
         'source_key',
         'proposed',
+        'metadata',
         'status',
         'reason',
         'is_error',
@@ -61,6 +63,7 @@ class SolarisStagedRecord extends Model
         'position' => 'integer',
         'source' => 'array',
         'proposed' => 'array',
+        'metadata' => 'array',
         'status' => StagedRecordStatus::class,
         'comments' => 'array',
         'changed_in_turn' => 'integer',

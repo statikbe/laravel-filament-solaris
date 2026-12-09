@@ -18,6 +18,7 @@ use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
  *   required field (typically a failed row, which has no values yet, answered
  *   with a partial record), nothing is applied and the row is `failed` with
  *   reason `incomplete answer: missing …` instead — a ready row must be writable;
+ *   with field metadata on (spec 61) the record's metadata replaces the row's;
  * - in `failed` → `failed` with the AI's reason, `proposed` kept; outcome `failed`;
  * - neither → left as it was; outcome `no_response`.
  *
@@ -72,8 +73,9 @@ final class StagedRowRefinement
      * @param  array<int|string, SolarisStagedRecord>  $rows  the chunk's rows, keyed by id
      * @param  array<int, string>  $columns  the response schema's fields; other returned keys are dropped
      * @param  array<int, string>  $required  the fields a ready row must have
+     * @param  array<string, array<string, array<string, mixed>>>|null  $metadata  with field metadata on (spec 61): each returned record's metadata by row id, replacing an updated row's; null leaves it alone
      */
-    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = []): void
+    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = [], ?array $metadata = null): void
     {
         $byId = [];
         foreach ($rows as $row) {
@@ -101,6 +103,10 @@ final class StagedRowRefinement
 
         foreach ($byId as $id => $row) {
             [$outcome, $answer] = $answers[$id] ?? [self::NO_RESPONSE, null];
+
+            if ($outcome === self::UPDATED && $metadata !== null) {
+                $row->metadata = ($metadata[$id] ?? []) ?: null;
+            }
 
             self::applyTo($row, $outcome, $answer, $turn, $sanitizers, $sentAt);
         }

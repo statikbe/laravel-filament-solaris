@@ -70,6 +70,18 @@ abstract class FieldMetadata
     }
 
     /**
+     * Whether a reviewer should look at the field (spec 61): the review's
+     * Needs attention tab lists rows with such a field. Defaults to the
+     * opposite of startsSelected() — evidence Derived, confidence Low.
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    public function needsAttention(array $metadata): bool
+    {
+        return ! $this->startsSelected($metadata);
+    }
+
+    /**
      * The keys, checked: `value` is reserved for the field's own value.
      *
      * @return array<string, Type>

@@ -141,7 +141,7 @@ final class InlineRunner
      * and lifecycle as {@see run()} — counters, problems, collected results,
      * completion, failure manifest, completion message and handlers. No AI call.
      *
-     * @param  iterable<int, array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4?: array<int, File>}>, 1: array<int, FailedRecord>}>  $chunks  per chunk: [rows to write, rows already failed]
+     * @param  iterable<int, array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4?: array<int, File>, 5?: array<string, array<string, mixed>>}>, 1: array<int, FailedRecord>}>  $chunks  per chunk: [rows to write, rows already failed]
      * @param  array<int, class-string>  $completionHandlers
      * @param  array<string, mixed>  $userInput
      * @param  class-string<CompletionMessage>|Closure|null  $completionMessage

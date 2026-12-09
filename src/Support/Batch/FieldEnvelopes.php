@@ -73,19 +73,27 @@ final readonly class FieldEnvelopes
 
     /**
      * A batched response with every record opened: an incomplete record moves
-     * to `failed` under its identifier. The metadata is dropped (a refine turn
-     * stores none yet).
+     * to `failed` under its identifier. Returns the opened response and each
+     * returned record's metadata by identifier (the first record wins).
+     *
+     * @return array{0: BatchResponse, 1: array<string, array<string, array<string, mixed>>>}
      */
-    public function openResponse(BatchResponse $response, string $identifierKey): BatchResponse
+    public function openResponse(BatchResponse $response, string $identifierKey): array
     {
         $records = [];
+        $metadata = [];
         $failed = $response->failed;
 
         foreach ($response->records as $record) {
-            [$values, , $reason] = $this->open($record);
+            [$values, $fieldMetadata, $reason] = $this->open($record);
 
             if ($reason === null) {
                 $records[] = $values;
+                $id = $record[$identifierKey] ?? null;
+
+                if (is_scalar($id) && ! isset($metadata[(string) $id])) {
+                    $metadata[(string) $id] = $fieldMetadata;
+                }
 
                 continue;
             }
@@ -94,6 +102,6 @@ final readonly class FieldEnvelopes
             $failed[] = new FailedRecord(is_scalar($identifier) ? $identifier : null, $reason);
         }
 
-        return new BatchResponse($records, $failed);
+        return [new BatchResponse($records, $failed), $metadata];
     }
 }

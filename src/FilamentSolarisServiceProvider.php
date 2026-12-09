@@ -37,6 +37,7 @@ class FilamentSolarisServiceProvider extends PackageServiceProvider
             ->hasMigration('add_conversation_id_to_solaris_batch_runs_table')
             ->hasMigration('create_solaris_staged_records_table')
             ->hasMigration('add_is_error_to_solaris_batch_problems_table')
+            ->hasMigration('add_metadata_to_solaris_staged_records_table')
             ->hasCommand(PruneBatchRunsCommand::class)
             ->hasRoute('web');
     }

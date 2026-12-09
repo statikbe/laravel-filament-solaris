@@ -1150,9 +1150,13 @@ class AiGenerator
             SolarisPromptLogger::logResponse($response->toArray(), $response->conversationId);
 
             $answer = BatchResponse::fromArray($response->toArray());
-            $answer = $envelopes?->openResponse($answer, BatchPromptBuilder::ROW_KEY) ?? $answer;
+            $metadata = null;
 
-            StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required);
+            if ($envelopes !== null) {
+                [$answer, $metadata] = $envelopes->openResponse($answer, BatchPromptBuilder::ROW_KEY);
+            }
+
+            StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata);
         }
 
         return $run;
@@ -1455,7 +1459,7 @@ class AiGenerator
      *
      * @param  array<int, SolarisStagedRecord>  $chunk
      * @param  array<string, class-string<Model>>  $allowedTypes  source type => model class ({@see allowedSourceTypes()})
-     * @return array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4: array<int, File>}>, 1: array<int, FailedRecord>}
+     * @return array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4: array<int, File>, 5: array<string, array<string, mixed>>}>, 1: array<int, FailedRecord>}
      */
     protected function stagedChunk(array $chunk, array $allowedTypes): array
     {
@@ -1499,7 +1503,7 @@ class AiGenerator
                 continue;
             }
 
-            $rows[] = [$identifier, $input, $staged->proposed ?? [], $staged->position, $files];
+            $rows[] = [$identifier, $input, $staged->proposed ?? [], $staged->position, $files, $staged->metadata ?? []];
         }
 
         return [$rows, $failures];
@@ -2047,6 +2051,20 @@ class AiGenerator
         }
 
         return $tenant;
+    }
+
+    /**
+     * The field metadata a run was staged with (spec 61), from its encrypted
+     * config — for the review's badges and Needs attention tab. Null when it
+     * had none, a closure one (not stored), or the config cannot be read.
+     */
+    public static function stagedFieldMetadata(SolarisBatchRun $run): ?FieldMetadata
+    {
+        try {
+            return self::decryptStagedConfig($run)->run->fieldMetadata;
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return null;
+        }
     }
 
     /**
