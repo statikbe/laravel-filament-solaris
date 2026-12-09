@@ -69,10 +69,10 @@ trait HostsStagedReview
     /** Called after an operation, e.g. to close the overlay after an approve. */
     protected function stagedReviewHandled(string $runId, ReviewOperation $operation, bool $ok): void {}
 
-    #[On(ReviewStagedRun::REQUESTED)]
     /**
      * @param  array<int, mixed>|null  $rows  the row ids of a {@see ReviewOperation::RefineAll} (spec 64), checked against the run by the generator
      */
+    #[On(ReviewStagedRun::REQUESTED)]
     public function handleStagedReviewRequest(string $runId, string $operation, ?string $message = null, ?array $rows = null): void
     {
         $op = ReviewOperation::tryFrom($operation);
