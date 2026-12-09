@@ -145,7 +145,7 @@ class SolarisStagedRecord extends Model
     {
         $column = $query->getQuery()->getGrammar()->wrap($query->qualifyColumn('comments'));
 
-        return match ($query->getConnection()->getDriverName()) {
+        return match ($query->getModel()->getConnection()->getDriverName()) {
             'sqlite' => 'exists (select 1 from json_each('.$column.') where json_extract(json_each.value, \'$.kind\') is null)',
             'pgsql' => 'exists (select 1 from json_array_elements('.$column.'::json) as solaris_entry where solaris_entry->>\'kind\' is null)',
             'mysql', 'mariadb' => 'json_length('.$column.') > coalesce(json_length(json_extract('.$column.', \'$[*].kind\')), 0)',
