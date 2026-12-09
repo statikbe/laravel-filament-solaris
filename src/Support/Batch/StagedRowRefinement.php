@@ -73,7 +73,7 @@ final class StagedRowRefinement
      * @param  array<int|string, SolarisStagedRecord>  $rows  the chunk's rows, keyed by id
      * @param  array<int, string>  $columns  the response schema's fields; other returned keys are dropped
      * @param  array<int, string>  $required  the fields a ready row must have
-     * @param  array<string, array<string, array<string, mixed>>>|null  $metadata  with field metadata on (spec 61): each returned record's metadata by row id, replacing an updated row's; null leaves it alone
+     * @param  array<int|string, array<string, array<string, mixed>>>|null  $metadata  with field metadata on (spec 61): each returned record's metadata by row id, replacing an updated row's; null leaves it alone
      */
     public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = [], ?array $metadata = null): void
     {

@@ -76,7 +76,7 @@ final readonly class FieldEnvelopes
      * to `failed` under its identifier. Returns the opened response and each
      * returned record's metadata by identifier (the first record wins).
      *
-     * @return array{0: BatchResponse, 1: array<string, array<string, array<string, mixed>>>}
+     * @return array{0: BatchResponse, 1: array<int|string, array<string, array<string, mixed>>>}
      */
     public function openResponse(BatchResponse $response, string $identifierKey): array
     {
