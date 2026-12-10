@@ -70,7 +70,7 @@ class SolarisStagedRecord extends Model
     /** Bump the run's updated_at with one query, without loading the run. */
     public function touchRun(): void
     {
-        if (static::isIgnoringTouch(SolarisBatchRun::class) || $this->batch_run_id === null) {
+        if (static::isIgnoringTouch(SolarisBatchRun::class)) {
             return;
         }
 
