@@ -55,8 +55,32 @@ class SolarisStagedRecord extends Model
         'changed_in_turn',
     ];
 
-    /** Every row edit bumps the run's updated_at — staged pruning keys on it. */
-    protected $touches = ['run'];
+    /**
+     * Every row edit bumps the run's updated_at — staged pruning keys on it.
+     * Not `$touches = ['run']`: that loads the run through the relation on
+     * every save, which an app forbidding lazy loading refuses. One update
+     * query instead, skipped inside `Model::withoutTouchingOn([SolarisBatchRun::class])`.
+     */
+    protected static function booted(): void
+    {
+        static::saved(fn (self $row) => $row->touchRun());
+        static::deleted(fn (self $row) => $row->touchRun());
+    }
+
+    /** Bump the run's updated_at with one query, without loading the run. */
+    public function touchRun(): void
+    {
+        if (static::isIgnoringTouch(SolarisBatchRun::class) || $this->batch_run_id === null) {
+            return;
+        }
+
+        $run = new SolarisBatchRun;
+
+        SolarisBatchRun::query()
+            ->whereKey($this->batch_run_id)
+            ->toBase()
+            ->update([$run->getUpdatedAtColumn() => $run->freshTimestampString()]);
+    }
 
     protected $attributes = [
         'status' => 'ready',
@@ -222,7 +246,7 @@ class SolarisStagedRecord extends Model
         }
 
         $this->syncOriginal();
-        $this->touchOwners();
+        $this->touchRun();
 
         return true;
     }

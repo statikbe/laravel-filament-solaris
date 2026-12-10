@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
@@ -152,6 +153,39 @@ it('bumps the run updated_at on every row edit', function (string $edit) {
 
     expect($run->fresh()->updated_at->gt(now()->subMinute()))->toBeTrue();
 })->with(['addDraftComment', 'clearDraftComment', 'include', 'update']);
+
+it('bumps the run without loading it, so an app that forbids lazy loading can save rows', function () {
+    $this->travelTo(now()->subDays(10));
+    $run = stagedRun();
+    stageRow($run);
+    stageRow($run);
+    $this->travelBack();
+
+    Model::preventLazyLoading();
+
+    try {
+        // Rows loaded together, as refine loads them: Laravel forbids lazy loading on those.
+        $fresh = SolarisStagedRecord::query()->where('batch_run_id', $run->id)->get()->first();
+        $fresh->addDraftComment('more');
+        $fresh->update(['proposed' => ['name' => 'refined']]);
+    } finally {
+        Model::preventLazyLoading(false);
+    }
+
+    expect($fresh->relationLoaded('run'))->toBeFalse()
+        ->and($run->fresh()->updated_at->gt(now()->subMinute()))->toBeTrue();
+});
+
+it('does not bump the run inside withoutTouchingOn', function () {
+    $this->travelTo(now()->subDays(10));
+    $run = stagedRun();
+    $row = stageRow($run);
+    $this->travelBack();
+
+    Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $row->update(['proposed' => ['name' => 'quiet']]));
+
+    expect($run->fresh()->updated_at->lt(now()->subDays(9)))->toBeTrue();
+});
 
 it('bumps the run updated_at on exclude', function () {
     $this->travelTo(now()->subDays(10));
