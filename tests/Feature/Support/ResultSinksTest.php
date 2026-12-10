@@ -90,7 +90,7 @@ it('persists results with morph subject columns and encoded values', function ()
         ResultValue::fromReturn(3, null, null),
     ]));
 
-    $rows = SolarisBatchResult::query()->where('batch_run_id', $run->id)->orderBy('index')->get();
+    $rows = SolarisBatchResult::query()->with('subject')->where('batch_run_id', $run->id)->orderBy('index')->get();
 
     expect($rows)->toHaveCount(4)
         ->and($rows[0]->key)->toBe('cat')
@@ -161,7 +161,7 @@ it('stores falsy values as json, not null', function () {
         ResultValue::fromReturn(3, null, []),
     ]));
 
-    $rows = SolarisBatchResult::query()->orderBy('index')->get();
+    $rows = SolarisBatchResult::query()->with('subject')->orderBy('index')->get();
 
     expect($rows->map(fn (SolarisBatchResult $row) => $row->getRawOriginal('value'))->all())->toBe(['false', '0', '""', '[]'])
         ->and($rows->pluck('value')->all())->toBe([false, 0, '', []]);

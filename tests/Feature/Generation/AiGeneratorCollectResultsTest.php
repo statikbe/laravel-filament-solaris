@@ -110,7 +110,7 @@ function handlerCollector(Handle $handle, int $rows = 3, int $perCall = 2): AiGe
 /** @return array<int, SolarisBatchResult> */
 function storedResults(): array
 {
-    return SolarisBatchResult::query()->orderBy('index')->get()->all();
+    return SolarisBatchResult::query()->with('subject')->orderBy('index')->get()->all();
 }
 
 // ── Write destinations ───────────────────────────────────────────

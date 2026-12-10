@@ -302,7 +302,7 @@ it('collects results keyed on the staged positions', function () {
 
     $summary = $generator->commit($run);
 
-    $stored = SolarisBatchResult::query()->orderBy('index')->get();
+    $stored = SolarisBatchResult::query()->with('subject')->orderBy('index')->get();
     expect($stored->pluck('index')->all())->toBe([1, 2])
         ->and($stored->pluck('key')->all())->toBe([$run->id.':1', $run->id.':2'])
         ->and($stored[0]->subject->name)->toBe('B')

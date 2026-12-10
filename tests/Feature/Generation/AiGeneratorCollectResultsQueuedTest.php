@@ -93,7 +93,7 @@ function queuedSummary(): BatchSummary
 /** @return array<int, SolarisBatchResult> */
 function queuedStoredResults(): array
 {
-    return SolarisBatchResult::query()->orderBy('index')->get()->all();
+    return SolarisBatchResult::query()->with('subject')->orderBy('index')->get()->all();
 }
 
 // ── Collecting on the worker ─────────────────────────────────────

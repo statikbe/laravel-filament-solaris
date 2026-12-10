@@ -12,6 +12,7 @@ use Filament\Schemas\SchemasServiceProvider;
 use Filament\Support\SupportServiceProvider;
 use Filament\Tables\TablesServiceProvider;
 use Filament\Widgets\WidgetsServiceProvider;
+use Illuminate\Database\Eloquent\Model;
 use Laravel\Ai\AiServiceProvider;
 use Livewire\LivewireServiceProvider;
 use Livewire\Mechanisms\DataStore;
@@ -25,6 +26,10 @@ class TestCase extends Orchestra
     protected function setUp(): void
     {
         parent::setUp();
+
+        // As strict as apps that call Model::preventLazyLoading() (e.g. the tester app): a lazy
+        // load in package code fails the test instead of only failing in those apps.
+        Model::preventLazyLoading();
 
         // Filament's bind(DataStore::class, DataStoreOverride::class) breaks
         // Livewire's singleton registration. Re-register as a singleton so
