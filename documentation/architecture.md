@@ -2,6 +2,36 @@
 
 [← Back to README](../README.md)
 
+## Overview
+
+`AiFormAction` is a Filament `Action` that reads values from source fields, sends them to an AI provider via `laravel/ai`, and writes structured responses back into target fields. The package auto-detects target component types (Select, TextInput, Toggle, etc.) and handles bidirectional data transformation — converting form state to prompt context and AI responses back to valid form state.
+
+```mermaid
+flowchart LR
+      A([Source Fields]) -->|read form values| B[AiFormAction]
+      G([UserInput]) -->|extra modal form| B
+      P([Prompt]) -->|extra prompt| B
+      N([Config]) -->|provider, model, options| B
+      T([Attachments]) -->|extra files| B
+
+      B -->|compose prompt| C[PromptBuilder]
+      C -->|structured request| D[SolarisAgent]
+      D -->|prompt + JSON schema| AI([AI Provider])
+      AI -->|JSON response| E[ComponentFactory]
+      E -->|transform & write| F([Target Fields])
+
+      E -.->|withPreview| R[Preview]
+      R -->|accept| F
+      subgraph Conversational refinement
+          R -->|chat| O[Conversation]
+          CT([Attachments]) -->|extra files| O
+          CP([Prompt]) -->|extra prompt| O
+          O -->|refine| AI
+      end
+```
+
+The sections below show the execution pipeline and the class hierarchy in detail.
+
 ## Execution Pipeline
 
 ```mermaid
