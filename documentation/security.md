@@ -35,30 +35,38 @@ If you have a free-text field whose value will be rendered as HTML elsewhere, pr
 
 ## Sanitization hook
 
-Each `AiFormAction` accepts an optional sanitizer that runs on every AI value before it's written to form state:
+Each `AiFormAction` accepts an optional sanitizer that runs on every AI string value before it's written to form state. It takes a `Sanitizer` instance, a `Closure(string): string`, or an array of them (run in order as a pipeline). Only string values reach a sanitizer; arrays, numbers and booleans pass through untouched.
+
+Solaris ships `StripTagsSanitizer`, `TrimSanitizer` and `HtmlPurifierSanitizer` in `Statikbe\FilamentSolaris\Sanitizers` (the last one uses [`mews/purifier`](https://github.com/mewebstudio/Purifier), an optional dependency you install yourself, or a `purify` closure you pass to its constructor):
 
 ```php
-use Mews\Purifier\Facades\Purifier;  // any HTML purifier of your choice
+use Statikbe\FilamentSolaris\Sanitizers\HtmlPurifierSanitizer;
+use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
+use Statikbe\FilamentSolaris\Sanitizers\TrimSanitizer;
 
 AiFormAction::make('summarize')
     ->targetFields(['summary', 'body_html'])
     ->prompt('…')
-    ->sanitize(fn (mixed $value) => is_string($value) ? Purifier::clean($value) : $value);
+    ->sanitize(new HtmlPurifierSanitizer);
 ```
 
-For different sanitization per field, use `sanitizeField()` to override per-action:
+For different sanitization per field, use `sanitizeField()` to override the per-action sanitizer for that field:
 
 ```php
+use Mews\Purifier\Facades\Purifier;
+
 AiFormAction::make('fill')
     ->targetFields(['plain_summary', 'rich_body'])
     ->prompt('…')
-    ->sanitizeField('plain_summary', fn (mixed $value) => is_string($value) ? strip_tags($value) : $value)
-    ->sanitizeField('rich_body', fn (mixed $value) => is_string($value) ? Purifier::clean($value) : $value);
+    ->sanitizeField('plain_summary', [new TrimSanitizer, new StripTagsSanitizer])
+    ->sanitizeField('rich_body', fn (string $value): string => Purifier::clean($value));
 ```
 
 Sanitizers run **after** the factory's `toFormValue()` but **before** the value is written. If a sanitizer throws, the value routes to "failed fields" (same as a `toFormValue()` failure) and the exception is `report()`'d so your exception tracker picks it up.
 
-Solaris does not ship a default sanitizer because the right policy is application-specific. The hook is here so you can plug in HTML Purifier, DOMPurify-server, `strip_tags`, your CSP rules, or whatever your security review demands.
+The same `->sanitize()` / `->sanitizeField()` setters exist on `AiGenerateAction` and the headless [`AiGenerator`](ai-generator.md#schemas-from-a-model-and-sanitizers), where they clean every generated record before it is written (`Create` / `Update`), handed to a handler, staged for review, or saved from a hand edit in the review. A closure sanitizer cannot travel to a queue worker: queued runs need `Sanitizer` classes (or a [`reviewUsing()` configurator](ai-generator.md#configurators-reviewusing) that restores the closure).
+
+No sanitizer is applied by default, because the right policy is application-specific. The hook is here so you can plug in HTML Purifier, `strip_tags`, your CSP rules, or whatever your security review demands.
 
 ## Source-field steering
 

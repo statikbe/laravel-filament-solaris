@@ -7,9 +7,10 @@
 ## Basic Usage
 
 ```php
+use Filament\Schemas\Components\Actions;
 use Statikbe\FilamentSolaris\Actions\ImageGenerationAction;
 
-Forms\Components\Actions::make([
+Actions::make([
     ImageGenerationAction::make('generate-poster')
         ->prompt('Generate a movie poster based on the story')
         ->sourceFields(['title', 'description'])
@@ -55,7 +56,7 @@ ImageGenerationAction::make('generate')
 
 **Resolution chain** (highest wins):
 1. Action-level `->provider()`
-2. Config `default_image_provider` / `default_image_model`
+2. Config `image_generation.default_provider` / `image_generation.default_model` (or the plugin's `->defaultImageProvider()` / `->defaultImageModel()`)
 3. laravel/ai default (`config('ai.default_for_images')`)
 
 Supported image providers in laravel/ai: **OpenAI**, **Gemini**, **xAI (Grok)**.

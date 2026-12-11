@@ -83,7 +83,7 @@ DictationFieldAction::make('voice')
     ->timeout(120)                                          // AI processing timeout
 ```
 
-Package-wide defaults can be set in the config (`default_transcription_provider`, `default_transcription_model`, `default_transcription_timeout`). See [Configuration](configuration.md).
+Package-wide defaults can be set in the config (`transcription.default_provider`, `transcription.default_model`, `transcription.default_timeout`) or per panel on the plugin (`->defaultTranscriptionProvider()`, `->defaultTranscriptionModel()`, `->defaultTranscriptionTimeout()`). See [Configuration](configuration.md#transcription-defaults).
 
 ### Testing
 

@@ -87,7 +87,9 @@ The refine loop re-runs the AI with the new message appended to the conversation
 
 ### Review before writing (`AiGenerateAction`)
 
-`->withPreview()` on `AiGenerateAction` is a different flow: the rows are staged in the database rather than held on the Livewire component, because a review can span many rows and several refine turns. The action stages the run inline (`AiGenerator::stageInline()`: the normal records loop with a `StagingWriter` in place of the destination), then mounts a nested overlay action that renders the `ReviewStagedRun` Livewire component. Row edits (comments, exclusions) go straight to `solaris_staged_records`. Refine, approve and discard go back to the action, which rebuilds the generator from its own config and the run's stored user input on every request; nothing but the run id and a signed token travels between requests.
+`->withPreview()` on `AiGenerateAction` is a different flow: the rows are staged in the database rather than held on the Livewire component, because a review can span many rows and several refine turns. The action stages the run inline (`AiGenerator::stageInline()`: the normal records loop with a `StagingWriter` in place of the destination), then mounts a nested overlay action that renders the `ReviewStagedRun` Livewire component. Row edits (comments, exclusions) go straight to `solaris_staged_records`. Row edits by hand are validated and saved by the component too. Refine, approve and discard go back to the action, which rebuilds the generator from its own config and the run's stored user input on every request; nothing but the run id and a signed token travels between requests.
+
+With `->queued()` the action calls `stageQueued()` instead: the rows are staged on the queue, the user gets a "ready for review" notification, and the review happens on the plugin's review page (which rebuilds the generator from the run with `AiGenerator::fromStagedRun()`); an approve there is written on the queue by `CommitStagedChunkJob`s.
 
 ```mermaid
 sequenceDiagram
@@ -106,8 +108,8 @@ sequenceDiagram
         User->>Review: comment / exclude / include rows
         Review->>DB: draft comments, statuses
         User->>Review: Submit review
-        Review->>Action: solaris-review-requested (refine)
-        Action->>Gen: refine(run, message) — commented rows, run's conversation
+        Review->>Action: solaris-review-requested (refine / refine_all)
+        Action->>Gen: refine(run, message) / refineAll(run, rowIds, message) — run's conversation
         Gen->>DB: refined values, comment history
         Action->>Review: solaris-review-updated
     end
@@ -128,7 +130,8 @@ See [AiGenerateAction › Review before writing](ai-generate-action.md#review-be
 ## The Generation Engine
 
 `AiGenerator` is the headless core: a fluent builder with two terminals (plus the staged-run
-calls `stageInline()` / `refine()` / `commit()` / `discard()` used by the review). Everything below
+calls `stageInline()` / `stageQueued()` / `refine()` / `refineAll()` / `commit()` / `discard()`
+used by the review). Everything below
 it is Filament-free and runs identically from a controller, a listener, an artisan command
 or a queue worker.
 
@@ -140,12 +143,15 @@ classDiagram
         +prompt(string|View|Closure)
         +schema(Closure) / forModel(class)
         +inputRows(Rows)
-        +resultsTo(Create|Update)
+        +resultsTo(Create|Update|Handle)
         +sanitize() / sanitizeField()
+        +fieldMetadata() / reviewUsing(configurator)
         +runInline(Inline) GenerationResult|BatchSummary
         +runQueued(Queued) SolarisBatchRun
-        +stageInline(Inline) SolarisBatchRun
-        +refine(run, message, Inline) / commit(run, Inline) / discard(run)
+        +stageInline(Inline) / stageQueued(Queued) SolarisBatchRun
+        +refine(run, message, Inline) / refineAll(run, rowIds, message, Inline)
+        +commit(run, Inline) BatchSummary|SolarisBatchRun
+        +discard(run)
     }
 
     class Rows {
@@ -155,7 +161,7 @@ classDiagram
         +userInput(array)
     }
     class SourceRows {
-        +perCall(n)
+        +perCall(n) / onePerCall()
         +context(columns)
     }
     class GeneratedRows
@@ -165,12 +171,19 @@ classDiagram
     class Update {
         +records()
     }
+    class Handle {
+        +using(handler) / bulk(handler)
+        +tries() / backoff() / retryWhen()
+    }
     class Inline {
         +track()
+        +retries(times, backoff)
         +onCompletion(handlers)
         +failureReport(bool)
     }
     class Queued {
+        +queue() / connection() / throttle()
+        +retries(times, backoff)
         +onCompletion(handlers)
         +failureReport(bool)
     }
@@ -193,9 +206,13 @@ classDiagram
     class RecordWriter {
         create | update
     }
+    class StagingWriter {
+        stage for review
+    }
     class RecordsSchemaBuilder
     class BatchPromptBuilder
     class SanitizerExecutor
+    class AiCaller
     class SolarisAgent
     class BatchSink {
         <<interface>>
@@ -214,11 +231,13 @@ classDiagram
     AiGenerator o-- Rows : inputRows
     AiGenerator o-- Create : resultsTo
     AiGenerator o-- Update : resultsTo
+    AiGenerator o-- Handle : resultsTo
     AiGenerator ..> Inline : runInline options
     AiGenerator ..> Queued : runQueued options
     AiGenerator ..> InlineRunner : runInline
     AiGenerator ..> QueuedRunner : runQueued
-    AiGenerator ..> SolarisAgent : the AI call
+    AiGenerator ..> AiCaller : the AI call
+    AiCaller ..> SolarisAgent
     AiGenerator ..> RecordsSchemaBuilder : schema from model
     AiGenerator ..> BatchPromptBuilder : chunk prompt
     AiGenerator ..> SolarisBatchRun : creates + tracks
@@ -231,6 +250,7 @@ classDiagram
     BatchProcessor ..> RowTerminal : persist row
     RowTerminal <|.. RecordWriter
     RowTerminal <|.. HandlerTerminal
+    RowTerminal <|.. StagingWriter
     BatchProcessor ..> BatchSink : record outcome
     RecordWriter ..> SanitizerExecutor : before write
     BatchSink <|.. DatabaseBatchSink
@@ -260,12 +280,14 @@ flowchart LR
 
     subgraph CORE ["shared core"]
         BP[BatchProcessor] --> RW["RecordWriter<br/>+ Sanitizers"]
+        BP --> HT["HandlerTerminal<br/>Handle::using | bulk"]
     end
 
     IR -- "in-request" --> BP
     PCJ -- "on the worker" --> BP
 
     RW --> EL["Eloquent<br/>create | update"]
+    HT --> YC["your handler"]
 
     QR -. "batch finally" .-> FR[FinalizeRun]
     FR --> EV[SolarisBatchCompleted] --> CH[completion handlers]
@@ -332,6 +354,12 @@ classDiagram
     class HasGenerationOptions {
         <<trait>>
     }
+    class HasFieldMetadata {
+        <<trait>>
+    }
+    class HasImageGenerationPipeline {
+        <<trait>>
+    }
     class HandlesDictation {
         <<trait>>
     }
@@ -351,14 +379,18 @@ classDiagram
     AiFormAction ..> HasPromptPipeline
     AiFormAction ..> HasFormPipeline
     AiFormAction ..> HasSourceFields
+    AiFormAction ..> HasFieldMetadata
     DictationFieldAction ..> HasPromptPipeline
+    DictationFieldAction ..> HasFormPipeline
     DictationFieldAction ..> HandlesDictation
     DictationToolbarAction ..> HandlesDictation
     ImageGenerationAction ..> HasFormPipeline
     ImageGenerationAction ..> HasSourceFields
+    ImageGenerationAction ..> HasImageGenerationPipeline
     AiGenerateAction ..> HasQueuedExecution
     AiGenerateAction ..> HasUserInput
     AiGenerateAction ..> HasGenerationOptions
+    AiGenerateAction ..> HasFieldMetadata
     AiGenerateAction ..> AiGenerator : delegates the whole engine
     HasPromptPipeline ..> HasGenerationOptions
     HasPromptPipeline ..> AiGenerator : first call
@@ -367,7 +399,7 @@ classDiagram
 Both actions now make their AI call through `AiGenerator`: `AiGenerateAction` hands it the
 entire engine, while `HasPromptPipeline` (used by `AiFormAction` and `DictationFieldAction`)
 sends only the first call through it and keeps the rest Filament-side. Form write-back and
-the preview stay in the action, and `refine()` still builds its own agent until spec 39.
+the preview stay in the action, and `AiFormAction::refine()` still builds its own agent.
 
 ## Component Hierarchy
 

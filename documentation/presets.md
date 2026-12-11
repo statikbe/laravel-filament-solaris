@@ -11,7 +11,7 @@ Generates a summary of the source content.
 ```php
 SummaryPreset::make()
     ->maxWords(200)        // default: 200
-    ->tone('professional') // default: config('filament-solaris.default_tone')
+    ->tone('professional') // a Tone enum or string; default: config('filament-solaris.default_tone')
     ->language('fr')       // overrides the action locale; a code ('fr') resolves to its name ('French')
 ```
 
@@ -36,7 +36,7 @@ TranslationPreset::make()
     ->glossary('API = API (never translate), Laravel = Laravel')
 ```
 
-The `TranslationPreset` defines a `defaultUserInput()` that renders a language selector populated from `supported_locales`. Use `->withDefaultUserInput()` on the action to enable it.
+The `TranslationPreset` defines a `defaultUserInput()` that renders a language selector populated from the supported locales (`locale.supported`, falling back to `app.supported_locales`; see [Configuration › Locale](configuration.md#locale)). Use `->withDefaultUserInput()` on the action to enable it.
 
 ## GenerationPreset
 
@@ -51,6 +51,19 @@ GenerationPreset::make()
 ```
 
 Defines a `defaultUserInput()` with a "What would you like to generate?" textarea.
+
+## Provider and generation options
+
+Every preset accepts its own provider and generation options, which an action's own setters override:
+
+```php
+SummaryPreset::make()
+    ->provider('openai', 'gpt-4o-mini')
+    ->temperature(0.3)
+    ->maxTokens(500)
+```
+
+`->maxSteps()` and `->topP()` are available too. Presets can also get a provider from config (`preset_providers`, see [Configuration › Per-Preset Provider Overrides](configuration.md#per-preset-provider-overrides)).
 
 ## Custom Presets
 

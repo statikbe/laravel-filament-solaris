@@ -2,11 +2,11 @@
 
 [← Back to README](../README.md)
 
-Factories are the bridge between Filament components and AI. Each factory implements three methods:
+Factories are the bridge between Filament components and AI. Each factory implements these methods (the abstract base class defaults `toFormValueFromFile()`, `toPreviewDisplay()` and `afterStateHydration()`, so a custom factory normally implements only `responseSchema()`, `toFormValue()` and `toPromptContext()`):
 
 | Method | Purpose |
 |---|---|
-| `responseSchema(JsonSchema $schema): Type` | Returns the JSON schema fragment for this field, constraining the AI's output format |
+| `responseSchema(JsonSchemaTypeFactory $schema): Type` | Returns the JSON schema fragment for this field, constraining the AI's output format |
 | `toFormValue(mixed $aiValue): mixed` | Transforms the AI's raw JSON response into valid Filament form state |
 | `toFormValueFromFile(string $content, string $mimeType, ?string $disk = null, ?string $directory = null, ?string $visibility = null): mixed` | Transforms generated file content (e.g. from `ImageGenerationAction`) into valid form state. The storage arguments carry the action's resolved `->disk()` / `->directory()` / `->visibility()` |
 | `toPromptContext(mixed $formValue): mixed` | Transforms the current form state into a human-readable string for the prompt |
@@ -28,7 +28,7 @@ Factories are the bridge between Filament components and AI. Each factory implem
 | `Checkbox` | `BooleanFactory` | `boolean` | Same as Toggle |
 | `TagsInput` | `TagsFactory` | `array` of `string` | Includes suggestions in schema, handles comma-separated strings |
 | `FileUpload` | `FileUploadFactory` | — | Supports `toFormValueFromFile()` for image generation output |
-| `SpatieMediaLibraryFileUpload` | `FileUploadFactory` | — | Same as FileUpload — creates Livewire temp upload, Spatie handles Media record on save |
+| `SpatieMediaLibraryFileUpload` | `SpatieMediaLibraryFileUploadFactory` | — | Extends `FileUploadFactory` — creates a Livewire temp upload, Spatie handles the Media record on save. Registered automatically when the Filament Spatie plugin and `spatie/laravel-medialibrary` are installed; can also feed attachments |
 
 ## Custom Factories
 

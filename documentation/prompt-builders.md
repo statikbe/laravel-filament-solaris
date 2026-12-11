@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-The `PromptBuilder` interface has one method:
+The `PromptBuilder` interface (`Statikbe\FilamentSolaris\Contracts\PromptBuilder`) has two methods, `build()` and `defaultUserInput(): ?UserInput`:
 
 ```php
 public function build(
@@ -34,7 +34,10 @@ Used when you call `->prompt(view('...'))`. The provided Blade view is rendered 
 Implement `PromptBuilder` directly for full control:
 
 ```php
+use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Model;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
+use Statikbe\FilamentSolaris\Support\UserInput;
 
 class MyPromptBuilder implements PromptBuilder
 {
