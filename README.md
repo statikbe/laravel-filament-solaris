@@ -7,20 +7,22 @@
 [![GitHub Code Style Action Status](https://img.shields.io/github/actions/workflow/status/statikbe/laravel-filament-solaris/fix-php-code-style-issues.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/statikbe/laravel-filament-solaris/actions?query=workflow%3A"Fix+PHP+code+style+issues"+branch%3Amain)
 [![Total Downloads](https://img.shields.io/packagist/dt/statikbe/laravel-filament-solaris.svg?style=flat-square)](https://packagist.org/packages/statikbe/laravel-filament-solaris)
 
-AI actions for Filament v5 — drop a button on any form to summarize, classify, translate, generate, transcribe, or create images, with the result written straight back into your fields. Powered by [laravel/ai](https://github.com/laravel/ai).
+AI actions for Filament v5 — drop a button on any form to summarize, classify, translate, generate, transcribe, or create images, with the result written straight back into your fields. Generate, import and enrich records in batches (inline or on the queue, with a review before anything is written), from a table action or headless from your own code. Powered by [laravel/ai](https://github.com/laravel/ai).
 
 > “There are no answers, only choices.” ― Stanisław Lem, Solaris
 
 ## What you get
 
 - **`AiFormAction`** — read source fields, send them to an AI provider, write a structured response back into one or more target fields. Filament component types are auto-detected (Select, Toggle, RichEditor, …) and the AI is constrained to a matching JSON schema, so a `Select` only ever gets a valid option.
-- **`AiGenerateAction`** — generate structured data against a schema you control (custom or model-derived) and handle it yourself (seed records, build a taxonomy, gather info) — no form required.
+- **`AiGenerateAction`** — generate structured data against a schema you control (custom or model-derived) and write it to records (seed, import, enrich selected rows) or hand it to your own code — no form required. Rows are batched per AI call, can run on the queue with progress, retries, completion notifications and a downloadable failure report.
+- **`AiGenerator`** — the same engine, headless: call it from a controller, command, listener or job (single calls, record loops inline or queued, review and approve).
+- **Review before writing** — [stage generated rows](documentation/ai-generate-action.md#review-before-writing) in a review table or on a review page: comment, let the AI revise, edit by hand, exclude, then approve or discard.
 - **`ImageGenerationAction`** — generate (or edit/reskin) images and store them straight into a `FileUpload` / Spatie media field.
 - **`DictationFieldAction`** — record audio, transcribe it, and drop the text into a field — optionally piped through the AI pipeline first. A **`RichEditor` toolbar button** variant inserts the transcript at the cursor.
 - **Presets** for the common jobs (summary, classification, translation, generation) and a prompt API (inline string, Blade view, or custom builder) for everything else.
 - **Extra input modal and attachments** to add extra user input to the prompt.
-- **Preview & conversational refinement** — let users review and chat-refine the result before it touches the form, or [review generated rows](documentation/ai-generate-action.md#review-before-writing) (comment, let the AI revise, approve) before an `AiGenerateAction` writes them.
-- **Production-minded** — per-action/preset/panel provider config, usage-tracking events, rate-limit handling, a security model for AI output, and full test fakes.
+- **Preview & conversational refinement** — let users review and chat-refine the result before it touches the form, pick which fields to write, and see per-field metadata (evidence, confidence) beside each value.
+- **Production-minded** — per-action/preset/panel provider config, usage-tracking events, retries and rate-limit handling, sanitizers and a security model for AI output, and test fakes on top of laravel/ai's own.
 
 ## Table of Contents
 
@@ -68,9 +70,9 @@ For the full execution-pipeline and class-hierarchy diagrams, see [Architecture]
 ## Requirements
 
 - PHP `^8.3`
+- Laravel 12 (`^12.41`) or 13
 - Filament `^5.0`
-- [`laravel/ai`](https://github.com/laravel/ai) `^1.4` (configure at least one provider there first)
-- Laravel `^12.0 || ^13.0`
+- [`laravel/ai`](https://github.com/laravel/ai) `^1.4.2` (configure at least one provider there first)
 
 ## Installation
 
@@ -95,7 +97,7 @@ php artisan vendor:publish --tag="filament-solaris-translations"
 
 Solaris ships Blade views (preview modal, conversational refinement modal, dictation modal, loading state, etc.) that use Tailwind utility classes. Without telling Tailwind to scan the package's views, those classes are purged and the modals render unstyled.
 
-Add a `@source` directive to your [Filament theme CSS](https://filamentphp.com/docs/4.x/styling/overview):
+Add a `@source` directive to your [Filament theme CSS](https://filamentphp.com/docs/5.x/styling/overview):
 
 ```css
 /* e.g. in resources/css/filament/admin/theme.css */
@@ -109,9 +111,10 @@ Then rebuild your Filament theme (`npm run build` or `php artisan filament:asset
 The smallest useful `AiFormAction` reads one field, asks the AI to rewrite it, and writes the result straight back into the *same* field — a one-click "improve writing" button, no preset, no second field:
 
 ```php
+use Filament\Schemas\Components\Actions;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 
-Forms\Components\Actions::make([
+Actions::make([
     AiFormAction::make('improve-writing')
         ->sourceFields(['description'])
         ->targetField('description')
@@ -201,6 +204,7 @@ See [Closure Support](documentation/ai-form-action.md#closure-support) for the f
 Open a modal before the AI runs and feed the answer into the prompt:
 
 ```php
+use Statikbe\FilamentSolaris\Prompts\Presets\GenerationPreset;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 AiFormAction::make('generate')
@@ -286,10 +290,10 @@ AiGenerateAction::make('seed-categories')
     ->prompt('Generate realistic blog categories.')
     ->forModel(Category::class)
     ->count(20)
-    ->handleUsing(fn (array $records) => Category::query()->insert($records));
+    ->createRecords();
 ```
 
-Or define the shape yourself with `->outputSchema()` and do anything in the handler. See [AiGenerateAction](documentation/ai-generate-action.md).
+Or hand the rows to your own code with `->handleUsing()`, or define the shape yourself with `->outputSchema()`. See [AiGenerateAction](documentation/ai-generate-action.md).
 
 ### Enrich existing records
 
@@ -304,7 +308,26 @@ AiGenerateAction::make('enrich-articles')
     ->updateRecords();
 ```
 
-Per-record AI calls, partial-failure handling, single summary notification. See [AiGenerateAction](documentation/ai-generate-action.md).
+Rows are batched per AI call (`->batchSize()`, default 10), a failed row never fails the run, and one summary notification follows. Add `->queued()` for large runs, or `->withPreview()` to [review the rows before they are written](documentation/ai-generate-action.md#review-before-writing). See [AiGenerateAction](documentation/ai-generate-action.md).
+
+### Generate headless, outside Filament
+
+```php
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Queued;
+use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\Update;
+
+AiGenerator::make()
+    ->prompt('Write a concise SEO meta description: 150-160 chars.')
+    ->forModel(Article::class)
+    ->only(['meta_description'])
+    ->inputRows(Rows::from(Article::query()->whereNull('meta_description'))->context(['title', 'body']))
+    ->resultsTo(Update::records())
+    ->runQueued(Queued::make());
+```
+
+Single calls return a `GenerationResult`; inline runs, handlers, retries and the headless review API are covered in [AiGenerator](documentation/ai-generator.md).
 
 ### Preview before applying
 
@@ -365,6 +388,8 @@ A complete resource form combining several actions:
 
 ```php
 use Filament\Forms;
+use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Schema;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Actions\ImageGenerationAction;
@@ -374,9 +399,9 @@ use Statikbe\FilamentSolaris\Prompts\Presets\GenerationPreset;
 use Statikbe\FilamentSolaris\Prompts\Presets\SummaryPreset;
 use Statikbe\FilamentSolaris\Prompts\Presets\TranslationPreset;
 
-public function form(Form $form): Form
+public static function form(Schema $schema): Schema
 {
-    return $form->schema([
+    return $schema->components([
         Forms\Components\TextInput::make('title')->required(),
 
         Forms\Components\RichEditor::make('body')->required(),
@@ -394,7 +419,7 @@ public function form(Form $form): Form
 
         Forms\Components\TagsInput::make('tags'),
 
-        Forms\Components\Actions::make([
+        Actions::make([
             AiFormAction::make('summarize')
                 ->sourceFields(['title', 'body'])
                 ->targetField('summary')
@@ -453,8 +478,8 @@ Read the full threat model and field-by-field guidance in [Security Consideratio
 | Topic | What's inside |
 |---|---|
 | [AiFormAction API](documentation/ai-form-action.md) | Source/target fields, prompts, user input, locale, provider, timeout, tools, generation options, attachments, preview, conversational refinement |
-| [AiGenerateAction](documentation/ai-generate-action.md) | Custom/model-derived schema, custom handler, seeding |
-| [AiGenerator](documentation/ai-generator.md) | Headless generation outside an action; reusable generator subclasses |
+| [AiGenerateAction](documentation/ai-generate-action.md) | Custom/model-derived schema, seeding, import and enrichment, handlers, queued runs, review before writing |
+| [AiGenerator](documentation/ai-generator.md) | Headless generation from your own code: single calls, record loops inline or queued, handlers, retries, headless review, reusable generator subclasses |
 | [Component Factories](documentation/factories.md) | Supported components, custom factories, option matching & fuzzy tuning |
 | [Presets Reference](documentation/presets.md) | Summary / Classification / Translation / Generation + custom presets |
 | [Prompt Builders](documentation/prompt-builders.md) | Inline, view, and custom prompt builders |
@@ -462,23 +487,23 @@ Read the full threat model and field-by-field guidance in [Security Consideratio
 | [Dictation](documentation/dictation.md) | Field action (transcription, AI chaining, providers) + RichEditor toolbar button (cursor insert) |
 | [Usage Tracking](documentation/usage-tracking.md) | Events, metering, rate-limit handling & retry |
 | [Security Considerations](documentation/security.md) | Threat model, render-layer guidance, sanitization hook |
-| [Configuration](documentation/configuration.md) | All config keys + per-panel plugin |
+| [Configuration](documentation/configuration.md) | All config keys, migrations, review pages + per-panel plugin |
 | [Architecture](documentation/architecture.md) | Execution pipeline & class-hierarchy diagrams |
 | [Testing](documentation/testing.md) | Per-action fakes, `AiGenerator::fake()` and assertions |
 
 ## Versioning
 
-Solaris ships as `0.x` while [`laravel/ai`](https://github.com/laravel/ai) is pre-1.0. The upstream SDK is itself `0.x` and doesn't promise SemVer guarantees, so every `laravel/ai` minor bump (`0.6` → `0.7`) is expected to require a Solaris release. Solaris will tag `1.0.0` once `laravel/ai` reaches `1.0` and its public surface settles.
+Solaris ships as `0.x` while its own public API settles; it will tag `1.0.0` once it does.
 
 While on `0.x`:
 
-- **Minor** (`0.1` → `0.2`) — breaking changes are possible.
-- **Patch** (`0.1.0` → `0.1.1`) — bugfixes, backwards-compatible additions.
+- **Minor** (`0.4` → `0.5`) — breaking changes are possible. See [UPGRADING](UPGRADING.md) and the [CHANGELOG](CHANGELOG.md).
+- **Patch** (`0.5.0` → `0.5.1`) — bugfixes, backwards-compatible additions.
 
 Pin a minor in your `composer.json` if you want to avoid surprises:
 
 ```json
-"statikbe/laravel-filament-solaris": "~0.1.0"
+"statikbe/laravel-filament-solaris": "~0.5.0"
 ```
 
 ## Changelog
