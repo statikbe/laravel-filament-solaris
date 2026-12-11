@@ -6,9 +6,9 @@ Publish the config file:
 php artisan vendor:publish --tag="filament-solaris-config"
 ```
 
-This creates `config/filament-solaris.php` with all available options. The file is organised into semantic groups: `icons`, `locale`, `prompt_logging`, `ai`, `transcription`, `image_generation`, `option_matching`, plus standalone top-level keys (`factories`, `max_options`, `default_tone`, `preset_providers`).
+This creates `config/filament-solaris.php` with all available options. The file is organised into semantic groups: `icons`, `locale`, `prompt_logging`, `failure_logging`, `batch_tracking`, `ai`, `transcription`, `image_generation`, `option_matching`, plus standalone top-level keys (`factories`, `max_options`, `default_tone`, `preset_providers`).
 
-For per-panel overrides see [Per-Panel Configuration](#per-panel-configuration-plugin) — every key documented below has a matching plugin setter.
+For per-panel overrides see [Per-Panel Configuration](#per-panel-configuration-plugin): the provider, generation, transcription, image, option-matching, logging, locale, icon, tone, preset and queue settings have a matching plugin setter. The `failure_logging` and `batch_tracking` keys (apart from the queue) are global.
 
 ## Factory Map
 
@@ -74,7 +74,7 @@ Accepts a flat array or key-value array:
 ```php
 'locale' => [
     // Flat — display names resolved automatically via intl extension
-    'supported' => ['en', 'nl', 'fr'],
+    'supported' => ['en', 'nl', 'fr'],  // default: null (falls through the chain above)
 
     // Or key-value — display names used as-is
     // 'supported' => ['en' => 'English', 'nl' => 'Dutch', 'fr' => 'French'],
@@ -170,8 +170,11 @@ Defaults for the transcription step in `DictationFieldAction` — separate from 
     'default_provider' => null,
     'default_model' => null,
     'default_timeout' => null, // seconds
+    'enable_rich_editor_toolbar_btn' => false, // dictation button on every RichEditor toolbar
 ],
 ```
+
+`enable_rich_editor_toolbar_btn` adds the dictation button to every `RichEditor` toolbar (plugin setter: `enableRichEditorToolbarButton()`); see [Dictation](dictation.md).
 
 Actions can override these with `->transcriptionProvider()` and `->transcriptionTimeout()`:
 
@@ -201,6 +204,41 @@ Defaults for `ImageGenerationAction`. When `null`, the `laravel/ai` default for 
 ```
 
 The `disk`, `directory`, and `visibility` settings apply when the target field is not a `FileUpload` component (e.g. `TextInput`); the action's `->disk()`, `->directory()` and `->visibility()` override them. For `FileUpload` and `SpatieMediaLibraryFileUpload`, both the config and the action setters are ignored: the image is stored as a Livewire temporary upload and the component's own disk/directory configuration is used on save.
+
+## Failure Logging
+
+Inline batch runs (`AiGenerateAction` and `AiGenerator`) log a failure manifest (identifier, reason, source row) through `Log::warning()` whenever rows fail, independent of the completion handlers. On by default. Queued runs record their failures in `solaris_batch_problems` instead.
+
+```php
+'failure_logging' => [
+    'enabled' => (bool) env('FILAMENT_SOLARIS_FAILURE_LOGGING', true),
+    'channel' => null, // null = default Laravel log channel
+],
+```
+
+## Batch Tracking
+
+Run persistence, completion handling and live updates of batch runs. See [AiGenerateAction › Run tracking & events](ai-generate-action.md#run-tracking--events) and [AiGenerator](ai-generator.md) for what each does; the sections below cover the queue, retries, results and staged rows.
+
+```php
+'batch_tracking' => [
+    'enabled' => (bool) env('FILAMENT_SOLARIS_BATCH_TRACKING', false), // persist inline runs too (queued runs always track)
+    'database' => [
+        'tables' => ['runs' => 'solaris_batch_runs', 'problems' => 'solaris_batch_problems', /* results, staged_records */],
+        'pruning' => ['after_days' => null, 'staged_after_days' => null, 'chunk' => 500], // solaris:prune-batches
+    ],
+    'completion' => [
+        'handlers' => [NotifyOnBatchCompletion::class], // BatchCompletionHandler classes, run in order
+        'notify' => true,          // the default handler's notification
+        'failure_report' => true,  // CSV / XLSX download links on the completion notification
+    ],
+    'live_updates' => [
+        'poll_interval' => '3s',   // ->liveBatchUpdates() polling
+        'broadcast' => null,       // null = auto (on when a broadcaster is configured)
+    ],
+    // review, queue, results, retries: see below
+],
+```
 
 ## Queue
 
@@ -232,7 +270,7 @@ The upper bound for any single wait between retries (a backoff value or a provid
 
 ## Batch results
 
-Collected results ([AiGenerator: Collected results](ai-generator.md#collected-results-collectresults)) live in their own table, created by one of the package migrations (alongside the runs and problems tables):
+Collected results ([AiGenerator: Collected results](ai-generator.md#collected-results--collectresults)) live in their own table, created by one of the package migrations (alongside the runs and problems tables):
 
 ```bash
 php artisan vendor:publish --tag="filament-solaris-migrations"
@@ -426,7 +464,7 @@ Available setters (every Tier-1/2 config key has one):
 - **Provider/model/timeout:** `defaultProvider()`, `defaultModel()`, `defaultTimeout()`
 - **Queue:** `queue()`, `queueConnection()` (default queue and connection of queued runs)
 - **Text-gen options:** `defaultTemperature()`, `defaultMaxTokens()`, `defaultMaxSteps()`, `defaultTopP()`
-- **Transcription:** `defaultTranscriptionProvider()`, `defaultTranscriptionModel()`, `defaultTranscriptionTimeout()`
+- **Transcription:** `defaultTranscriptionProvider()`, `defaultTranscriptionModel()`, `defaultTranscriptionTimeout()`, `enableRichEditorToolbarButton()`
 - **Image generation:** `defaultImageProvider()`, `defaultImageModel()`, `defaultImageTimeout()`, `defaultImageSize()`, `defaultImageQuality()`, `defaultImageDisk()`, `defaultImageDirectory()`, `defaultImageVisibility()`
 - **Option matching:** `optionFuzzyMatching()`, `optionFuzzyThreshold()`, `optionFuzzyMinLength()`
 - **Logging:** `promptLogging()`, `promptLoggingChannel()`

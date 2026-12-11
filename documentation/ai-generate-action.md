@@ -61,7 +61,7 @@ Because it is a batch run, the handler call behaves like a [`Handle::bulk()`](ai
 - Rows the AI reports in `failed[]` go to the summary and the failure report, not to the handler. When no rows are generated, the handler is not called.
 - `->count()` must resolve to 1 or more.
 
-> **Custom-schema single-call output is raw.** `->sanitize()` / `->sanitizeField()` apply on the write-back paths (`->createRecords()` / `->updateRecords()`), to the `forModel()` handler above and to per-row / per-chunk handlers (`RowResult::$output` arrives already sanitized, see [Per-row handlers](#per-row-handlers-handleusing--handlechunkusing-with--sourcerecords)). The single call is a custom `->outputSchema()` without `->sourceRecords()`: its `->handleUsing()` closure always receives the model's output untouched — so it can keep the original answer (e.g. as an audit record) — and must sanitize whatever it renders or stores as HTML itself.
+> **Custom-schema single-call output is raw.** `->sanitize()` / `->sanitizeField()` apply on the write-back paths (`->createRecords()` / `->updateRecords()`), to the `forModel()` handler above and to per-row / per-chunk handlers (`RowResult::$output` arrives already sanitized, see [Per-row handlers](#per-row-handlers--handleusing---handlechunkusing-with--sourcerecords)). The single call is a custom `->outputSchema()` without `->sourceRecords()`: its `->handleUsing()` closure always receives the model's output untouched — so it can keep the original answer (e.g. as an audit record) — and must sanitize whatever it renders or stores as HTML itself.
 
 ### `forModel` options
 
@@ -118,7 +118,7 @@ Beyond the basic seed-from-scratch pattern, `AiGenerateAction` can iterate over 
 | | no `->sourceRecords()` | with `->sourceRecords()` |
 |---|---|---|
 | `->createRecords()` | **Seed** — generate N records from scratch | **Import** — transform rows into model records |
-| `->updateRecords()` | invalid (deferred — see `specs/24-userinput-on-aigenerateaction.md`) | **Enrich** — update existing models in place |
+| `->updateRecords()` | invalid — throws (nothing to update, see below) | **Enrich** — update existing models in place |
 
 **Mutual exclusivity:** exactly one of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, or `->updateRecords()` is required. Providing more than one, or none, throws a `RuntimeException` at call time.
 
@@ -277,7 +277,7 @@ AiGenerateAction::make('importUsers')
 
 ### Completion handlers
 
-When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`).
+When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`, `hookErrors`, `results`, `resultsTruncated`, `message`, plus `total()` and `run()`).
 
 ```php
 use Statikbe\FilamentSolaris\Support\Batch\BatchCompletionHandler;
@@ -317,7 +317,7 @@ Key points:
 
 **The default handler — `NotifyOnBatchCompletion`** — sends a summary notification, severity by outcome:
 - all succeeded → success `"Processed N records."`
-- some rows failed → warning `"Processed N records, M failed."`
+- some rows failed → warning `"Processed N records, M failed — check logs."`
 - run failed (cancelled / job-level failure) → danger.
 
 Delivery adapts to the path: **inline** flashes a session toast; **queued** (no session on the worker) sends a Filament **database** notification to the run's initiating user, falling back to a log line if no notifiable resolves. Disable it entirely with `batch_tracking.completion.notify => false`.
@@ -364,7 +364,7 @@ A custom `->outputSchema()` works in batched mode. The handler setters are mutua
 ```php
 AiGenerateAction::make('proposeBookings')
     ->outputSchema(fn ($s) => [/* proposal fields */])
-    ->userInputSchema([FileUpload::make('invoices')->multiple()->disk('local')->directory('invoices')])
+    ->userInput(UserInput::make()->fields([FileUpload::make('invoices')->multiple()->disk('local')->directory('invoices')]))
     ->sourceRecords(fn (array $userInput) => collect($userInput['invoices'])->map(fn ($path) => ['path' => $path]))
     ->onePerCall()
     ->rowAttachments(fn (array $source, array $userInput) => [Document::fromStorage($source['path'], disk: 'local')])
@@ -413,7 +413,7 @@ AiGenerateAction::make('importProposals')
 
 ### Collected results and a completion message: `->collectResults()`, `->completionMessage()`
 
-See [AiGenerator: Collected results](ai-generator.md#collected-results-collectresults) for what is stored and how `Handle::bulk()` returns are spread.
+See [AiGenerator: Collected results](ai-generator.md#collected-results--collectresults) for what is stored and how `Handle::bulk()` returns are spread.
 
 ```php
 AiGenerateAction::make('importProposals')
@@ -427,7 +427,7 @@ AiGenerateAction::make('importProposals')
 
 - `->collectResults(bool $collect = true)` applies to `->createRecords()` / `->updateRecords()`, the per-row / per-chunk handlers and the `forModel()` from-scratch handler. It is ignored on the custom-`->outputSchema()` single call. Results are stored in the `solaris_batch_results` table (one of the package migrations).
 - `->completionMessage(class-string<CompletionMessage>|Closure $message)` sets the completion notification title, for example "8 proposals created" instead of "8 succeeded". The Closure is evaluated with Filament injection (`$summary`, `$results`, `$userInput`) and works inline only: a `->queued()` action with a Closure fails at run time with the generator's `RuntimeException`, so use a class there. A class-string is validated at the setter (`InvalidArgumentException`).
-- The message replaces the whole title, also for a run with failures (danger colour), where the default reads "The batch run failed — X of Y records were not processed.". Check `$summary->failed` / `$summary->status` and mention failures in your message when they matter, or return `null` to keep the default for that outcome. See [AiGenerator: Completion message](ai-generator.md#completion-message-completionmessage).
+- The message replaces the whole title, also for a run with failures (danger colour), where the default reads "The batch run failed — X of Y records were not processed.". Check `$summary->failed` / `$summary->status` and mention failures in your message when they matter, or return `null` to keep the default for that outcome. See [AiGenerator: Completion message](ai-generator.md#completion-message--completionmessage).
 - A `Stringable` is cast to a string. Returning `null`, `''` or another non-string keeps the default title; a throw is reported and the default is used.
 
 ### Large imports — `->queued()`
@@ -453,9 +453,9 @@ What happens on `->queued()`:
 **Requirements & limits:**
 
 - Your queue must support **batching** — `->queued()` uses `Bus::batch`, which needs Laravel's `job_batches` table (`php artisan queue:batches-table` if it isn't already in your migrations) and a batch-capable queue connection. The package ships no migration for this; it's the standard Laravel batch requirement.
-- Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler (`->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)`) with `->sourceRecords()`; a custom `->outputSchema()` is fine with a class handler. A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws, unless the action has a [`->reviewUsing()` configurator](#configurators--reviewusing) that restores it on the worker. `->tools()` are dropped on the worker without a configurator, and restored by one.
+- Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler (`->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)`) with `->sourceRecords()`; a custom `->outputSchema()` is fine with a class handler. A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws, unless the action has a [`->reviewUsing()` configurator](#configurators--reviewusing) that restores it on the worker. The action has no `->tools()` setter: tools come from a configurator's `configure()`, which also gives them to the worker.
 - Queued mode **always persists a run** (the run row is how per-chunk outcomes are aggregated across jobs), regardless of `->trackBatchRuns()`.
-- **Job retries:** each un-throttled `ProcessChunkJob` runs with `tries = 1`; a throttled one instead gets a retry window for its rate-limit releases (a real exception still fails it at once, see [throttle](ai-generator.md#queue-connection-and-throttle)). `createRecords` is **not** idempotent — a retried chunk would re-create rows — so job-level retries are off by default (retrying a failed AI call or handler *in place* is safe: see [Retries](#retries-retries-handlertries-handlerbackoff)). `updateRecords` (update-by-primary-key) is naturally retry-safe.
+- **Job retries:** each un-throttled `ProcessChunkJob` runs with `tries = 1`; a throttled one instead gets a retry window for its rate-limit releases (a real exception still fails it at once, see [throttle](ai-generator.md#queue-connection-and-throttle)). `createRecords` is **not** idempotent — a retried chunk would re-create rows — so job-level retries are off by default (retrying a failed AI call or handler *in place* is safe: see [Retries](#retries--retries--handlertries--handlerbackoff)). `updateRecords` (update-by-primary-key) is naturally retry-safe.
 - **Source serialization:** `updateRecords` rows travel as their primary key and are re-fetched fresh on the worker (so the write hits current DB state; a row deleted mid-run becomes a recorded failure). Array/`createRecords` rows travel as plain-array snapshots.
 - **Attachments** are first-class on the queue (both the chunked loop and the single-call path below). They're resolved in-request and serialized into the jobs, so they must be **disk-backed** (`Storage`), base64, or remote — a `local-*` filesystem path isn't reachable from a worker and is rejected at dispatch.
 
@@ -501,20 +501,17 @@ AiGenerateAction::fakeEach([
 AiGenerateAction::assertCalledTimes(1);
 ```
 
-Use `AiGenerateAction::assertCalledWithBatch(Closure)` to inspect the batch the action received:
+Use `AiGenerateAction::assertCalledWithBatch(Closure)` to check the rows a call sent; it passes when the callback returns `true` for at least one call:
 
 ```php
-AiGenerateAction::assertCalledWithBatch(function (array $rows) {
-    expect($rows)->toHaveCount(2)
-        ->and($rows[0])->toHaveKey('id');
-});
+AiGenerateAction::assertCalledWithBatch(fn (array $rows): bool => count($rows) === 2);
 ```
 
-Use `AiGenerateAction::assertHandledWith()` to inspect the data the handler received on the most recent call:
+Use `AiGenerateAction::assertHandledWith()` to inspect the value a handler Closure received last. For a per-row `->handleUsing()` that is the last `RowResult`:
 
 ```php
-AiGenerateAction::assertHandledWith(function (array $data) {
-    expect($data['meta_description'])->toStartWith('Second');
+AiGenerateAction::assertHandledWith(function (RowResult $result) {
+    expect($result->output['meta_description'])->toStartWith('Second');
 });
 ```
 
@@ -569,11 +566,11 @@ These come from the [`AiGenerator`](ai-generator.md#mistakes-that-throw) the act
 - `->createRecords()` or `->updateRecords()` is used without `->forModel()`: `AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().`
 - `->updateRecords()` is used without `->sourceRecords()`: `AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.`
 
-`->conversational()` throws an `InvalidArgumentException` as soon as it is called (see the note under [Generation Options](#generation-options)). `->withPreview()` is accepted; combined with `->queued()` or on the single-call path it throws when the action runs (see [Review before writing](#review-before-writing)).
+`->conversational()` throws an `InvalidArgumentException` as soon as it is called (see the note under [Generation Options](#generation-options)). `->withPreview()` is accepted; on the single-call path, or combined with `->queued()` when the run cannot be rebuilt from its stored config (closures without `->reviewUsing()`), it throws an `InvalidArgumentException` when the action runs (see [Review before writing](#review-before-writing)).
 
 ## Provider, Model & Timeout
 
-The same resolution chain that `AiFormAction` uses applies here: action → config `preset_providers` → config `default_provider` → `laravel/ai` default.
+The provider and model resolve as on `AiFormAction`, minus the preset step (this action has no presets): action → config `ai.default_provider` / `ai.default_model` → `laravel/ai` default. The timeout: action → config `ai.default_timeout`.
 
 ```php
 AiGenerateAction::make('seed-categories')
@@ -603,7 +600,7 @@ AiGenerateAction::make('enrich-articles')
 - Default `batchSize` is `10`. Reduce it if your row data is large (avoid context-window overflow); increase it for smaller rows where AI-call overhead dominates.
 - `->batchSize()` only applies when iterating a `->sourceRecords()` source. It has **no effect** on a seed-from-scratch (`forModel` + `->count()`) or single-call action — there, `->count()` is the knob (how many records to generate), while `->batchSize()` is rows-per-AI-call over an existing source. Don't reach for `batchSize` to control seed size.
 - Closures receive `$rows` (`array<int, array<string, mixed>>`) — even at `batchSize=1`, you get a one-element array. `$row` (singular) is not injected: a closure that declares it fails with Filament's resolution error.
-- With `->sourceRecords()`, `->handleUsing()` receives a `RowResult` per row and `->handleChunkUsing()` a `RowResult[]` per AI call (see [Per-row handlers](#per-row-handlers-handleusing--handlechunkusing-with--sourcerecords)).
+- With `->sourceRecords()`, `->handleUsing()` receives a `RowResult` per row and `->handleChunkUsing()` a `RowResult[]` per AI call (see [Per-row handlers](#per-row-handlers--handleusing---handlechunkusing-with--sourcerecords)).
 
 ### Auto-prompt boilerplate
 
@@ -724,7 +721,7 @@ unsaved input is not kept. **Add comment** never validates the edit fields.
 
 The review reads the schema and the sanitizers from the run's stored config, the same one the
 review page rebuilds the run from. Closure sanitizers are not stored: with a
-[configurator](#configurators-reviewusing) they are restored on save; without one the values are
+[configurator](#configurators--reviewusing) they are restored on save; without one the values are
 no Edit button (a value must never be stored unsanitized); neither is there on a run
 that is no longer in review. A run
 whose config could not be stored offers no editing. Adding rows, undoing an edit, editing in the
@@ -798,7 +795,7 @@ AiGenerateAction::make('importCompanies')
     ->batchSize(20)
     ->withPreview()
     ->queued()                               // static, or a closure deciding per run
-    ->reviewUsing(CompanyImportReview::class) // restores the prompt closure and the tools; lets the team review
+    ->reviewUsing(CompanyImportReview::class) // restores the prompt closure for refines; lets the team review
     ->createRecords();
 ```
 
@@ -807,13 +804,13 @@ AiGenerateAction::make('importCompanies')
 3. **Review** on the page, exactly as in the overlay: comments, exclusions, refine turns (always inline).
 4. **Approve** writes on the queue: the page shows "Approved. The rows are being written; you will be notified when it is done." and polls until the run is done; the usual completion notification follows, to the user who staged the run and to the one who approved it (once when that is the same user). A queued-staged run resumed in the overlay (when no review page is available) is approved on the queue too, and the overlay closes with the same message.
 
-The queue and the review page rebuild the generator from the run, not from the action. A closure (`->prompt(fn ...)` over rows, `->handleUsing(fn ...)`, a closure sanitizer or write hook), `->tools()` or local attachments therefore need a [configurator](ai-generator.md#configurators-reviewusing): without `->reviewUsing()` such a queued preview throws an `InvalidArgumentException` naming the parts and pointing to `->reviewUsing()`. The check happens **when the action runs** (a closure-gated `->queued()` is only known then), still before any run row or AI call. A prompt closure over the rows is rendered in the request for the staging calls; the configurator's prompt is only used for refines. Some things cannot be rebuilt at all: see [What can't be rebuilt](ai-generator.md#what-cant-be-rebuilt).
+The queue and the review page rebuild the generator from the run, not from the action. A closure (`->prompt(fn ...)` over rows, `->handleUsing(fn ...)`, a closure sanitizer or write hook) or local attachments therefore need a [configurator](ai-generator.md#configurators-reviewusing): without `->reviewUsing()` such a queued preview throws an `InvalidArgumentException` naming the parts and pointing to `->reviewUsing()`. The check happens **when the action runs** (a closure-gated `->queued()` is only known then), still before any run row or AI call. A prompt closure over the rows is rendered in the request for the staging calls; the configurator's prompt is only used for refines. Some things cannot be rebuilt at all: see [What can't be rebuilt](ai-generator.md#what-cant-be-rebuilt).
 
 #### Configurators: `->reviewUsing()`
 
 `->reviewUsing(class-string<StagedRunConfigurator>)` passes the configurator to the generator of every run of the action: inline and queued staging, the overlay's refine and approve, plain `->queued()` runs and inline runs. It does two things (see [AiGenerator › Configurators](ai-generator.md#configurators-reviewusing)):
 
-- `configure()` restores the closures and tools on the queue and on the review page. On a plain `->queued()` action this also means `->tools()` reach the worker, and closure handlers, sanitizers and write hooks are accepted.
+- `configure()` restores the closures on the queue and on the review page, and is where the generator gets tools (the action has no `->tools()` setter). On a plain `->queued()` action this also means its tools reach the worker, and closure handlers, sanitizers and write hooks are accepted.
 - `canReview()` decides who may review the action's runs on the review page and the Reviews index (colleagues, a team). Without it only the user who staged the run may.
 
 An invalid class throws an `InvalidArgumentException` where `->reviewUsing()` is called.
@@ -897,7 +894,7 @@ AiGenerateAction::make('enrich')
 
 ### Config
 
-The `batch_tracking` config is grouped: `database.tables.{runs,problems,results,staged_records}`, `database.pruning.{after_days,staged_after_days,chunk}`, `completion.{handlers,notify,failure_report}`, `live_updates.{poll_interval,broadcast}` and `results.summary_limit` (plus top-level `enabled`).
+The `batch_tracking` config is grouped: `database.tables.{runs,problems,results,staged_records}`, `database.pruning.{after_days,staged_after_days,chunk}`, `completion.{handlers,notify,failure_report}`, `review.notify`, `queue.{name,connection,throttle_window}`, `results.summary_limit`, `retries.max_wait` and `live_updates.{poll_interval,broadcast}` (plus top-level `enabled`). See [Configuration](configuration.md).
 
 ### Failure report (download)
 
@@ -928,8 +925,6 @@ use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('solaris:prune-batches', ['--force'])->daily();
 ```
-
-This is the foundation for queued execution, the failure report above, and live-progress updates (coming next).
 
 ## User Input
 
@@ -1107,7 +1102,8 @@ $result->usage;           // Laravel\Ai\Responses\Data\Usage|null
 `runInline()` returns a `GenerationResult` (or throws `Laravel\Ai\Exceptions\AiException`
 on failure — there is no UI notification; presentation is the caller's job). It
 fires the same `SolarisResponseReceived` / `SolarisResponseFailed` events as the
-actions.
+actions. Batch runs (inline or queued), headless review and the full setter list
+are on the [AiGenerator](ai-generator.md) page.
 
 ### Chaining
 

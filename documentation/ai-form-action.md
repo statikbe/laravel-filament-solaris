@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-`AiFormAction` extends Filament's `Action` class and adds three concerns via traits: `HasSourceFields`, `HasTargetFields`, and `HasUserInput`.
+`AiFormAction` extends `SolarisAction` (itself a Filament `Action`) and adds its behaviour through traits: `HasSourceFields`, `HasPromptPipeline` (which brings in `HasTargetFields`, `HasUserInput` and `HasGenerationOptions`) and `HasFieldMetadata`. The preview, conversational refinement and attachments come from `SolarisAction`. Its AI call runs through the headless [`AiGenerator`](ai-generator.md).
 
 ## Source Fields
 
@@ -73,7 +73,7 @@ There are three ways to provide a prompt:
 ->prompt('Classify the content into the most appropriate category.')
 ```
 
-**Blade view** — full control over the prompt template. Receives all standard variables (`$sourceData`, `$factories`, `$responseSchema`, `$record`, `$locale`, `$localeName`, `$userInput`):
+**Blade view** — full control over the prompt template. Receives all standard variables (`$sourceData`, `$factories`, `$record`, `$locale`, `$localeName`, `$userInput`):
 
 ```php
 ->prompt(view('prompts.my-custom-prompt'))
@@ -143,7 +143,7 @@ By default the application locale (`app()->getLocale()`) is used as a hint in th
 
 ## Provider & Model
 
-Override which AI provider and model are used per-action. When not set, the package falls through a resolution chain: action → preset → config `preset_providers` → config `default_provider` → `laravel/ai` default. See [Configuration](configuration.md) for details.
+Override which AI provider and model are used per-action. When not set, the package falls through a resolution chain: action → preset → config `preset_providers` → config `ai.default_provider` → `laravel/ai` default. See [Configuration](configuration.md) for details.
 
 ```php
 // Single provider + model
@@ -174,7 +174,7 @@ AiFormAction::make('classify')
     ->timeout(30)   // quick classification
 ```
 
-A package-wide default can be set in the config (`default_timeout`). See [Configuration](configuration.md).
+A package-wide default can be set in the config (`ai.default_timeout`). See [Configuration](configuration.md).
 
 > [!NOTE]
 > **AI calls run synchronously inside the Livewire request.** The preview modal's "loading" spinner is still a blocking HTTP request — a long generation holds the connection open until it returns. `default_timeout` only caps the outbound AI call; it does **not** extend the request budget around it. To avoid `max_execution_time` / gateway `504`s on slow generations, tune all three layers together:
@@ -183,7 +183,7 @@ A package-wide default can be set in the config (`default_timeout`). See [Config
 > - **Web server** — e.g. nginx `fastcgi_read_timeout`, Apache `Timeout`
 > - **Solaris** — `->timeout()` / `default_timeout` (keep it ≤ the two above so the AI call fails with a clean Solaris notification before the server kills the request)
 >
-> Non-blocking streaming and queued/async execution are on the roadmap — see [`missing-features.md`](../specs/missing-features.md) #3 (streaming) and #7 (queued execution).
+> Non-blocking streaming and queued execution of `AiFormAction` are on the roadmap — see [`missing-features.md`](../specs/missing-features.md) #3 (streaming) and #7 (queued execution). For bulk or background generation, use [`AiGenerateAction`](ai-generate-action.md) with `->queued()` or a headless [`AiGenerator`](ai-generator.md) run on the queue.
 
 ## Tools
 
@@ -192,8 +192,6 @@ Pass tools to the underlying `laravel/ai` agent for this action. Tools are provi
 The tools passed with `->tools()` replace any tools an agent subclass declares in its own `tools()` method; they are not merged (laravel/ai's `withTools()` semantics).
 
 ```php
-use OpenAI\Laravel\Facades\OpenAI;
-
 AiFormAction::make('research')
     ->sourceFields(['query'])
     ->targetField('result')
@@ -203,6 +201,23 @@ AiFormAction::make('research')
 AiFormAction::make('research')
     ->tools(fn () => auth()->user()->can('web-search') ? [new WebSearchTool()] : [])
 ```
+
+## Sanitizing
+
+Run every AI string value through a sanitizer before it is written to the form: `->sanitize()` for the whole action, `->sanitizeField()` per field. Each takes a `Sanitizer`, a `Closure(string): string` or an array of them (a pipeline):
+
+```php
+use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
+use Statikbe\FilamentSolaris\Sanitizers\TrimSanitizer;
+
+AiFormAction::make('fill')
+    ->targetFields(['summary', 'body'])
+    ->prompt('Fill the fields.')
+    ->sanitize(new TrimSanitizer)
+    ->sanitizeField('summary', [new TrimSanitizer, new StripTagsSanitizer]);
+```
+
+See [Security › Sanitization hook](security.md#sanitization-hook) for the shipped sanitizers and when they run.
 
 ## Generation Options
 
@@ -250,7 +265,7 @@ AiFormAction::make('summarize')
 - `sourceFields()` / `targetFields()` closures run *before* the AI call (to know which fields to read/write), so they receive Filament's defaults only — `$sourceData` is not available there.
 - Injected `$record` is **`null` on Create pages** (no model exists yet); closures must tolerate a null record.
 
-Action setters with injection: `prompt()`, `sourceFields()`, `targetFields()`, `locale()`, `provider()`, `timeout()`, `tools()`, `temperature()`, `maxTokens()`, `maxSteps()`, `topP()`, `attachmentField()`, `attachmentFromUserInput()`, `attachments()`.
+Action setters with injection: `prompt()`, `sourceFields()`, `targetFields()`, `locale()`, `provider()`, `timeout()`, `tools()`, `temperature()`, `maxTokens()`, `maxSteps()`, `topP()`, `attachmentField()`, `attachmentFromUserInput()`, `attachments()`, `fieldMetadata()`, `fieldMetadataInstructions()`, `fieldMetadataBadge()`, `annotateFields()`, `afterFieldsWritten()`.
 
 **Preset setters** (`maxWords()`, `tone()`, `language()`, `style()`, …) and `userInput()` resolve via Laravel's `value()` — their closures take no injected arguments (a closure defined inside your component still closes over `$this`):
 
@@ -315,7 +330,7 @@ AiFormAction::make('summarize')
 
 **Required: `InteractsWithSolarisPreview` trait on the owning Livewire component.**
 
-The trait provides the `solarisPreviewData` public property the modal reads (locked: only the server writes it, so the browser cannot alter what Accept writes) and `solarisPreviewSelected` for the field checkboxes, plus the `acceptSolarisPreview()` and `refineSolaris()` Livewire methods the modal's Accept / chat-refine buttons dispatch to. Add it to whatever Livewire component hosts the form — typically a Filament Resource Page, a custom Page, or a Livewire component:
+The trait provides the `solarisPreviewData` public property the modal reads (locked: only the server writes it, so the browser cannot alter what Accept writes) and `solarisPreviewSelected` for the field checkboxes, plus the `solarisAcceptPreview()`, `solarisRefinePreview()` and `solarisDiscardPreview()` Livewire methods the modal's Accept / chat-refine / Cancel buttons call. Add it to whatever Livewire component hosts the form — typically a Filament Resource Page, a custom Page, or a Livewire component:
 
 ```php
 use Filament\Resources\Pages\EditRecord;
@@ -444,6 +459,8 @@ AiFormAction::make('analyze')
     ->fieldMetadata(AuditTrailMetadata::make());
 ```
 
+Besides `keys()` and `instructions()`, a preset can override `badge()` (see [Badges](#badges)), `annotation()` (see [Field annotations](#field-annotations)), `startsSelected()` (see [Which fields start ticked](#which-fields-start-ticked)) and `needsAttention()` (used by the [generate-side review](ai-generate-action.md#review-before-writing); default: not `startsSelected()`). All take the field's raw metadata array.
+
 Keep presets stateless — methods, no changing properties — so one instance is safe to reuse.
 `->fieldMetadataInstructions()` overrides a preset's `instructions()` for one action while
 keeping its keys.
@@ -564,7 +581,7 @@ Filament's usual injections (`$record`, `$livewire`, …). A closure that return
 throws an `InvalidArgumentException`, which aborts the request: the browser receives none of
 the generated values. A
 closure-defined `fieldMetadata()` has no case to derive an annotation from, so it shows nothing
-unless you use this override.
+unless you use this override (a custom `FieldMetadata` can return one from `annotation(array $metadata)`).
 
 If the field already has a hint of its own, the two merge:
 
@@ -631,10 +648,11 @@ call without a preview, or on Accept with a preview:
 With a selectable preview it receives only the ticked fields. It is not called when nothing
 was written. The usual Filament injections (`$record`, `$livewire`, …) are available.
 
-> **Trust:** with a preview, the values and metadata come back from the browser on Accept,
-> and a user can edit them before accepting — just as they can edit the form. Only target
-> fields are ever written. Treat metadata as the model's claim, not as fact, and validate
-> what you persist from this callback like any other user input.
+> **Trust:** the preview state is locked server-side, so Accept writes the values and metadata
+> exactly as the AI call produced them; the browser only chooses which selectable fields are
+> ticked. Only target fields are ever written. Treat metadata as the model's claim, not as
+> fact, and validate what you persist from this callback: after the write, the user can still
+> edit the form before saving it.
 
 ## Conversational Refinement
 
@@ -661,4 +679,4 @@ Each refinement turn re-runs the AI with the new message appended to the convers
 
 **Conversation lifetime.** Conversational mode persists the conversation **within a single open preview modal** only. When the user accepts (or cancels), the modal closes and the next click of the action starts a fresh conversation — the prior `agent_conversation_messages` rows remain in the DB but Solaris doesn't read them back. From the user's perspective the chat is ephemeral.
 
-This is intentional for `0.1.0`. Cross-session resume (re-opening the action and seeing prior history) is a [planned feature](../specs/missing-features.md#11-cross-session-conversation-persistence) — it needs a Solaris-owned morph table to bind conversations to a record + action context, plus an upstream fix on attachment rehydration. Track that item if you need persistence across modal opens.
+This is intentional for now. Cross-session resume (re-opening the action and seeing prior history) is a [planned feature](../specs/missing-features.md#11-cross-session-conversation-persistence) — it needs a Solaris-owned table to bind conversations to a record + action context. Track that item if you need persistence across modal opens.
