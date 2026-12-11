@@ -13,8 +13,8 @@
 |---|---|
 | Suite | 2154 Pest tests (observed 2026-12-09 on `main`, `--parallel`), PHPStan level 5 |
 | Numbered specs | 64 in `specs/` |
-| Release | everything sits under CHANGELOG *Unreleased* |
-| Unpushed | nothing: `main` and `origin/main` at `d9e8ae5` (2026-12-09) |
+| Release | 0.5.0 in preparation (branch `release/0.5.0`, 2026-12-11): UPGRADING.md, docs pass, release notes; then try it in knxcou and Pacioli, then the form side of 39, then 1.0 |
+| Unpushed | `release/0.5.0` only |
 
 ---
 
@@ -32,7 +32,7 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
 2. ✅ **Spec 58** — fakes on laravel/ai's `Agent::fake()` / `Image::fake()` / `Transcription::fake()`,
    a native `AiGenerator::fake()`, no fake branches in production code, a shared AI-call helper.
    Merged 2026-12-04.
-3. ~~**Release 0.5.**~~ Postponed until needed (Sten, 2026-12-04).
+3. **Release 0.5.0** — in preparation (Sten, 2026-12-11): release now, test it in knxcou and Pacioli, then the form side of spec 39 while small breaking changes are still allowed, then 1.0.
 4. **[Spec 39](39-conversational-preview-exploration.md)** — `refine()` through `AiGenerator` and
    continuing conversations via `RemembersConversations` (now unblocked: laravel/ai 1.4.2 rehydrates
    attachments), shared conversational + preview, staging store. Slice 1 ✅
@@ -148,11 +148,11 @@ opposite.
 
 ### Pacioli — [spec 41](41-handler-terminal-and-agent-reuse.md)
 
-Agreed as wanted, shaping still open: handler as a real terminal (per-row, queueable),
-reusable agent definition, per-row attachments, and a guidance-string re-run seam. Plus
-two small high-conviction additions: handler results must surface in the run outcome
-(§4.1) and there is **no queue targeting anywhere** — no `onQueue`, no `onConnection`, no
-throttle (§4.2).
+Mostly delivered: handler as a real terminal, per-row and queueable (specs 52–53), reusable
+generators (spec 43), handler results in the run outcome (collected results, spec 56), queue
+targeting and throttling (spec 54), retries (spec 55), guidance re-run in the review (spec 64).
+Still open from spec 41: per-row attachments beyond `rowAttachments()` as needed. Next step: try
+0.5.0 in Pacioli and log what still rubs.
 
 ---
 
@@ -166,8 +166,6 @@ throttle (§4.2).
 - ~~**Carry tools to queued workers.**~~ Closed by [spec 60](60-review-page-and-queued-staging.md):
   a `->reviewUsing()` configurator restores the tools on every job. Without a configurator
   tools are still dropped on queued runs (documented in `ai-generator.md`).
-- **Retry policy knob** (MF #5). `timeout()` shipped; the retry half didn't.
-  `laravel/ai`'s `#[Retries(n)]` is available but not exposed.
 - **Dictation polish** (MF #4, #8). Extra target fields are silently ignored without a
   prompt builder (should warn); button loading states are still `animate-pulse`.
 - **Split `ComponentFactory` file methods into opt-in interfaces** (MF #10). Deliberately

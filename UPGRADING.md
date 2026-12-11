@@ -1,0 +1,135 @@
+# Upgrading
+
+## From 0.4.x to 0.5.0
+
+0.5.0 is a large release: the headless `AiGenerator` (records loop, queue, retries, handlers,
+collected results), reviewing generated rows before they are written (review overlay and review
+pages), field metadata on the generate side, and test fakes built on laravel/ai's own fakes. Most
+of it is additive. This page lists what you **must** do; the release notes list everything.
+
+### 1. Before you upgrade: drain your queues
+
+Let your queue workers finish every Solaris job (`ProcessChunkJob`, `FinalizeRun`) before you
+deploy. Jobs serialised by 0.4.x are not guaranteed to run on 0.5.0.
+
+### 2. Dependencies
+
+| Package | 0.4.x | 0.5.0 |
+|---|---|---|
+| `filament/filament` | `^4.2 \|\| ^5.0` | `^5.0` — Filament 4 is no longer supported |
+| `laravel/ai` | `^0.11` | `^1.4.2` |
+| PHP / Laravel | `^8.3` / 12.41+ or 13 | unchanged |
+
+laravel/ai 1.x renamed the usage token fields: `$event->usage->promptTokens` / `completionTokens`
+are now `inputTokens` / `outputTokens` (cache and reasoning fields live on `TextUsage`). Update your
+`SolarisResponseReceived` listeners. `SolarisPromptLogger::logUsage()` now logs `input_tokens` /
+`output_tokens`.
+
+If you published laravel/ai's conversation tables under 0.x, upgrade them: laravel/ai 1.x changed
+their schema and ships no upgrade migration (`Unknown column 'participant_type'` on the first review
+refine). See [Configuration › Staged rows](documentation/configuration.md#staged-rows).
+
+### 3. Migrations
+
+Publish the package migrations again and run the new ones:
+
+```bash
+php artisan vendor:publish --tag="filament-solaris-migrations"
+php artisan migrate
+```
+
+New since 0.4.x (each upgrade migration skips what already exists):
+
+| Migration | For |
+|---|---|
+| `create_solaris_batch_results_table` | collected results (`->collectResults()`) |
+| `add_conversation_id_to_solaris_batch_runs_table` | review refine turns |
+| `create_solaris_staged_records_table` | rows awaiting review (`->withPreview()` on `AiGenerateAction`, `stageInline()` / `stageQueued()`) |
+| `add_is_error_to_solaris_batch_problems_table` | hiding exception messages from reviewers |
+| `add_metadata_to_solaris_staged_records_table` | field metadata on staged rows |
+| `add_edited_fields_to_solaris_staged_records_table` | editing staged rows by hand |
+
+Reviews also need laravel/ai's conversation tables (`php artisan vendor:publish --tag=ai-migrations`).
+
+### 4. Configuration
+
+New keys under `batch_tracking` are optional and have defaults: `database.tables.results` /
+`staged_records`, `pruning.staged_after_days`, `review.notify`, `queue.name` / `connection` /
+`throttle_window`, `results.summary_limit`, `retries.max_wait`. Compare your published config with
+the package's `config/filament-solaris.php`.
+
+Removed: `locale.default` (never read), with `FilamentSolarisConfig::getDefaultLocale()` and
+`FilamentSolarisPlugin::defaultLocale()`. Prompts use the action's `->locale()` or
+`app()->getLocale()`.
+
+The review pages are off by default: enable them with `FilamentSolarisPlugin::make()->reviews()`.
+Solaris's Blade views still need the Tailwind `@source` line from the README.
+
+### 5. `AiGenerator` (headless)
+
+The batch setters moved onto value objects: `Rows` (input), `Create` / `Update` / `Handle` (where
+results go) and `Inline` / `Queued` (how it runs). `AiGenerateAction`'s public API is unchanged.
+
+| Removed | Replacement |
+|---|---|
+| `sourceRecords($rows)` | `->inputRows(Rows::from($rows))` |
+| `count($n)` | `->inputRows(Rows::generate($n))` |
+| `batchSize($n)` | `Rows::from(...)->perCall($n)` |
+| `promptContextColumns($cols)` | `Rows::from(...)->context($cols)` |
+| `userInput($input)` | `Rows::...->userInput($input)` |
+| `createRecords()` / `updateRecords()` | `->resultsTo(Create::records())` / `->resultsTo(Update::records())` |
+| `trackBatchRuns()` | `->runInline(Inline::make()->track())` (queued runs always track) |
+| `onCompletion($h)` / `withFailureReport($b)` | on `Inline::make()` / `Queued::make()` |
+
+- Configuration mistakes (`runQueued()` without a destination, a destination without `forModel()`,
+  `forModel()` with `->schema()`) throw `InvalidArgumentException` instead of `RuntimeException`.
+- `commit()` of a reviewed run returns `BatchSummary|SolarisBatchRun` (a queued-staged run is
+  approved on the queue).
+- Batch run rows must come from `SolarisBatchRun::start()`; a run row made by hand (for example in
+  tests) breaks finalization.
+
+### 6. `AiGenerateAction`
+
+- `->forModel()` + `->handleUsing()` without `->sourceRecords()` is now a from-scratch batch run:
+  the handler receives `RowResult[]` (as `$rows`, `$data` is an alias) and reads `$row->output`; a
+  class handler implements `ChunkHandler`; a throwing handler fails the rows (`handler error: …`)
+  instead of showing a notification; the batch completion notification shows after the run (turn it
+  off with `->onCompletion([])`). A custom `->outputSchema()` single call is unchanged.
+- Validation of `->outputSchema()` with `->forModel()`, `->createRecords()` / `->updateRecords()`
+  without `->forModel()`, and `->updateRecords()` without `->sourceRecords()` throws
+  `InvalidArgumentException` (was `RuntimeException`).
+- `->conversational()` throws when the action is configured, not when it is clicked.
+- A `fn ($row)` prompt or `->rowAttachments()` closure fails with Filament's
+  `BindingResolutionException`: declare `$rows` (or `$source` on `->rowAttachments()`).
+- `->withPreview()` now stages the rows and opens a review (the review page when a panel has the
+  review pages, otherwise the overlay) instead of being rejected.
+
+### 7. Tests
+
+The fakes now run on laravel/ai's fakes and through the real code paths. In short — details in
+[Testing](documentation/testing.md):
+
+- Fake every action a test triggers: an unfaked AI call fails with `No Solaris fake for <class>`.
+- Use the `With…Fake` traits (one per fake you use); they reset through `tearDown…()` and need a
+  test case extending Laravel's or Testbench's `TestCase`.
+- Fake a headless `AiGenerator` run with `AiGenerator::fake()` / `fakeEach()`; `AiGenerateAction::fake()`
+  no longer answers it. The undocumented `responseGenerator()` seams are gone.
+- Don't mix laravel/ai's own fakes with Solaris fakes (a `LogicException` says so).
+- `fakeError()` / `fakeTimeout()` show the real generic error notification; dictation and image
+  fakes run the real path (see the testing docs for `ImageGenerationAction::fake()` and
+  `DictationFieldAction::assertProcessedWith()`).
+- Removed: `AiFormActionFake::forAction()`, `AiGenerateActionFake::getResponse()` (use `nextResponse()`).
+
+### 8. Subclasses and custom factories
+
+- `ComponentFactory::toFormValueFromFile()` gained `?string $disk = null, ?string $directory = null,
+  ?string $visibility = null`.
+- `SolarisAction::executeAiCall()` gained a last `?AiCallDescriptor $descriptor = null`, and the
+  protected `AiGenerator::callAgent()` a last `array $rows = []`: add and pass them on.
+- Removed protected methods: `HasPromptPipeline::runFakePipeline()` / `createAgent()` (override
+  `buildPipelineGenerator()` instead), `SolarisAction::dispatchResponseReceived()` /
+  `dispatchResponseFailed()` (listen to the events), `AiGenerateAction::enrichBatchWithIdentifier()`
+  and the fake helpers listed in the release notes.
+- Overrides of `configureAgent()`, `applyGenerationOptions()` and `executeAiCall()` no longer affect
+  the first `AiFormAction` / `DictationFieldAction` call (it runs through `AiGenerator`); they still
+  apply to `refine()` and the other actions.
