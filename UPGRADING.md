@@ -62,6 +62,26 @@ Removed: `locale.default` (never read), with `FilamentSolarisConfig::getDefaultL
 `FilamentSolarisPlugin::defaultLocale()`. Prompts use the action's `->locale()` or
 `app()->getLocale()`.
 
+**Icons.** Every icon Solaris draws is now configurable (see [Configuration › Icons](documentation/configuration.md#icons)).
+The `icons` keys use dot notation, and the package config ships no defaults (they live on
+`SolarisIcon`). If you published the config, rename your keys, or drop the entries you didn't change:
+
+| 0.4.x key in `icons` | 0.5.0 key in `icons` |
+|---|---|
+| `action` | `action.ai` |
+| `dictation` | `action.dictation` |
+| `image_generation` | `action.image-generation` |
+| `conversation_send` | `conversation.send` |
+| `conversation_attachment` | `conversation.attachment` |
+
+Old keys are ignored. Removed, with no replacement on the plugin (icons are global now: use the
+`icons` config or `FilamentIcon::register(['solaris::<value>' => ...])`):
+`FilamentSolarisPlugin::actionIcon()`, `dictationIcon()`, `imageGenerationIcon()`,
+`conversationSendIcon()`, `conversationAttachmentIcon()`, and the config getters
+`FilamentSolarisConfig::getActionIcon()`, `getDictationIcon()`, `getImageGenerationIcon()`,
+`getConversationSendIcon()`, `getConversationAttachmentIcon()`. `php artisan solaris:icons` lists
+every icon and its value.
+
 The review pages are off by default: enable them with `FilamentSolarisPlugin::make()->reviews()`.
 Solaris's Blade views still need the Tailwind `@source` line from the README.
 

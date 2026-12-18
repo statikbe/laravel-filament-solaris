@@ -45,17 +45,84 @@ Tunes how free-text AI answers are resolved back to Select/CheckboxList option k
 
 ## Icons
 
-Default icons for the Solaris action buttons. Each entry accepts a Heroicon name string or a `BackedEnum` that resolves to an icon name.
+Every icon Solaris renders — action buttons, the dictation and preview modals, the review table, tabs, badges and links, the problems table, the Reviews navigation item — is a case of `Statikbe\FilamentSolaris\Enums\SolarisIcon` and a Filament icon alias `solaris::<value>`. Override any of them in the config, keyed by the case value; anything not listed keeps its default. Values are an icon name string (any installed Blade icon set) or a `BackedEnum` such as `Heroicon`.
 
 ```php
+use Filament\Support\Icons\Heroicon;
+
 'icons' => [
-    'action' => Heroicon::OutlinedSparkles,
-    'dictation' => Heroicon::OutlinedMicrophone,
-    'image_generation' => Heroicon::OutlinedPhoto,
-    'conversation_send' => Heroicon::OutlinedPaperAirplane,
-    'conversation_attachment' => Heroicon::OutlinedPaperClip,
+    'action.ai' => Heroicon::OutlinedBolt,
+    'navigation.reviews' => 'heroicon-o-check-badge',
+    'review.tab.ready' => 'phosphor-check-circle',
 ],
 ```
+
+Or use Filament's own alias system from a service provider; it wins over the config:
+
+```php
+use Filament\Support\Facades\FilamentIcon;
+
+FilamentIcon::register([
+    'solaris::action.ai' => Heroicon::OutlinedBolt,
+]);
+```
+
+The overrides are global: they apply to every panel (there are no per-panel icon setters on the plugin). An icon set on one instance still wins over both — an action's own `->icon()`, or `DictationRichEditorPlugin::make()->icon()`.
+
+List every icon with its alias, default, current value and where it appears:
+
+```bash
+php artisan solaris:icons
+php artisan solaris:icons --json   # e.g. to let an LLM remap them to another icon set
+```
+
+| Value | Default | Where |
+|---|---|---|
+| `action.ai` | `Heroicon::OutlinedSparkles` | Button of the AI actions (AiFormAction, AiGenerateAction) that generate content with AI. |
+| `action.dictation` | `Heroicon::OutlinedMicrophone` | Button of the dictation action next to a field, and the dictation button in the rich editor toolbar. |
+| `action.image-generation` | `Heroicon::OutlinedPhoto` | Button of the image generation action that generates an image with AI. |
+| `dictation.record` | `heroicon-o-microphone` | Round record / stop button in the dictation modal, before the recording is uploaded. |
+| `dictation.uploaded` | `heroicon-o-check` | Round button in the dictation modal once the recording is uploaded and transcribed. |
+| `preview.field-metadata` | `heroicon-m-information-circle` | Marker next to a field in the preview modal whose AI metadata (confidence, reasoning) shows in a tooltip. |
+| `conversation.send` | `Heroicon::OutlinedPaperAirplane` | Send button of the refinement message in the conversational preview modal. |
+| `conversation.attachment` | `Heroicon::OutlinedPaperClip` | Attach-files button of the refinement message in the conversational preview modal. |
+| `navigation.reviews` | `Heroicon::OutlinedClipboardDocumentCheck` | Sidebar navigation item of the Reviews page: the staged AI runs awaiting review. |
+| `unfinished-reviews.modal` | `Heroicon::OutlinedClock` | Icon of the modal that lists unfinished reviews before a new run starts. |
+| `unfinished-reviews.resume` | `Heroicon::ArrowUturnRight` | Resume button of an unfinished review in the unfinished-reviews modal. |
+| `review.close.confirm` | `Heroicon::OutlinedExclamationTriangle` | Icon of the confirmation asked when closing a review that is still open (keep it or discard it). |
+| `review.tab.all` | `heroicon-o-queue-list` | Review table tab "All": every staged row of the run. |
+| `review.tab.ready` | `heroicon-o-check-circle` | Review table tab "Ready": rows that will be written on approve. |
+| `review.tab.needs-attention` | `heroicon-o-exclamation-triangle` | Review table tab "Needs attention": rows with a field whose AI metadata asks for a look. |
+| `review.tab.failed` | `heroicon-o-x-circle` | Review table tab "Failed": rows the AI could not generate. |
+| `review.tab.commented` | `heroicon-o-chat-bubble-left` | Review table tab "Commented": rows with a draft comment for the next refine turn. |
+| `review.tab.excluded` | `heroicon-o-eye-slash` | Review table tab "Excluded": rows left out of the write. |
+| `review.column.draft` | `Heroicon::ChatBubbleLeftEllipsis` | Review table column marking a row that has a draft comment. |
+| `review.column.changed` | `Heroicon::Sparkles` | Review table column marking a row the AI changed in the last refine turn. |
+| `review.badge.edited` | `Heroicon::PencilSquare` | Badge on a value edited by hand, in the row modal and in the row history. |
+| `review.badge.sent-to-all` | `heroicon-m-queue-list` | Badge in the row history on a message that was applied to all rows. |
+| `review.errors` | `heroicon-o-exclamation-triangle` | Callout above the review table telling how many rows failed with an error. |
+| `review.row.open` | `Heroicon::Eye` | Icon button that opens a row: in the review table and in the problems table. |
+| `review.row.exclude` | `Heroicon::EyeSlash` | Exclude action on a review row (table, row modal and bulk action): leaves the row out of the write. |
+| `review.row.include` | `Heroicon::Eye` | Include action on an excluded review row (table, row modal and bulk action): puts the row back. |
+| `review.row.previous` | `Heroicon::ChevronLeft` | Previous button in the review row modal: opens the row above in the table. |
+| `review.row.next` | `Heroicon::ChevronRight` | Next button in the review row modal: opens the row below in the table. |
+| `review.row.edit` | `Heroicon::PencilSquare` | Edit button in the review row modal: switches the proposed values to inputs. |
+| `review.row.save` | `Heroicon::Check` | Save changes button in the review row modal: stores the values edited by hand. |
+| `review.bulk.comment` | `Heroicon::ChatBubbleLeftEllipsis` | Bulk action on the review table that adds a comment to the selected rows. |
+| `review.bulk.clear-draft` | `Heroicon::XMark` | Bulk action on the review table that clears the draft comments of the selected rows. |
+| `review.run.submit` | `Heroicon::PaperAirplane` | Submit review button: sends the commented rows to the AI for a refine turn. |
+| `review.run.apply-to-all` | `Heroicon::QueueList` | Apply to all rows button: sends the general message to every row of the tab. |
+| `review.run.apply-to-all-confirm` | `Heroicon::PaperAirplane` | Icon of the confirmation asked before applying the general message to all rows. |
+| `review.run.approve` | `Heroicon::Check` | Approve button: writes the ready rows of the run. |
+| `review.run.discard` | `Heroicon::Trash` | Discard button of a staged run: on the review and in the unfinished-reviews modal. |
+| `review.run.back` | `heroicon-o-arrow-left` | Back link on the review page of a closed run, to the Reviews list. |
+| `problems.tab.all` | `heroicon-o-queue-list` | Problems table tab "All": every problem of the run. |
+| `problems.kind.failure` | `heroicon-o-x-circle` | Problems table tab "Failed": rows the AI could not generate. |
+| `problems.kind.discard` | `heroicon-o-minus-circle` | Problems table tab "Discarded": AI output that was dropped (e.g. an unknown identifier). |
+| `problems.kind.hook-error` | `heroicon-o-exclamation-triangle` | Problems table tab "Hook error": rows whose after-written hook threw. |
+| `problems.error` | `heroicon-m-exclamation-triangle` | Marker on a problem caused by an error (an exception) rather than an AI answer. |
+| `problems.download` | `Heroicon::OutlinedArrowDownTray` | Download buttons of the failure report (CSV, XLSX) above the problems table. |
+
 
 ## Locale
 
@@ -351,14 +418,13 @@ $panel->plugin(
         ->reviews()                                   // call it before the plugin is added to the panel
         ->reviewsNavigationGroup('AI')
         ->reviewsNavigationLabel('Checks')            // default: "Reviews" (translated)
-        ->reviewsNavigationIcon('heroicon-o-check')   // default: Heroicon::OutlinedClipboardDocumentCheck
         ->reviewsNavigationSort(5)
         ->reviewsNavigationVisible(fn () => auth()->user()->isEditor())
 );
 ```
 
 - **Call `->reviews()` on the plugin before `$panel->plugin(...)` gets it** (as above, in one chain). Filament registers the plugin's pages, and builds the panel's routes from them, when the plugin is added.
-- `reviewsNavigationGroup()` (string, enum or closure), `reviewsNavigationLabel()` (string or closure), `reviewsNavigationIcon()` and `reviewsNavigationSort()` style the navigation item. `reviewsNavigationVisible(false)` (or a closure) hides only the navigation item: the pages stay reachable, for example from the "ready for review" notification.
+- `reviewsNavigationGroup()` (string, enum or closure), `reviewsNavigationLabel()` (string or closure) and `reviewsNavigationSort()` style the navigation item; its icon is `navigation.reviews` under [Icons](#icons). `reviewsNavigationVisible(false)` (or a closure) hides only the navigation item: the pages stay reachable, for example from the "ready for review" notification.
 - The plugin's [visibility gate](#per-panel-configuration-plugin) (`->visible()` / `->disabled()`) also closes both pages. A guest gets a 403. The "ready for review" link is built in the queue worker, where the gate is not evaluated (it may depend on the request): a recipient the gate shuts out gets a 403 from that link. Resume, which runs in a request, checks the gate (see below).
 - The routes are `filament.{panel}.pages.solaris-reviews` (index, `/solaris-reviews`) and `filament.{panel}.pages.solaris-reviews.review` (`/solaris-reviews/{run}`).
 
@@ -444,7 +510,6 @@ $panel->plugin(
         ->defaultProvider('anthropic', 'claude-sonnet-4-5')
         ->defaultTemperature(0.3)
         ->defaultMaxTokens(4096)
-        ->actionIcon('heroicon-o-sparkles')
         ->locales(['en', 'nl', 'fr'])
         ->promptLogging(true)
 );
@@ -469,11 +534,12 @@ Available setters (every Tier-1/2 config key has one):
 - **Option matching:** `optionFuzzyMatching()`, `optionFuzzyThreshold()`, `optionFuzzyMinLength()`
 - **Logging:** `promptLogging()`, `promptLoggingChannel()`
 - **Locales:** `locales()`
-- **Icons:** `actionIcon()`, `dictationIcon()`, `imageGenerationIcon()`, `conversationSendIcon()`, `conversationAttachmentIcon()`
 - **Tone:** `defaultTone()`
 - **Preset overrides:** `presetProvider()` (single, repeatable) and `presetProviders()` (bulk merge)
 - **Visibility gate:** `visible(bool|Closure)` and `disabled()`
-- **Review pages:** `reviews()`, `reviewsNavigationGroup()`, `reviewsNavigationLabel()`, `reviewsNavigationIcon()`, `reviewsNavigationSort()`, `reviewsNavigationVisible()` (see [Review pages](#review-pages))
+- **Review pages:** `reviews()`, `reviewsNavigationGroup()`, `reviewsNavigationLabel()`, `reviewsNavigationSort()`, `reviewsNavigationVisible()` (see [Review pages](#review-pages))
+
+Icons are not set per panel: see [Icons](#icons).
 
 **Visibility gate (`->visible(...)` / `->disabled()`).** Set a single panel-wide predicate; Solaris registers `->hidden(...)` on every Solaris action with the negated check, so it hard-AND's with whatever the consuming action sets via its own `->visible(...)`. Users can't accidentally show an action on a disabled panel. The gate also closes the [review pages](#review-pages).
 

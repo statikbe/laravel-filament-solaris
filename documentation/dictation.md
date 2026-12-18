@@ -161,7 +161,7 @@ RichEditor::make('slug')
 | `->lang(string)` | BCP 47 / ISO 639-1 language tag passed to the transcription API |
 | `->transcriptionProvider(string $provider, string $model)` | Override the transcription provider and model |
 | `->transcriptionTimeout(int $seconds)` | Override the transcription request timeout |
-| `->icon(string)` | Button icon (defaults to `icons.dictation` config value) |
+| `->icon(string)` | Button icon (defaults to the `action.dictation` icon, see [Configuration › Icons](configuration.md#icons)) |
 | `->label(string)` | Button tooltip / aria-label |
 | `->visible(bool\|Closure)` | Show or hide the button |
 | `->hidden(bool\|Closure)` | Inverse of `->visible()` |
