@@ -2,12 +2,14 @@
 
 use Filament\Facades\Filament;
 use Filament\Panel;
+use Filament\Support\Facades\FilamentIcon;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Sleep;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
@@ -229,7 +231,7 @@ it('registers the index with the configured navigation, and the review page with
     expect(Reviews::shouldRegisterNavigation())->toBeTrue()
         ->and(Reviews::getNavigationLabel())->toBe('Checks')
         ->and(Reviews::getNavigationGroup())->toBe('AI')
-        ->and(Reviews::getNavigationIcon())->toBe(Heroicon::OutlinedBeaker)
+        ->and(Reviews::getNavigationIcon())->toBe(Heroicon::OutlinedClipboardDocumentCheck)
         ->and(Reviews::getNavigationSort())->toBe(7)
         ->and(ReviewRun::shouldRegisterNavigation())->toBeFalse()
         ->and(Reviews::getUrl())->toBe(url('/reviews/solaris-reviews'))
@@ -244,7 +246,6 @@ it('registers the index with the configured navigation, and the review page with
     $plugin = FilamentSolarisPlugin::make();
     expect($plugin->getReviewsNavigationLabel())->toBe('Reviews')
         ->and($plugin->getReviewsNavigationGroup())->toBeNull()
-        ->and($plugin->getReviewsNavigationIcon())->toBe(Heroicon::OutlinedClipboardDocumentCheck)
         ->and($plugin->getReviewsNavigationSort())->toBeNull()
         ->and($plugin->isReviewsNavigationVisible())->toBeTrue();
 
@@ -949,6 +950,36 @@ it('searches the input and the reasons the viewer may see, not hidden exception 
         ->searchTable('category')->assertCanSeeTableRecords([$a])->assertCanNotSeeTableRecords([$b])
         ->searchTable('Bolt')->assertCanSeeTableRecords([$b])->assertCanNotSeeTableRecords([$a])
         ->searchTable('secret_table')->assertCanNotSeeTableRecords([$a, $b]);
+});
+
+it('takes the Reviews navigation icon from SolarisIcon, with no plugin setter for it', function () {
+    rpSignIn(1);
+    FilamentIcon::register(['solaris::navigation.reviews' => Heroicon::OutlinedBeaker]);
+
+    expect(Reviews::getNavigationIcon())->toBe(Heroicon::OutlinedBeaker)
+        ->and(method_exists(FilamentSolarisPlugin::class, 'reviewsNavigationIcon'))->toBeFalse()
+        ->and(method_exists(FilamentSolarisPlugin::class, 'getReviewsNavigationIcon'))->toBeFalse();
+});
+
+it('renders the overridden icons of the problem kinds and the error marker', function () {
+    $me = rpSignIn(1);
+    FilamentIcon::register([
+        'solaris::problems.tab.all' => 'heroicon-o-list-bullet',
+        'solaris::problems.kind.discard' => 'heroicon-o-trash',
+        'solaris::problems.error' => new HtmlString('<svg data-test="problem-error"></svg>'),
+        'solaris::review.row.open' => new HtmlString('<svg data-test="problem-open"></svg>'),
+    ]);
+    $run = rpClosedRunWithProblems($me, [['0', 'failure', 'a', null, true], ['1', 'discard', 'b', null, false]]);
+
+    $component = rpProblems($run);
+
+    expect($component->instance()->tabs())->toBe([
+        'all' => ['icon' => 'heroicon-o-list-bullet', 'color' => 'gray', 'count' => 2],
+        'failure' => ['icon' => 'heroicon-o-x-circle', 'color' => 'danger', 'count' => 1],
+        'discard' => ['icon' => 'heroicon-o-trash', 'color' => 'gray', 'count' => 1],
+    ]);
+
+    $component->assertSeeHtml('data-test="problem-error"')->assertSeeHtml('data-test="problem-open"');
 });
 
 it('shows kind tabs only when the run has more than one kind of problem', function () {

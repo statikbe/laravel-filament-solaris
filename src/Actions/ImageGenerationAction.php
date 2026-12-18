@@ -7,7 +7,7 @@ use Laravel\Ai\Prompts\ImagePrompt;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasImageGenerationPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
-use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Testing\ImageGenerationActionFake;
 
 class ImageGenerationAction extends SolarisAction
@@ -23,7 +23,7 @@ class ImageGenerationAction extends SolarisAction
     {
         parent::setUp();
 
-        $this->icon(FilamentSolaris::config()->getImageGenerationIcon());
+        $this->icon(SolarisIcon::ActionImageGeneration->resolve());
 
         $this->modalHeading(fn () => filament_solaris_trans('image_generation.modal_heading'));
 

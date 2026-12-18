@@ -83,7 +83,7 @@
             >
                 <span x-show="!sending">
                     <x-filament::icon
-                        :icon="Statikbe\FilamentSolaris\Facades\FilamentSolaris::config()->getConversationSendIcon()"
+                        :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ConversationSend->resolve()"
                         class="h-5 w-5"
                     />
                 </span>

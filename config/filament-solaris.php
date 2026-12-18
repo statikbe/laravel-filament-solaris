@@ -15,7 +15,6 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
-use Filament\Support\Icons\Heroicon;
 use Statikbe\FilamentSolaris\Factories\BooleanFactory;
 use Statikbe\FilamentSolaris\Factories\CheckboxListFactory;
 use Statikbe\FilamentSolaris\Factories\FileUploadFactory;
@@ -106,17 +105,23 @@ return [
     | Icons
     |--------------------------------------------------------------------------
     |
-    | Default icons for the Solaris action buttons. Each entry accepts a
-    | Heroicon name string or a BackedEnum that resolves to an icon name.
+    | Override any icon the package renders, keyed by its SolarisIcon value
+    | (the `solaris::` alias without the prefix). Values are an icon name
+    | string or a BackedEnum such as \Filament\Support\Icons\Heroicon.
+    | Anything not listed keeps its default.
+    |
+    | You can also use Filament's own alias system from a service provider:
+    | FilamentIcon::register(['solaris::action.ai' => ...]). That wins over
+    | this config. An icon set on one action (`->icon()`) wins over both.
+    |
+    | Run `php artisan solaris:icons` (or `--json`) to list every icon with
+    | its default, current value and a description of where it appears.
     |
     */
 
     'icons' => [
-        'action' => Heroicon::OutlinedSparkles,
-        'dictation' => Heroicon::OutlinedMicrophone,
-        'image_generation' => Heroicon::OutlinedPhoto,
-        'conversation_send' => Heroicon::OutlinedPaperAirplane,
-        'conversation_attachment' => Heroicon::OutlinedPaperClip,
+        // 'action.ai' => \Filament\Support\Icons\Heroicon::OutlinedBolt,
+        // 'review.tab.ready' => 'phosphor-check-circle',
     ],
 
     /*

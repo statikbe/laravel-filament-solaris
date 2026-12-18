@@ -92,7 +92,7 @@
                         {{-- A hand edit (spec 63): who, when, and per changed field the old and the new value. --}}
                         <li class="fi-solaris-review-edit rounded-lg border border-gray-200 p-3 dark:border-white/10">
                             <div class="mb-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-                                <x-filament::badge size="sm" color="gray" icon="heroicon-m-pencil-square">
+                                <x-filament::badge size="sm" color="gray" :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ReviewBadgeEdited->resolve()">
                                     {{ filled($entry['user_name'] ?? null)
                                         ? filament_solaris_trans('review.row.edited_by', ['name' => $entry['user_name']])
                                         : filament_solaris_trans('review.row.edited_by_unknown') }}
@@ -133,7 +133,7 @@
                             @endisset
                             @if (($entry['scope'] ?? null) === \Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement::SCOPE_ALL)
                                 {{-- A message applied to all rows of a tab (spec 64). --}}
-                                <x-filament::badge size="sm" color="info" icon="heroicon-m-queue-list">
+                                <x-filament::badge size="sm" color="info" :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ReviewBadgeSentToAll->resolve()">
                                     {{ filament_solaris_trans('review.row.sent_to_all') }}
                                 </x-filament::badge>
                             @endif

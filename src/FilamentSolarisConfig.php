@@ -2,7 +2,7 @@
 
 namespace Statikbe\FilamentSolaris;
 
-use Filament\Support\Icons\Heroicon;
+use Illuminate\Contracts\Support\Htmlable;
 use Laravel\Ai\Enums\Lab;
 use Locale;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris as FilamentSolarisFacade;
@@ -83,35 +83,15 @@ class FilamentSolarisConfig
     }
 
     /**
-     * Get the action icon.
+     * The icon overrides from `config('filament-solaris.icons')`, keyed by
+     * {@see Enums\SolarisIcon} value. Global only: registered as Filament icon
+     * aliases at boot, so a panel plugin cannot override them.
+     *
+     * @return array<string, string|\BackedEnum|Htmlable>
      */
-    public function getActionIcon(): string|\BackedEnum
+    public function getIconOverrides(): array
     {
-        return $this->resolveConfig('icons.action', Heroicon::OutlinedSparkles);
-    }
-
-    /**
-     * Get the dictation action icon.
-     */
-    public function getDictationIcon(): string|\BackedEnum
-    {
-        return $this->resolveConfig('icons.dictation', Heroicon::OutlinedMicrophone);
-    }
-
-    /**
-     * Get the conversational refinement send icon.
-     */
-    public function getConversationSendIcon(): string|\BackedEnum
-    {
-        return $this->resolveConfig('icons.conversation_send', Heroicon::OutlinedPaperAirplane);
-    }
-
-    /**
-     * Get the conversational refinement attach-files icon.
-     */
-    public function getConversationAttachmentIcon(): string|\BackedEnum
-    {
-        return $this->resolveConfig('icons.conversation_attachment', Heroicon::OutlinedPaperClip);
+        return (array) $this->packageConfig('icons', []);
     }
 
     /**
@@ -444,14 +424,6 @@ class FilamentSolarisConfig
     public function shouldEnableRichEditorToolbarButton(): bool
     {
         return (bool) $this->resolveConfig('transcription.enable_rich_editor_toolbar_btn', false);
-    }
-
-    /**
-     * Get the image generation icon.
-     */
-    public function getImageGenerationIcon(): string|\BackedEnum
-    {
-        return $this->resolveConfig('icons.image_generation', Heroicon::OutlinedPhoto);
     }
 
     /**

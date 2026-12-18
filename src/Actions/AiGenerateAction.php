@@ -8,7 +8,6 @@ use Filament\Notifications\Notification;
 use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\Size;
 use Filament\Support\Enums\Width;
-use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -35,6 +34,7 @@ use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Contracts\StagedRunConfigurator;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\ReviewOperation;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Filament\Pages\ReviewRun;
@@ -182,7 +182,7 @@ class AiGenerateAction extends SolarisAction
     {
         parent::setUp();
 
-        $this->icon(FilamentSolaris::config()->getActionIcon());
+        $this->icon(SolarisIcon::ActionAi->resolve());
 
         $this->schema(fn (AiGenerateAction $action): array => $action->getUserInputFormSchema());
 
@@ -1577,7 +1577,7 @@ class AiGenerateAction extends SolarisAction
             ->color('gray')
             ->modal(fn (): bool => $this->stagedReviewRun($review->getArguments()) !== null)
             ->requiresConfirmation()
-            ->modalIcon(Heroicon::OutlinedExclamationTriangle)
+            ->modalIcon(SolarisIcon::ReviewCloseConfirm->resolve())
             ->modalIconColor('warning')
             ->modalHeading((string) filament_solaris_trans('review.close.heading'))
             ->modalDescription(function () use ($review): ?string {
@@ -1698,7 +1698,7 @@ class AiGenerateAction extends SolarisAction
         return Action::make(self::RESUME_ACTION)
             ->modalHeading((string) filament_solaris_trans('review.unfinished.heading'))
             ->modalDescription((string) filament_solaris_trans('review.unfinished.description'))
-            ->modalIcon(Heroicon::OutlinedClock)
+            ->modalIcon(SolarisIcon::UnfinishedReviewsModal->resolve())
             ->modalWidth(Width::TwoExtraLarge)
             ->modalContent(function (Action $action): View {
                 $reviewable = $this->reviewableUnfinishedReviews();
@@ -1723,12 +1723,12 @@ class AiGenerateAction extends SolarisAction
             ->registerModalActions([
                 Action::make(self::RESUME_RUN_ACTION)
                     ->label((string) filament_solaris_trans('review.unfinished.resume'))
-                    ->icon(Heroicon::ArrowUturnRight)
+                    ->icon(SolarisIcon::UnfinishedReviewsResume->resolve())
                     ->size(Size::Small)
                     ->action(fn (array $arguments) => $this->resumeUnfinishedReview($arguments['runId'] ?? null)),
                 Action::make(self::DISCARD_RUN_ACTION)
                     ->label((string) filament_solaris_trans('review.unfinished.discard'))
-                    ->icon(Heroicon::Trash)
+                    ->icon(SolarisIcon::ReviewRunDiscard->resolve())
                     ->color('danger')
                     ->size(Size::Small)
                     ->requiresConfirmation()

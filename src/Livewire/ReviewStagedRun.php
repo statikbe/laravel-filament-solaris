@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Livewire;
 
+use BackedEnum;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -23,7 +24,6 @@ use Filament\Schemas\Schema;
 use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Support\Enums\Size;
 use Filament\Support\Enums\Width;
-use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
@@ -43,6 +43,7 @@ use Livewire\WithoutUrlPagination;
 use LogicException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\ReviewOperation;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
@@ -100,15 +101,15 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     /** The tab of rows with a field to look at (spec 61). */
     public const NEEDS_ATTENTION = 'needs_attention';
 
-    /** The table's tabs: icon and badge colour. */
+    /** The table's tabs: icon (resolved by {@see tabs()}) and badge colour. */
     public const TABS = [
-        'all' => ['icon' => 'heroicon-o-queue-list', 'color' => 'gray'],
-        'ready' => ['icon' => 'heroicon-o-check-circle', 'color' => 'success'],
+        'all' => ['icon' => SolarisIcon::ReviewTabAll, 'color' => 'gray'],
+        'ready' => ['icon' => SolarisIcon::ReviewTabReady, 'color' => 'success'],
         // Only on a run with field metadata (spec 61): rows with a field whose metadata needsAttention().
-        self::NEEDS_ATTENTION => ['icon' => 'heroicon-o-exclamation-triangle', 'color' => 'warning'],
-        'failed' => ['icon' => 'heroicon-o-x-circle', 'color' => 'danger'],
-        'commented' => ['icon' => 'heroicon-o-chat-bubble-left', 'color' => 'primary'],
-        'excluded' => ['icon' => 'heroicon-o-eye-slash', 'color' => 'gray'],
+        self::NEEDS_ATTENTION => ['icon' => SolarisIcon::ReviewTabNeedsAttention, 'color' => 'warning'],
+        'failed' => ['icon' => SolarisIcon::ReviewTabFailed, 'color' => 'danger'],
+        'commented' => ['icon' => SolarisIcon::ReviewTabCommented, 'color' => 'primary'],
+        'excluded' => ['icon' => SolarisIcon::ReviewTabExcluded, 'color' => 'gray'],
     ];
 
     public const PENDING_TIMEOUT_MS = 60000;
@@ -222,7 +223,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
      * The table's tabs with their icon, badge colour and the run's count
      * (unaffected by the search).
      *
-     * @return array<string, array{icon: string, color: string, count: int}>
+     * @return array<string, array{icon: string|BackedEnum|Htmlable, color: string, count: int}>
      */
     #[Unexposed]
     public function tabs(): array
@@ -243,7 +244,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 continue;
             }
 
-            $tabs[$key] = [...$tab, 'count' => $counts[$key]];
+            $tabs[$key] = [...$tab, 'icon' => $tab['icon']->resolve(), 'count' => $counts[$key]];
         }
 
         return $tabs;
@@ -298,7 +299,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             $badge = Text::make((string) filament_solaris_trans('review.edited'))
                 ->badge()
                 ->color('gray')
-                ->icon(Heroicon::PencilSquare);
+                ->icon(SolarisIcon::ReviewBadgeEdited->resolve());
 
             return new HtmlString('<span style="margin-inline-start: 0.5rem; display: inline-flex; vertical-align: middle;">'.MetadataBadgeRenderer::render($badge, $this)->toHtml().'</span>');
         }
@@ -427,13 +428,13 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 IconColumn::make('draft')
                     ->label((string) filament_solaris_trans('review.columns.draft'))
                     ->state(fn (SolarisStagedRecord $record): bool => $record->hasDraftComment())
-                    ->icon(fn (bool $state): ?Heroicon => $state ? Heroicon::ChatBubbleLeftEllipsis : null)
+                    ->icon(fn (bool $state): string|BackedEnum|Htmlable|null => $state ? SolarisIcon::ReviewColumnDraft->resolve() : null)
                     ->color('primary')
                     ->tooltip(fn (SolarisStagedRecord $record): ?string => $record->draft_comment),
                 IconColumn::make('changed')
                     ->label((string) filament_solaris_trans('review.columns.changed'))
                     ->state(fn (SolarisStagedRecord $record): bool => $turn !== null && $record->changed_in_turn === (int) $turn)
-                    ->icon(fn (bool $state): ?Heroicon => $state ? Heroicon::Sparkles : null)
+                    ->icon(fn (bool $state): string|BackedEnum|Htmlable|null => $state ? SolarisIcon::ReviewColumnChanged->resolve() : null)
                     ->color('info')
                     ->tooltip(fn (bool $state): ?string => $state ? (string) filament_solaris_trans('review.changed_tooltip') : null),
             ])
@@ -447,7 +448,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->toolbarActions([
                 BulkAction::make('comment')
                     ->label((string) filament_solaris_trans('review.actions.comment'))
-                    ->icon(Heroicon::ChatBubbleLeftEllipsis)
+                    ->icon(SolarisIcon::ReviewBulkComment->resolve())
                     ->schema([
                         Textarea::make('comment')
                             ->label((string) filament_solaris_trans('review.comment_field'))
@@ -461,7 +462,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                     ->visible(fn (): bool => $this->isOpen()),
                 BulkAction::make('exclude')
                     ->label((string) filament_solaris_trans('review.actions.exclude'))
-                    ->icon(Heroicon::EyeSlash)
+                    ->icon(SolarisIcon::ReviewRowExclude->resolve())
                     ->color('gray')
                     ->action(fn (Collection $records) => $this->updateSelected($records, fn (Builder $rows) => $rows
                         ->where('status', '!=', StagedRecordStatus::Excluded)
@@ -470,7 +471,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                     ->visible(fn (): bool => $this->isOpen()),
                 BulkAction::make('include')
                     ->label((string) filament_solaris_trans('review.actions.include'))
-                    ->icon(Heroicon::Eye)
+                    ->icon(SolarisIcon::ReviewRowInclude->resolve())
                     ->color('gray')
                     // Same rule as SolarisStagedRecord::include(): only failed rows carry a reason.
                     ->action(fn (Collection $records) => $this->updateSelected($records, function (Builder $rows): void {
@@ -481,7 +482,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                     ->visible(fn (): bool => $this->isOpen()),
                 BulkAction::make('clearDraft')
                     ->label((string) filament_solaris_trans('review.actions.clear_draft'))
-                    ->icon(Heroicon::XMark)
+                    ->icon(SolarisIcon::ReviewBulkClearDraft->resolve())
                     ->color('gray')
                     ->action(fn (Collection $records) => $this->updateSelected($records, fn (Builder $rows) => $rows->update(['draft_comment' => null])))
                     ->deselectRecordsAfterCompletion()
@@ -511,7 +512,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make('submitReview')
             ->label((string) filament_solaris_trans('review.actions.submit'))
-            ->icon(Heroicon::PaperAirplane)
+            ->icon(SolarisIcon::ReviewRunSubmit->resolve())
             ->visible(fn (): bool => $this->isOpen())
             ->action(function (): void {
                 $this->getSchema('messageForm')?->getState(); // validates the max length
@@ -536,10 +537,10 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make('applyToAll')
             ->label(fn (): string => $this->applyToAllLabel())
-            ->icon(Heroicon::QueueList)
+            ->icon(SolarisIcon::ReviewRunApplyToAll->resolve())
             ->color('gray')
             ->requiresConfirmation()
-            ->modalIcon(Heroicon::PaperAirplane)
+            ->modalIcon(SolarisIcon::ReviewRunApplyToAllConfirm->resolve())
             ->modalHeading((string) filament_solaris_trans('review.confirm.apply_heading'))
             ->modalDescription(fn (): string => $this->applyToAllDescription())
             ->visible(fn (): bool => $this->isOpen())
@@ -620,7 +621,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make('approve')
             ->label(fn (): string => filament_solaris_trans_choice('review.actions.approve', $this->counts()['ready'], ['count' => $this->counts()['ready']]))
-            ->icon(Heroicon::Check)
+            ->icon(SolarisIcon::ReviewRunApprove->resolve())
             ->color('success')
             ->requiresConfirmation()
             ->modalHeading((string) filament_solaris_trans('review.confirm.approve_heading'))
@@ -633,7 +634,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make('discard')
             ->label((string) filament_solaris_trans('review.actions.discard'))
-            ->icon(Heroicon::Trash)
+            ->icon(SolarisIcon::ReviewRunDiscard->resolve())
             ->color('danger')
             ->requiresConfirmation()
             ->modalHeading((string) filament_solaris_trans('review.confirm.discard_heading'))
@@ -807,7 +808,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make('review')
             ->label((string) filament_solaris_trans('review.actions.open'))
-            ->icon(Heroicon::Eye)
+            ->icon(SolarisIcon::ReviewRowOpen->resolve())
             ->iconButton()
             ->modalHeading(fn (SolarisStagedRecord $record): string => $this->rowHeading($record))
             ->modalWidth(Width::FiveExtraLarge)
@@ -857,7 +858,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return $review->makeModalSubmitAction('saveRow', [self::SAVE_ARGUMENT => true])
             ->label((string) filament_solaris_trans('review.actions.save_changes'))
-            ->icon(Heroicon::Check)
+            ->icon(SolarisIcon::ReviewRowSave->resolve())
             ->color('primary');
     }
 
@@ -871,7 +872,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make('editRow')
             ->label((string) filament_solaris_trans('review.actions.edit'))
-            ->icon(Heroicon::PencilSquare)
+            ->icon(SolarisIcon::ReviewRowEdit->resolve())
             ->color('gray')
             ->size(Size::Small)
             ->visible(fn (): bool => $this->canEditRows())
@@ -1142,7 +1143,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make($name)
             ->label((string) filament_solaris_trans('review.actions.'.($step < 0 ? 'previous' : 'next')))
-            ->icon($step < 0 ? Heroicon::ChevronLeft : Heroicon::ChevronRight)
+            ->icon(($step < 0 ? SolarisIcon::ReviewRowPrevious : SolarisIcon::ReviewRowNext)->resolve())
             ->color('gray')
             ->disabled(fn (SolarisStagedRecord $record): bool => $this->neighbourKey($record, $step) === null)
             ->action(function (SolarisStagedRecord $record) use ($step): void {
@@ -1239,7 +1240,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make($name)
             ->label((string) filament_solaris_trans('review.actions.exclude'))
-            ->icon(Heroicon::EyeSlash)
+            ->icon(SolarisIcon::ReviewRowExclude->resolve())
             ->color('gray')
             ->visible(fn (SolarisStagedRecord $record): bool => $this->isOpen() && ! $record->isExcluded())
             ->action(fn (SolarisStagedRecord $record) => $this->whileOpen(fn () => $record->exclude()));
@@ -1249,7 +1250,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     {
         return Action::make($name)
             ->label((string) filament_solaris_trans('review.actions.include'))
-            ->icon(Heroicon::Eye)
+            ->icon(SolarisIcon::ReviewRowInclude->resolve())
             ->color('gray')
             ->visible(fn (SolarisStagedRecord $record): bool => $this->isOpen() && $record->isExcluded())
             ->action(fn (SolarisStagedRecord $record) => $this->whileOpen(fn () => $record->include()));

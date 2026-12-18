@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Livewire;
 
+use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
@@ -9,16 +10,17 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Support\Enums\Width;
-use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithoutUrlPagination;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
@@ -46,11 +48,11 @@ class ReviewRunProblems extends Component implements HasActions, HasSchemas, Has
     /** Inputs longer than this are truncated in the table, the full input in a tooltip. */
     public const TRUNCATE_AT = 80;
 
-    /** The kinds of problem: icon and badge colour. */
+    /** The kinds of problem: icon (resolved by {@see tabs()}) and badge colour. */
     public const KINDS = [
-        'failure' => ['icon' => 'heroicon-o-x-circle', 'color' => 'danger'],
-        'discard' => ['icon' => 'heroicon-o-minus-circle', 'color' => 'gray'],
-        'hook_error' => ['icon' => 'heroicon-o-exclamation-triangle', 'color' => 'warning'],
+        'failure' => ['icon' => SolarisIcon::ProblemsKindFailure, 'color' => 'danger'],
+        'discard' => ['icon' => SolarisIcon::ProblemsKindDiscard, 'color' => 'gray'],
+        'hook_error' => ['icon' => SolarisIcon::ProblemsKindHookError, 'color' => 'warning'],
     ];
 
     #[Locked]
@@ -91,7 +93,7 @@ class ReviewRunProblems extends Component implements HasActions, HasSchemas, Has
      * The kind tabs with their count, only when the run has more than one
      * kind of problem; otherwise none.
      *
-     * @return array<string, array{icon: string, color: string, count: int}>
+     * @return array<string, array{icon: string|BackedEnum|Htmlable, color: string, count: int}>
      */
     #[Unexposed]
     public function tabs(): array
@@ -107,11 +109,11 @@ class ReviewRunProblems extends Component implements HasActions, HasSchemas, Has
             return [];
         }
 
-        $tabs = ['all' => ['icon' => 'heroicon-o-queue-list', 'color' => 'gray', 'count' => array_sum($counts)]];
+        $tabs = ['all' => ['icon' => SolarisIcon::ProblemsTabAll->resolve(), 'color' => 'gray', 'count' => array_sum($counts)]];
 
         foreach (self::KINDS as $kind => $tab) {
             if (isset($counts[$kind])) {
-                $tabs[$kind] = [...$tab, 'count' => $counts[$kind]];
+                $tabs[$kind] = [...$tab, 'icon' => $tab['icon']->resolve(), 'count' => $counts[$kind]];
             }
         }
 
@@ -146,7 +148,7 @@ class ReviewRunProblems extends Component implements HasActions, HasSchemas, Has
                     ->badge()
                     ->state(fn (SolarisBatchProblem $record): string => $this->kindLabel($record->type))
                     ->color(fn (SolarisBatchProblem $record): string => self::KINDS[$record->type]['color'] ?? 'gray')
-                    ->icon(fn (SolarisBatchProblem $record): ?string => $record->is_error ? 'heroicon-m-exclamation-triangle' : null)
+                    ->icon(fn (SolarisBatchProblem $record): string|BackedEnum|Htmlable|null => $record->is_error ? SolarisIcon::ProblemsError->resolve() : null)
                     ->tooltip(fn (SolarisBatchProblem $record): ?string => $record->is_error ? (string) filament_solaris_trans('reviews.problems.error_tooltip') : null),
                 TextColumn::make('input')
                     ->label((string) filament_solaris_trans('reviews.problems.columns.input'))
@@ -299,7 +301,7 @@ class ReviewRunProblems extends Component implements HasActions, HasSchemas, Has
     {
         return Action::make('view')
             ->label((string) filament_solaris_trans('review.actions.open'))
-            ->icon(Heroicon::Eye)
+            ->icon(SolarisIcon::ReviewRowOpen->resolve())
             ->iconButton()
             ->modalHeading(fn (SolarisBatchProblem $record): string => (string) filament_solaris_trans(
                 'reviews.problems.heading.'.$this->identifierLabel(),
@@ -332,7 +334,7 @@ class ReviewRunProblems extends Component implements HasActions, HasSchemas, Has
         return array_map(
             fn (BatchReportFormat $format): Action => Action::make('download_'.$format->value)
                 ->label((string) filament_solaris_trans('reviews.page.download_'.$format->value))
-                ->icon(Heroicon::OutlinedArrowDownTray)
+                ->icon(SolarisIcon::ProblemsDownload->resolve())
                 ->color('gray')
                 ->url(BatchFailureReport::downloadUrl($this->runId, $format)),
             [BatchReportFormat::Csv, BatchReportFormat::Xlsx],

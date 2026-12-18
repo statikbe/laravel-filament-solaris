@@ -14,6 +14,7 @@ use Laravel\Ai\Exceptions\RateLimitedException;
 use Laravel\Ai\Files\Base64Audio;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 
@@ -223,7 +224,7 @@ trait HandlesDictation
      */
     protected function setUpDictationModal(?Closure $extraSchema = null): void
     {
-        $this->icon(FilamentSolaris::config()->getDictationIcon());
+        $this->icon(SolarisIcon::ActionDictation->resolve());
 
         $this->modalContent(function () {
             /** @var view-string $viewName */

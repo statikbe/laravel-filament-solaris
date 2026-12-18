@@ -3,6 +3,7 @@
 use Filament\Facades\Filament;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\FilamentSolarisConfig;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
 use Statikbe\FilamentSolaris\Prompts\Presets\ClassificationPreset;
 use Statikbe\FilamentSolaris\Prompts\Presets\SummaryPreset;
@@ -175,15 +176,14 @@ it('overrides locales via the plugin', function () {
     expect(FilamentSolaris::config()->getSupportedLocales())->toBe(['fr', 'nl']);
 });
 
-it('overrides icons via the plugin', function () {
-    registerSolarisPlugin()
-        ->actionIcon('heroicon-o-star')
-        ->dictationIcon('heroicon-o-mic')
-        ->imageGenerationIcon('heroicon-o-photo');
+it('has no per-panel icon setters: icons are global, via config or FilamentIcon (spec 65)', function () {
+    foreach (['actionIcon', 'dictationIcon', 'imageGenerationIcon', 'conversationSendIcon', 'conversationAttachmentIcon', 'reviewsNavigationIcon'] as $setter) {
+        expect(method_exists(FilamentSolarisPlugin::class, $setter))->toBeFalse("{$setter}() should be gone");
+    }
 
-    expect(FilamentSolaris::config()->getActionIcon())->toBe('heroicon-o-star')
-        ->and(FilamentSolaris::config()->getDictationIcon())->toBe('heroicon-o-mic')
-        ->and(FilamentSolaris::config()->getImageGenerationIcon())->toBe('heroicon-o-photo');
+    foreach (['getActionIcon', 'getDictationIcon', 'getImageGenerationIcon', 'getConversationSendIcon', 'getConversationAttachmentIcon'] as $getter) {
+        expect(method_exists(FilamentSolarisConfig::class, $getter))->toBeFalse("{$getter}() should be gone");
+    }
 });
 
 it('overrides default tone via the plugin', function () {

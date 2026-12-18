@@ -6,13 +6,17 @@ use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
 use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Facades\FilamentAsset;
+use Filament\Support\Facades\FilamentIcon;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Statikbe\FilamentSolaris\Commands\ListIconsCommand;
 use Statikbe\FilamentSolaris\Commands\PruneBatchRunsCommand;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris as FilamentSolarisFacade;
 use Statikbe\FilamentSolaris\Factories\SpatieMediaLibraryFileUploadFactory;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
@@ -40,6 +44,7 @@ class FilamentSolarisServiceProvider extends PackageServiceProvider
             ->hasMigration('add_metadata_to_solaris_staged_records_table')
             ->hasMigration('add_edited_fields_to_solaris_staged_records_table')
             ->hasCommand(PruneBatchRunsCommand::class)
+            ->hasCommand(ListIconsCommand::class)
             ->hasRoute('web');
     }
 
@@ -47,6 +52,19 @@ class FilamentSolarisServiceProvider extends PackageServiceProvider
     {
         $this->app->singleton(FilamentSolarisConfig::class);
         $this->app->singleton(FilamentSolaris::class);
+
+        // Registered before app providers boot, so a host's own FilamentIcon::register() always wins over config (spec 65).
+        FilamentIcon::register($this->getIcons());
+    }
+
+    /**
+     * The `icons` config overrides as Filament icon aliases (`solaris::<value>`).
+     *
+     * @return array<string, string|\BackedEnum|Htmlable>
+     */
+    protected function getIcons(): array
+    {
+        return SolarisIcon::configOverrides();
     }
 
     public function packageBooted(): void

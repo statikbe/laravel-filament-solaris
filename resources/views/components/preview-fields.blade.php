@@ -33,7 +33,7 @@
                         }"
                     >
                         <x-filament::icon
-                            icon="heroicon-m-information-circle"
+                            :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::PreviewFieldMetadata->resolve()"
                             class="h-4 w-4 text-gray-400 dark:text-gray-500"
                         />
                     </span>

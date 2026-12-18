@@ -40,10 +40,10 @@
             }"
         >
             <span x-show="!uploaded">
-                <x-heroicon-o-microphone class="h-8 w-8 text-white" />
+                <x-filament::icon :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::DictationRecord->resolve()" :size="\Filament\Support\Enums\IconSize::TwoExtraLarge" class="text-white" />
             </span>
             <span x-show="uploaded" x-cloak>
-                <x-heroicon-o-check class="h-8 w-8 text-white" />
+                <x-filament::icon :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::DictationUploaded->resolve()" :size="\Filament\Support\Enums\IconSize::TwoExtraLarge" class="text-white" />
             </span>
         </button>
 

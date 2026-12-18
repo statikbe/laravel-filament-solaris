@@ -44,7 +44,7 @@
         :title="@js(filament_solaris_trans('conversation.attach_files'))"
     >
         <x-filament::icon
-            :icon="\Statikbe\FilamentSolaris\Facades\FilamentSolaris::config()->getConversationAttachmentIcon()"
+            :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ConversationAttachment->resolve()"
             class="h-4 w-4"
         />
     </button>

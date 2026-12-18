@@ -7,9 +7,10 @@ use Closure;
 use Filament\Forms\Components\RichEditor\Plugins\Contracts\HasToolbarButtons;
 use Filament\Forms\Components\RichEditor\Plugins\Contracts\RichContentPlugin;
 use Filament\Forms\Components\RichEditor\RichEditorTool;
+use Illuminate\Contracts\Support\Htmlable;
 use Laravel\Ai\Enums\Lab;
 use Statikbe\FilamentSolaris\Actions\DictationToolbarAction;
-use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Tiptap\Core\Extension;
 
 /**
@@ -200,9 +201,9 @@ class DictationRichEditorPlugin implements HasToolbarButtons, RichContentPlugin
         return $action;
     }
 
-    protected function resolveIcon(): string|BackedEnum
+    protected function resolveIcon(): string|BackedEnum|Htmlable
     {
-        return value($this->icon) ?? FilamentSolaris::config()->getDictationIcon();
+        return value($this->icon) ?? SolarisIcon::ActionDictation->resolve();
     }
 
     protected function resolveLabel(): string

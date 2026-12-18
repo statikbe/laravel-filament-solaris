@@ -2,9 +2,11 @@
 
 use Filament\Actions\Testing\TestAction;
 use Filament\Notifications\Notification;
+use Filament\Support\Facades\FilamentIcon;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -224,6 +226,26 @@ it('shows a tab per state with its icon and the run\'s count, and no state filte
         ->assertSee(['All', 'Ready', 'Failed', 'Commented', 'Excluded']);
 
     expect($component->instance()->getTable()->getFilters())->toBe([]);
+});
+
+it('renders the overridden icons of the tabs, the row actions and the markers', function () {
+    FilamentIcon::register([
+        'solaris::review.tab.ready' => 'heroicon-o-hand-thumb-up',
+        'solaris::review.row.open' => new HtmlString('<svg data-test="row-open"></svg>'),
+        'solaris::review.row.exclude' => new HtmlString('<svg data-test="row-exclude"></svg>'),
+        'solaris::review.column.draft' => new HtmlString('<svg data-test="draft"></svg>'),
+    ]);
+    $run = stageReviewRun();
+    reviewRow($run, 0)->addDraftComment('Shorter');
+
+    $component = reviewComponent($run);
+
+    expect($component->instance()->tabs()['ready']['icon'])->toBe('heroicon-o-hand-thumb-up')
+        ->and($component->instance()->tabs()['all']['icon'])->toBe('heroicon-o-queue-list');
+
+    $component->assertSeeHtml('data-test="row-open"')
+        ->assertSeeHtml('data-test="row-exclude"')
+        ->assertSeeHtml('data-test="draft"');
 });
 
 it('ignores an unknown tab', function () {

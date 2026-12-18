@@ -68,7 +68,7 @@
 
         @if ($state !== 'review')
             <div>
-                <x-filament::link :href="$this->indexUrl()" icon="heroicon-o-arrow-left">
+                <x-filament::link :href="$this->indexUrl()" :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ReviewRunBack->resolve()">
                     {{ filament_solaris_trans('reviews.page.back') }}
                 </x-filament::link>
             </div>

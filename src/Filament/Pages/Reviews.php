@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
@@ -82,7 +83,7 @@ class Reviews extends Page implements HasTable
 
     public static function getNavigationIcon(): string|BackedEnum|Htmlable|null
     {
-        return FilamentSolarisPlugin::current()?->getReviewsNavigationIcon();
+        return SolarisIcon::NavigationReviews->resolve();
     }
 
     public static function getNavigationSort(): ?int

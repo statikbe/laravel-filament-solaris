@@ -29,7 +29,7 @@
         @if ($errorSummary !== null)
             <x-filament::callout
                 color="danger"
-                icon="heroicon-o-exclamation-triangle"
+                :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ReviewErrors->resolve()"
                 :heading="filament_solaris_trans_choice('review.errors.heading', $errorSummary['count'], ['count' => $errorSummary['count']])"
                 :description="$errorSummary['reason']"
             />

@@ -2,12 +2,10 @@
 
 namespace Statikbe\FilamentSolaris;
 
-use BackedEnum;
 use Closure;
 use Filament\Contracts\Plugin;
 use Filament\Facades\Filament;
 use Filament\Panel;
-use Filament\Support\Icons\Heroicon;
 use Laravel\Ai\Enums\Lab;
 use Statikbe\FilamentSolaris\Filament\Pages\ReviewRun;
 use Statikbe\FilamentSolaris\Filament\Pages\Reviews;
@@ -58,8 +56,6 @@ class FilamentSolarisPlugin implements Plugin
     protected string|UnitEnum|Closure|null $reviewsNavigationGroup = null;
 
     protected string|Closure|null $reviewsNavigationLabel = null;
-
-    protected string|BackedEnum|null $reviewsNavigationIcon = Heroicon::OutlinedClipboardDocumentCheck;
 
     protected ?int $reviewsNavigationSort = null;
 
@@ -299,35 +295,6 @@ class FilamentSolarisPlugin implements Plugin
     }
 
     // ──────────────────────────────────────────────────────────────
-    //  Icons
-    // ──────────────────────────────────────────────────────────────
-
-    public function actionIcon(string|BackedEnum $icon): static
-    {
-        return $this->override('icons.action', $icon);
-    }
-
-    public function dictationIcon(string|BackedEnum $icon): static
-    {
-        return $this->override('icons.dictation', $icon);
-    }
-
-    public function imageGenerationIcon(string|BackedEnum $icon): static
-    {
-        return $this->override('icons.image_generation', $icon);
-    }
-
-    public function conversationSendIcon(string|BackedEnum $icon): static
-    {
-        return $this->override('icons.conversation_send', $icon);
-    }
-
-    public function conversationAttachmentIcon(string|BackedEnum $icon): static
-    {
-        return $this->override('icons.conversation_attachment', $icon);
-    }
-
-    // ──────────────────────────────────────────────────────────────
     //  Tone
     // ──────────────────────────────────────────────────────────────
 
@@ -477,18 +444,6 @@ class FilamentSolarisPlugin implements Plugin
     public function getReviewsNavigationLabel(): string
     {
         return (string) (value($this->reviewsNavigationLabel) ?? filament_solaris_trans('reviews.navigation_label'));
-    }
-
-    public function reviewsNavigationIcon(string|BackedEnum|null $icon): static
-    {
-        $this->reviewsNavigationIcon = $icon;
-
-        return $this;
-    }
-
-    public function getReviewsNavigationIcon(): string|BackedEnum|null
-    {
-        return $this->reviewsNavigationIcon;
     }
 
     public function reviewsNavigationSort(?int $sort): static

@@ -11,7 +11,7 @@ use Statikbe\FilamentSolaris\Concerns\HasFieldMetadata;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
-use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\MetadataBadgeRenderer;
@@ -41,7 +41,7 @@ class AiFormAction extends SolarisAction
     {
         parent::setUp();
 
-        $this->icon(FilamentSolaris::config()->getActionIcon());
+        $this->icon(SolarisIcon::ActionAi->resolve());
 
         $this->requiresConfirmation(function (AiFormAction $action): bool {
             if ($this->hasPreviewData()) {
