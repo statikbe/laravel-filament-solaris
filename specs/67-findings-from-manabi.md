@@ -28,6 +28,13 @@
 7. **Files stay in the stored run config** until the run is pruned, also after approve or discard.
    Clear them when the run closes: smaller rows, and better for privacy.
 8. **No labels for schema fields** on the review page when using `->schema()`; it shows field names.
+9. **The review doesn't show the attachment.** The row window says "Generated from scratch: there is
+   no source row", while the reviewer wants to compare the words with the photo.
+10. **The failure notification gives no reason or next step**: "Preparing the review failed — 1 of 1
+    rows could not be prepared" for a single photo.
+11. **`attachments()` on `AiGenerator` takes no uploads**, unlike the actions. An app that calls
+    laravel/ai's `Image::fromUpload()` itself sends a Livewire upload as `application/octet-stream`,
+    which Anthropic refuses. Accept an `UploadedFile` and detect its type, as `FileUploadFactory` does.
 
 ## Went well
 
