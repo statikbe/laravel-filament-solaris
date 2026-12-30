@@ -1026,3 +1026,9 @@ it('records how a run identifies its rows when it is staged', function () {
 
     expect($run->meta['staging']['identified_by'])->toBe('key');
 });
+
+it('has a general title when no run is loaded', function () {
+    // Filament Shield resolves every page without mounting it and reads its title.
+    expect(resolve(ReviewRun::class)->getTitle())
+        ->toBe(filament_solaris_trans('reviews.page.breadcrumb'));
+});

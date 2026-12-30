@@ -83,8 +83,16 @@ class ReviewRun extends Page
         $this->authorizeReview();
     }
 
+    /**
+     * Without a run (the page is resolved but not mounted, as Filament Shield's
+     * `shield:generate` does to label its permission) the title is a general one.
+     */
     public function getTitle(): string|Htmlable
     {
+        if (! isset($this->runId)) {
+            return (string) filament_solaris_trans('reviews.page.breadcrumb');
+        }
+
         return (string) filament_solaris_trans('reviews.page.title', ['action' => Str::headline($this->run()->action_name)]);
     }
 
