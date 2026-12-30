@@ -2,6 +2,14 @@
 
 All notable changes to `laravel-filament-solaris` will be documented in this file.
 
+## v0.5.1 - 2026-12-30
+
+### Fixed
+
+- `shield:generate` (Filament Shield) no longer crashes when review pages are enabled with `->reviews()`: the review page has a general title when no run is loaded.
+
+**Full Changelog**: https://github.com/statikbe/laravel-filament-solaris/compare/0.5.0...0.5.1
+
 ## v0.5.0 - 2026-12-30
 
 0.5.0 is a large release. **Upgrading from 0.4.x? Read [UPGRADING.md](https://github.com/statikbe/laravel-filament-solaris/blob/main/UPGRADING.md) first**: drain your queues, move to Filament 5 and laravel/ai 1.4.2+, publish and run the new migrations, and rename any customised icon keys.
@@ -48,9 +56,13 @@ All notable changes to `laravel-filament-solaris` will be documented in this fil
 See [spec 57](https://github.com/statikbe/laravel-filament-solaris/blob/main/specs/57-cleanup.md).
 
 - **Drain your queues before upgrading from 0.4.x.** `ProcessChunkJob` and `BatchRunConfig` no longer restore payloads serialised by an older version (the `__unserialize` upgrade code is gone), so jobs queued before the upgrade fail. Let the workers finish all Solaris jobs first.
+  
 - Batch run rows must come from `SolarisBatchRun::start()`. It now always writes the `collect_results` and `completionMessage` meta keys (both parameters are required), and `FinalizeRun` / `NotifyOnBatchCompletion` no longer fall back when a meta key is missing: a run row made by hand (for example in your tests) breaks finalization. `BatchRunConfig::$actionClass` is now a required `string`.
+  
 - `ComponentFactory::toFormValueFromFile()` gained `?string $disk = null, ?string $directory = null, ?string $visibility = null` parameters. Custom factories implementing it must add them to their signature.
+  
 - `AiGenerateAction` with `->forModel()` + `->handleUsing()` and no `->sourceRecords()` now runs as a from-scratch batch run (`Rows::generate($count)` + `Handle::bulk(...)`):
+  
   - The handler receives `RowResult[]` instead of a `BatchResponse` (as `$rows`; `$data` is still injected as an alias of `$rows`). Read each row from `$row->output`.
   - A class handler must implement `ChunkHandler`.
   - The batch completion notification is shown after the run. Turn it off with `->onCompletion([])` or set its title with `->completionMessage()`.
@@ -60,8 +72,11 @@ See [spec 57](https://github.com/statikbe/laravel-filament-solaris/blob/main/spe
   - A custom `->outputSchema()` single call is unchanged: the handler gets the raw, unsanitized array.
   
 - `AiGenerateAction` validation now comes from `AiGenerator` for three rules, which throw an `InvalidArgumentException` (a `LogicException`) with the generator's message instead of a `RuntimeException`: `->outputSchema()` together with `->forModel()`, `->createRecords()` / `->updateRecords()` without `->forModel()`, and `->updateRecords()` without `->sourceRecords()`. Code catching `RuntimeException` around these must adapt. The "requires a schema source" rule and the action's other rules stay `RuntimeException`s.
+  
 - `AiGenerateAction::conversational()` (with `true` or a Closure) throws an `InvalidArgumentException` when the action is configured, instead of failing when it is clicked. (`::withPreview()` was rejected the same way by spec 57; spec 59 lifts that: see Changed.)
+  
 - The `$row` → `$rows` guard is gone: a `fn ($row)` prompt or `->rowAttachments()` closure on `AiGenerateAction` no longer throws a `LogicException` with a hint, it fails with Filament's `BindingResolutionException` (`[$row] was unresolvable`). Declare `$rows` (or `$source` on `->rowAttachments()`).
+  
 
 ### Breaking — test fakes
 
