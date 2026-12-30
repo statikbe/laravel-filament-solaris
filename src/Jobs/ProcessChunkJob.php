@@ -646,7 +646,6 @@ class ProcessChunkJob implements ShouldQueue
     {
         $config = $this->config;
         $properties = $this->fieldMetadata()?->wrap($this->perRowSchema(...)) ?? $this->perRowSchema(...);
-
         $sourced = $this->rowDescriptors !== [];
 
         return static function (JsonSchemaTypeFactory $schema) use ($config, $properties, $sourced): array {

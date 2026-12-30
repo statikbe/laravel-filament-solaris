@@ -31,8 +31,9 @@ use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
  *
  * A queued staging run (spec 60, status `Staging`) ends `Staged` instead — its
  * rows wait for review, so no completion event or handlers yet (they run when it
- * is approved) — or `Completed` when the AI found no records to review (spec 68), or `Failed` (cancelled, or a job failed), which fires the
- * completion event; either way its user is told ({@see NotifyOnStagedRun}).
+ * is approved). It ends `Completed` when the AI found no records to review
+ * (spec 68), or `Failed` (cancelled, or a job failed); both fire the completion
+ * event. Its user is told in every case ({@see NotifyOnStagedRun}).
  *
  * A queued approve of a staged run (spec 60) finishes like any queued run, then
  * deletes its staged rows when it completed; a failed approve keeps them, as a
@@ -91,7 +92,8 @@ class FinalizeRun implements ShouldQueue
             hookErrors: SolarisBatchProblem::where('batch_run_id', $run->id)->where('type', 'hook_error')->count(),
             results: $results,
             resultsTruncated: $resultsTruncated,
-            // Only a run without source rows has no total, and an approved one got it from its staged rows.
+            // No total: a run without source rows (an approved one got it from its staged rows), or
+            // an uncountable source, whose rows always count as succeeded or failed.
             nothingFound: $status === BatchRunStatus::Completed && $run->total === null && $run->succeeded + $run->failed === 0,
         );
 

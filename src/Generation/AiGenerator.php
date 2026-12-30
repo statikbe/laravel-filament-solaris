@@ -3019,7 +3019,8 @@ class AiGenerator
 
     /**
      * A per-row attachments closure returns a File or a list of Files (an
-     * UploadedFile is converted); a single one is wrapped. Anything else throws (the row fails with `attachments error:`).
+     * UploadedFile is converted); a single one is wrapped. Anything else throws
+     * (the row fails with `attachments error:`).
      *
      * @return array<int, File>
      */

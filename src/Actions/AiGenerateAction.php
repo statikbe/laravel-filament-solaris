@@ -823,8 +823,8 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * Translate this action's resolved from-scratch config into a headless
-     * {@see AiGenerator} (forModel, no source): ->count() generated or ->extract()ed rows into
-     * createRecords or the handler.
+     * {@see AiGenerator} (forModel, no source): ->count() generated or
+     * ->extract()ed rows into createRecords or the handler.
      *
      * @param  array<string, mixed>  $userInput
      */
