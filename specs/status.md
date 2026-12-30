@@ -5,16 +5,16 @@
 > numbered specs in this directory. Architecture diagrams live in
 > [`../documentation/architecture.md`](../documentation/architecture.md).
 >
-> **Last reviewed:** 2026-12-09.
+> **Last reviewed:** 2026-12-30.
 
 ## Repo state
 
 | | |
 |---|---|
-| Suite | 2154 Pest tests (observed 2026-12-09 on `main`, `--parallel`), PHPStan level 5 |
-| Numbered specs | 64 in `specs/` |
-| Release | 0.5.0 in preparation (branch `release/0.5.0`, 2026-12-11): UPGRADING.md, docs pass, release notes; then try it in knxcou and Pacioli, then the form side of 39, then 1.0 |
-| Unpushed | `release/0.5.0` only |
+| Suite | 2284 Pest tests (observed 2026-12-30 on `main`, `--parallel`), PHPStan level 5 |
+| Numbered specs | 68 in `specs/` |
+| Release | 0.5.1 (2026-12-30), on GitHub and Packagist |
+| In use | Manabi (photo import with review, since 0.5.1) |
 
 ---
 
@@ -32,7 +32,9 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
 2. ✅ **Spec 58** — fakes on laravel/ai's `Agent::fake()` / `Image::fake()` / `Transcription::fake()`,
    a native `AiGenerator::fake()`, no fake branches in production code, a shared AI-call helper.
    Merged 2026-12-04.
-3. **Release 0.5.0** — in preparation (Sten, 2026-12-11): release now, test it in knxcou and Pacioli, then the form side of spec 39 while small breaking changes are still allowed, then 1.0.
+3. ✅ **Release 0.5.0 and 0.5.1** — 2026-12-30. Used in Manabi the same day; the findings are in
+   [spec 67](67-findings-from-manabi.md) and set the order under *Next releases* below. Still to try:
+   knxcou and Pacioli.
 4. **[Spec 39](39-conversational-preview-exploration.md)** — `refine()` through `AiGenerator` and
    continuing conversations via `RemembersConversations` (now unblocked: laravel/ai 1.4.2 rehydrates
    attachments), shared conversational + preview, staging store. Slice 1 ✅
@@ -53,6 +55,28 @@ Agreed 2026-11-23. Everything since 0.4.1 sits under CHANGELOG *Unreleased*.
 6. **Release 1.0.**
 
 Track B (consumer-driven) and Track C (backlog) are picked up alongside, as needed.
+
+### Next releases
+
+Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
+[spec 67](67-findings-from-manabi.md). A topic without a spec gets one just before it is built.
+
+| Release | Topic | Spec |
+|---|---|---|
+| **0.5.2** | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), approved |
+| **0.6** | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | none yet |
+| | Fixed attributes on `Create::records()` (F6; the same as knxcou's `recordAttributes()` in Track B) and run context that stays out of the prompt (F5) | none yet |
+| | Queue a class handler without source rows from `AiGenerateAction` (F4) | none yet |
+| | Labels for schema fields (F8), a reason in the failure notification (F10) | none yet |
+| **0.7** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
+| **Later** | Repeater as a target field | [66](66-repeater-target-fields.md), proposal |
+| | Translatable fields: translate from one locale to another with the Lara Zeus locale switcher; JSON columns in `forModel()` | none yet |
+| | Builder / content blocks; needs spec 66 and updating items in place first | 66 §7 only |
+| | Setup: an install command (config, migrations, theme `@source` check) | none yet |
+| | Docs: `retry_after` and worker timeouts against AI timeouts and retry waits | none yet |
+
+**Open (Sten):** where the form side of spec 39 (step 4) goes. It was next before 1.0, while small
+breaking changes are still allowed; this table does not place it yet.
 
 ---
 
@@ -138,7 +162,7 @@ opposite.
 - `upsertRecords(uniqueBy: […])` — write-back is create *or* update; there is no
   `updateOrCreate` into a different model on a composite business key, so re-running
   duplicates rows.
-- `recordAttributes(array|Closure)` — no way to merge constant or derived attributes (an
+- `recordAttributes(array|Closure)` (planned for 0.6, also needed by Manabi) — no way to merge constant or derived attributes (an
   FK, a context key) into each written record.
 - `identifyBy(string)` — reconciliation keys on the PK or `_index`; a business identifier
   would let synthetic rows round-trip naturally.
