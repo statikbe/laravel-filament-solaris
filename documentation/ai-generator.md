@@ -182,7 +182,7 @@ It is a single AI call, like `Rows::generate()`, and takes only `userInput()`.
 empty `records` list completes the run with 0 rows: `BatchSummary::$nothingFound` is true and the
 completion notification says "No records were found." A staged run then ends `Completed` instead of
 `Staged`, because there is nothing to review; `SolarisBatchCompleted` is dispatched and no completion
-handlers run. Check `$run->status` after `stageInline()` before you open a review. When the AI only
+handlers run. The same goes for a staged run whose `Rows::from()` source is empty. Check `$run->status` after `stageInline()` before you open a review. When the AI only
 reports `failed` entries ("photo too blurry"), the review opens as usual, so the reasons are seen.
 
 **No usable answer.** An answer without `records` and without failures, or one that was cut off at

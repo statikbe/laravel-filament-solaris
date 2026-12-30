@@ -74,7 +74,7 @@ final class NotifyOnStagedRun
         return $notification;
     }
 
-    /** The run completed without a review: the AI found no records (spec 68). */
+    /** The run completed without a review: an empty source, or the AI found no records (spec 68). */
     private function nothingFound(): Notification
     {
         return Notification::make()

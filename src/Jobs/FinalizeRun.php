@@ -31,8 +31,8 @@ use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
  *
  * A queued staging run (spec 60, status `Staging`) ends `Staged` instead — its
  * rows wait for review, so no completion event or handlers yet (they run when it
- * is approved). It ends `Completed` when the AI found no records to review
- * (spec 68), or `Failed` (cancelled, or a job failed); both fire the completion
+ * is approved). It ends `Completed` when there is nothing to review (an
+ * empty source, or the AI found no records; spec 68), or `Failed` (cancelled, or a job failed); both fire the completion
  * event. Its user is told in every case ({@see NotifyOnStagedRun}).
  *
  * A queued approve of a staged run (spec 60) finishes like any queued run, then

@@ -89,6 +89,9 @@ So the two are told apart, on every run without source rows (`extract()` and `ge
   run, as nothing was approved. `AiGenerateAction` must check the status before it opens a review.
 - `NotifyOnBatchCompletion` and `NotifyOnStagedRun` show the new message, in every language file.
 - Runs with source rows keep reading a missing `records` as empty.
+- **Empty source (found while building this):** `runQueued()` and `stageQueued()` with no source rows
+  never finished, as `QueuedRunner::dispatch()` had no job to finalise the run. They now end
+  `Completed` at once, and so does `stageInline()`, which used to open an empty review.
 
 ## 3. `AiGenerateAction::extract()`
 

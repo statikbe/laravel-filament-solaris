@@ -274,15 +274,33 @@ it('fails an answer without records', function (string $method) {
     expect(SeedCategory::count())->toBe(0);
 })->with('paths');
 
-it('leaves runs with source rows as they were', function () {
+it('still reads a missing records as empty on a run with source rows', function () {
     AiGenerator::fake(['failed' => []]);
 
     $summary = extractor(Rows::from([['name' => 'a']]))->runInline();
     expect($summary->failed)->toBe(1)->and($summary->nothingFound)->toBeFalse();
-
-    $empty = extractor(Rows::from([]))->stageInline();
-    expect($empty->status)->toBe(BatchRunStatus::Staged)->and($empty->total)->toBe(0);
 });
+
+it('finishes a run with an empty source without an AI call', function (string $method, Closure $source) {
+    Event::fake([SolarisBatchCompleted::class]);
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    $run = runExtraction(extractor($source()), $method);
+
+    expect($run->status)->toBe(BatchRunStatus::Completed)
+        ->and($run->total)->toBe(0)
+        ->and($run->finished_at)->not->toBeNull();
+    Event::assertDispatchedTimes(SolarisBatchCompleted::class, 1);
+    AiGenerator::assertNotCalled();
+
+    if ($method !== 'stageInline') {
+        expect(extractNotifications())->toBe([$method === 'runQueued' ? 'Processed 0 records.' : 'No records were found.']);
+    }
+})->with(['runQueued', 'stageInline', 'stageQueued'])->with([
+    'array' => [fn (): Rows => Rows::from([])],
+    'generator' => [fn (): Rows => Rows::from((fn () => yield from [])())],
+    'one per call' => [fn (): Rows => Rows::from([])->onePerCall()],
+]);
 
 // ── AiGenerateAction ─────────────────────────────────────────────
 

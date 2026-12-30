@@ -227,13 +227,13 @@ class SolarisBatchRun extends Model
     }
 
     /**
-     * Complete a staging run without source rows whose answer held no records
-     * (spec 68): there is nothing to review. No completion handlers run, as
-     * nothing was approved. Returns whether it did.
+     * Complete a staging run that has nothing to review: an empty source, or no
+     * source rows and an answer without records (spec 68). No completion handlers
+     * run, as nothing was approved. Returns whether it did.
      */
     public function completeWhenNothingFound(): bool
     {
-        if ($this->total !== null || $this->stagedRecords()->exists()) {
+        if ((int) $this->total > 0 || $this->stagedRecords()->exists()) {
             return false;
         }
 

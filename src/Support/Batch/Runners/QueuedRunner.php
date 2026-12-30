@@ -79,6 +79,15 @@ final class QueuedRunner
             $offset += count($chunk);
         }
 
+        // An empty source: no job would ever finalise the run. A lazy source only shows its size here.
+        if ($jobs === []) {
+            $run->update(['total' => 0]);
+            (new FinalizeRun($run->id, $config->actionName))->handle();
+            $run->refresh();
+
+            return;
+        }
+
         $this->dispatchBatch($run, $config, $jobs);
     }
 

@@ -1340,7 +1340,7 @@ class AiGenerateAction extends SolarisAction
             return;
         }
 
-        // The AI found no records: the run is completed, there is nothing to review.
+        // An empty source, or the AI found no records: the run is completed, there is nothing to review.
         if ($run->status === BatchRunStatus::Completed) {
             Notification::make()
                 ->title((string) filament_solaris_trans('notifications.nothing_found'))
