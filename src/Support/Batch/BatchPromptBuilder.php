@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 use Closure;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 
 /**
@@ -158,6 +159,38 @@ class BatchPromptBuilder
      */
     public static function fromScratch(string|View|Closure $instruction, int $count, array $userInput): string
     {
+        return self::withoutSourceRows(
+            $instruction,
+            "Generate {$count} records.",
+            'Return generated records in the `records` array.',
+            $userInput,
+        );
+    }
+
+    /**
+     * The prompt of an extraction ({@see Rows::extract()}): like {@see fromScratch()},
+     * but it asks for every record in the input instead of a number of records.
+     *
+     * @param  string|View|Closure(array<string, mixed>): (string|View)  $instruction
+     * @param  array<string, mixed>  $userInput
+     */
+    public static function fromExtraction(string|View|Closure $instruction, array $userInput): string
+    {
+        return self::withoutSourceRows(
+            $instruction,
+            '',
+            "Return one entry in `records` for every record found in the input, in the order they appear.\n"
+                .'Do not add records that are not in the input. Return an empty `records` array when there are none.',
+            $userInput,
+        );
+    }
+
+    /**
+     * @param  string|View|Closure(array<string, mixed>): (string|View)  $instruction
+     * @param  array<string, mixed>  $userInput
+     */
+    private static function withoutSourceRows(string|View|Closure $instruction, string $request, string $recordsInstruction, array $userInput): string
+    {
         if ($instruction instanceof Closure) {
             $instruction = $instruction($userInput);
         }
@@ -166,12 +199,12 @@ class BatchPromptBuilder
             $instruction = $instruction->render();
         }
 
-        $instruction = trim((string) $instruction."\n\nGenerate {$count} records.");
+        $instruction = trim((string) $instruction."\n\n".$request);
         $instruction = self::appendUserContext($instruction, $userInput);
 
-        $boilerplate = <<<'TXT'
+        $boilerplate = <<<TXT
 ## Instructions
-Return generated records in the `records` array.
+{$recordsInstruction}
 For any input you cannot process (e.g., malformed line, ambiguous source data), add an entry to `failed` with an `identifier` describing the failed input (line number, source excerpt) and a short `reason`.
 TXT;
 

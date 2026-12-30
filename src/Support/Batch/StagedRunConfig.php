@@ -28,6 +28,9 @@ final readonly class StagedRunConfig
 
     public const ROWS_SCRATCH = 'scratch';
 
+    /** Records read from the input (Rows::extract()). */
+    public const ROWS_EXTRACT = 'extract';
+
     public const ROWS_BATCHED = 'batched';
 
     public const ROWS_PER_ROW = 'per_row';

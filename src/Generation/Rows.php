@@ -6,7 +6,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Input of a generator run: rows to enrich (SourceRows) or rows to invent (GeneratedRows).
+ * Input of a generator run: rows to enrich (SourceRows), rows to
+ * invent (GeneratedRows) or records to read from the input (ExtractedRows).
  */
 abstract class Rows
 {
@@ -26,6 +27,15 @@ abstract class Rows
     public static function generate(int $count): GeneratedRows
     {
         return new GeneratedRows($count);
+    }
+
+    /**
+     * Read every record in the input (an attachment, or text in the prompt) when
+     * only the input knows how many there are. generate() asks for a fixed number.
+     */
+    public static function extract(): ExtractedRows
+    {
+        return new ExtractedRows;
     }
 
     /**

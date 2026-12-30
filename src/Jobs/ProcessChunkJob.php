@@ -416,7 +416,9 @@ class ProcessChunkJob implements ShouldQueue
 
         $this->markWritingStarted();
 
-        return BatchResponse::fromArray($response->toArray());
+        return $this->rowDescriptors === []
+            ? BatchResponse::fromUnsourcedCall($response)
+            : BatchResponse::fromArray($response->toArray());
     }
 
     /**
@@ -645,12 +647,14 @@ class ProcessChunkJob implements ShouldQueue
         $config = $this->config;
         $properties = $this->fieldMetadata()?->wrap($this->perRowSchema(...)) ?? $this->perRowSchema(...);
 
-        return static function (JsonSchemaTypeFactory $schema) use ($config, $properties): array {
+        $sourced = $this->rowDescriptors !== [];
+
+        return static function (JsonSchemaTypeFactory $schema) use ($config, $properties, $sourced): array {
             if ($config->onePerCall) {
                 return $properties($schema);
             }
 
-            return (new RecordsSchemaBuilder)->buildFromProperties($schema, $properties($schema), $config->identifierKey);
+            return (new RecordsSchemaBuilder)->buildFromProperties($schema, $properties($schema), $config->identifierKey, sourced: $sourced, extracted: $config->extract);
         };
     }
 

@@ -49,7 +49,7 @@ New since 0.4.x (each upgrade migration skips what already exists):
 | `add_metadata_to_solaris_staged_records_table` | field metadata on staged rows |
 | `add_edited_fields_to_solaris_staged_records_table` | editing staged rows by hand |
 
-Reviews also need laravel/ai's conversation tables (`php artisan vendor:publish --tag=ai-migrations`).
+Reviews also need laravel/ai's conversation tables (`php artisan vendor:publish --provider="Laravel\Ai\AiServiceProvider"`; laravel/ai has no tag for its migrations, so this also publishes its config and stubs when you don't have them yet).
 
 ### 4. Configuration
 

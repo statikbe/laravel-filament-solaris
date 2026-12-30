@@ -34,9 +34,11 @@ final class NotifyOnStagedRun
             return;
         }
 
-        $notification = $run->status === BatchRunStatus::Failed
-            ? $this->failed($run)
-            : $this->ready($run);
+        $notification = match ($run->status) {
+            BatchRunStatus::Failed => $this->failed($run),
+            BatchRunStatus::Completed => $this->nothingFound(),
+            default => $this->ready($run),
+        };
 
         try {
             $user = $run->getUser() ?? throw new \RuntimeException('no resolvable notifiable for run '.$run->id);
@@ -70,6 +72,14 @@ final class NotifyOnStagedRun
         }
 
         return $notification;
+    }
+
+    /** The run completed without a review: the AI found no records (spec 68). */
+    private function nothingFound(): Notification
+    {
+        return Notification::make()
+            ->title(filament_solaris_trans('notifications.nothing_found'))
+            ->info();
     }
 
     private function failed(SolarisBatchRun $run): Notification

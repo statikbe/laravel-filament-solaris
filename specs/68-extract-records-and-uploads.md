@@ -1,6 +1,6 @@
 # 68 — Extract records, uploads in `AiGenerator`, publish tag (0.5.2)
 
-> **Status:** Design approved (Sten, 2026-12-30), not implemented. Decisions in §6.
+> **Status:** Implemented (2026-12-31). Decisions in §6.
 > **Context:** findings 2, 3 and 11 of [67](67-findings-from-manabi.md). Additive, no breaking
 > changes, meant for 0.5.2.
 

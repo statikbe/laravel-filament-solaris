@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use InvalidArgumentException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
+use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
 use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -223,6 +224,25 @@ class SolarisBatchRun extends Model
     public function markCompleted(BatchRunStatus $status = BatchRunStatus::Completed): void
     {
         $this->update(['status' => $status, 'finished_at' => now()]);
+    }
+
+    /**
+     * Complete a staging run without source rows whose answer held no records
+     * (spec 68): there is nothing to review. No completion handlers run, as
+     * nothing was approved. Returns whether it did.
+     */
+    public function completeWhenNothingFound(): bool
+    {
+        if ($this->total !== null || $this->stagedRecords()->exists()) {
+            return false;
+        }
+
+        $this->total = 0;
+        $this->markCompleted();
+
+        SolarisBatchCompleted::dispatch($this->id, $this->action_name, 0, 0, 0, BatchRunStatus::Completed);
+
+        return true;
     }
 
     /**

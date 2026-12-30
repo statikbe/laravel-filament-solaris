@@ -31,7 +31,7 @@ use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
  *
  * A queued staging run (spec 60, status `Staging`) ends `Staged` instead — its
  * rows wait for review, so no completion event or handlers yet (they run when it
- * is approved) — or `Failed` (cancelled, or a job failed), which fires the
+ * is approved) — or `Completed` when the AI found no records to review (spec 68), or `Failed` (cancelled, or a job failed), which fires the
  * completion event; either way its user is told ({@see NotifyOnStagedRun}).
  *
  * A queued approve of a staged run (spec 60) finishes like any queued run, then
@@ -91,6 +91,8 @@ class FinalizeRun implements ShouldQueue
             hookErrors: SolarisBatchProblem::where('batch_run_id', $run->id)->where('type', 'hook_error')->count(),
             results: $results,
             resultsTruncated: $resultsTruncated,
+            // Only a run without source rows has no total, and an approved one got it from its staged rows.
+            nothingFound: $status === BatchRunStatus::Completed && $run->total === null && $run->succeeded + $run->failed === 0,
         );
 
         $message = $run->meta['completionMessage'];
@@ -110,7 +112,7 @@ class FinalizeRun implements ShouldQueue
             $run->markCompleted(BatchRunStatus::Failed);
 
             SolarisBatchCompleted::dispatch($run->id, $run->action_name, $run->succeeded, $run->failed, $run->discarded, BatchRunStatus::Failed);
-        } else {
+        } elseif (! $run->completeWhenNothingFound()) {
             // A from-scratch run learns its total from the staged rows.
             $run->update([
                 'status' => BatchRunStatus::Staged,

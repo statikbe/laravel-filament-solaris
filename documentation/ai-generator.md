@@ -38,12 +38,12 @@ The setters shared by single calls and batch runs:
 
 | Method | |
 |---|---|
-| `prompt(string\|View\|Closure)` | a single call takes a string or a View; a closure is for [batch runs](#batch-runs-rows-in-records-out): called with each call's rows and the user input (`fn (array $rows, array $userInput) => …`), or with the user input alone on a from-scratch `Rows::generate()` run |
+| `prompt(string\|View\|Closure)` | a single call takes a string or a View; a closure is for [batch runs](#batch-runs-rows-in-records-out): called with each call's rows and the user input (`fn (array $rows, array $userInput) => …`), or with the user input alone on a run without source rows (`Rows::generate()` / `Rows::extract()`) |
 | `schema(Closure)` | `fn (JsonSchemaTypeFactory $s) => [...]`, or derive it with [`forModel()`](#schemas-from-a-model-and-sanitizers) |
 | `provider(string\|array\|Lab\|null, ?string $model)` | a provider, or a failover list; falls back to `ai.default_provider` / `ai.default_model` |
 | `timeout(?int)` | seconds; falls back to `ai.default_timeout` |
 | `options(GenerationOptions)` | `temperature`, `maxTokens`, `maxSteps`, `topP` (`Statikbe\FilamentSolaris\Support\GenerationOptions`) |
-| `attachments(array)` | laravel/ai `File`s sent with every call |
+| `attachments(array)` | laravel/ai `File`s or `UploadedFile`s (a Livewire upload included) sent with every call; an upload's type is detected from its contents, then the browser's type, then the extension |
 | `tools(?iterable)` | laravel/ai tools |
 | `forUser(?Authenticatable)` | the acting user: conversation participant, run owner, review access |
 | `eventSource(string $name, ?string $class)` | the name (and class) on the `SolarisResponse*` / `SolarisBatch*` events and the run's `action_name` |
@@ -158,6 +158,36 @@ $summary = AiGenerator::make()
 
 `Create::records()` without `inputRows()` generates one record. `Rows::generate()` takes only
 `userInput()`: per-call size and context columns mean nothing for a single from-scratch call.
+
+### Extract records
+
+`Rows::extract()` reads every record in the input: a photo, a PDF, or text in the prompt. Use it
+when only the input knows how many records there are. `Rows::generate()` puts "Generate N records."
+in the prompt, and a model that follows it stops at N.
+
+```php
+$run = AiGenerator::make()
+    ->prompt('Read every product (name, sku, price) from the attached price list.')
+    ->attachments([$upload])                       // an UploadedFile or a laravel/ai File
+    ->forModel(Product::class)
+    ->only(['name', 'sku', 'price'])
+    ->inputRows(Rows::extract())
+    ->resultsTo(Create::records())
+    ->stageQueued();                               // or runInline() / runQueued() / stageInline()
+```
+
+It is a single AI call, like `Rows::generate()`, and takes only `userInput()`.
+
+**Nothing found.** On a run without source rows (`extract()` or `generate()`), an answer with an
+empty `records` list completes the run with 0 rows: `BatchSummary::$nothingFound` is true and the
+completion notification says "No records were found." A staged run then ends `Completed` instead of
+`Staged`, because there is nothing to review; `SolarisBatchCompleted` is dispatched and no completion
+handlers run. Check `$run->status` after `stageInline()` before you open a review. When the AI only
+reports `failed` entries ("photo too blurry"), the review opens as usual, so the reasons are seen.
+
+**No usable answer.** An answer without `records` and without failures, or one that was cut off at
+the token limit, fails with `AI response error: …` and is not retried. For a long list, raise
+`maxTokens` or split the input.
 
 ### Enrich existing records
 
@@ -459,10 +489,10 @@ AiGenerator::make()
 
 `onePerCall()` returns a `PerRowSource` (it has `context()`, `userInput()` and `attachments()`, but
 no `perCall()`). Calling it after an explicit `->perCall($n)` throws an `InvalidArgumentException`.
-`Rows::generate()` has no `onePerCall()`.
+`Rows::generate()` and `Rows::extract()` have no `onePerCall()`.
 
 **Per-row files.** `->attachments(fn ($row) => File|File[])` receives the source row as given (a
-`Model` or an array) and returns a `File` or an array of them. Inline, the closure runs just
+`Model` or an array) and returns a `File` (or an `UploadedFile`) or an array of them. Inline, the closure runs just
 before each row's call; queued, it runs when the job is dispatched, so the files must be
 disk-backed or base64 (the same rule as run-level files on the queue). Run-level `->attachments()`
 on the generator still go to every call, first. `RowResult::$attachments` holds the row's own files

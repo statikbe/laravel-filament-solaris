@@ -171,6 +171,28 @@ AiGenerateAction::make('seed-categories')
 
 Or hand the rows to your own code with `->handleUsing()`, or define the shape yourself with `->outputSchema()`. See [AiGenerateAction](ai-generate-action.md).
 
+## Import records from a PDF or photo
+
+```php
+use Filament\Forms\Components\FileUpload;
+use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\Support\UserInput;
+
+AiGenerateAction::make('import-price-list')
+    ->userInput(UserInput::make()->fields([
+        FileUpload::make('price_list')->acceptedFileTypes(['application/pdf', 'image/jpeg', 'image/png'])->required(),
+    ]))
+    ->attachmentFromUserInput('price_list')
+    ->prompt('Read every product (name, sku, price) from the attached price list.')
+    ->forModel(Product::class)
+    ->only(['name', 'sku', 'price'])
+    ->extract()       // as many records as the file holds
+    ->createRecords()
+    ->withPreview();  // check the rows before they are written
+```
+
+See [Extract records](ai-generator.md#extract-records).
+
 ## Enrich existing records
 
 ```php

@@ -29,6 +29,7 @@ final readonly class BatchSummary
     /**
      * @param  array<string, mixed>  $userInput
      * @param  array<int, SolarisBatchResult|CollectedResult>  $results  the first `summary_limit` collected results, by index
+     * @param  bool  $nothingFound  a run without source rows whose answer held no records (spec 68)
      */
     public function __construct(
         public string $actionName,
@@ -43,6 +44,7 @@ final readonly class BatchSummary
         public array $results = [],
         public bool $resultsTruncated = false,
         public ?string $message = null,
+        public bool $nothingFound = false,
     ) {}
 
     /** A copy carrying `$message` (the custom completion title, spec 56). */
@@ -61,6 +63,7 @@ final readonly class BatchSummary
             results: $this->results,
             resultsTruncated: $this->resultsTruncated,
             message: $message,
+            nothingFound: $this->nothingFound,
         );
     }
 

@@ -134,9 +134,10 @@ final class InlineRunner
 
         // writeAll() never calls the response closure; it is only required by the constructor.
         $processor = new BatchProcessor($identifierKey, $generateResponse, $terminal, $sink, $envelopes);
-        $sink->record($processor->writeAll($generateResponse([])));
+        $response = $generateResponse([]);
+        $sink->record($processor->writeAll($response));
 
-        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage);
+        return $this->complete($actionName, $collector, $run, $completionHandlers, $userInput, $completionMessage, $response->isEmpty());
     }
 
     /**
@@ -203,6 +204,7 @@ final class InlineRunner
         array $completionHandlers,
         array $userInput,
         string|Closure|null $completionMessage,
+        bool $nothingFound = false,
     ): BatchSummary {
         foreach ($collector->discarded() as $drop) {
             $this->logToFailureChannel($drop->reason);
@@ -229,7 +231,7 @@ final class InlineRunner
 
         [$results, $resultsTruncated] = $this->summaryResults($collector, $run);
 
-        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers, $collector->hookErrors(), $results, $resultsTruncated, $completionMessage);
+        return $this->finalize($actionName, $succeeded, $failures, $discarded, $userInput, $run, $completionHandlers, $collector->hookErrors(), $results, $resultsTruncated, $completionMessage, $nothingFound);
     }
 
     /**
@@ -275,6 +277,7 @@ final class InlineRunner
         array $results = [],
         bool $resultsTruncated = false,
         string|Closure|null $completionMessage = null,
+        bool $nothingFound = false,
     ): BatchSummary {
         if ($failures !== [] || $hookErrors !== []) {
             $this->reportFailures($actionName, $failures, $hookErrors);
@@ -292,6 +295,7 @@ final class InlineRunner
             hookErrors: count($hookErrors),
             results: $results,
             resultsTruncated: $resultsTruncated,
+            nothingFound: $nothingFound,
         );
 
         $summary = CompletionMessageResolver::apply($completionMessage, $summary);

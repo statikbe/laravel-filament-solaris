@@ -68,6 +68,7 @@ Because it is a batch run, the handler call behaves like a [`Handle::bulk()`](ai
 | Method | Description |
 |---|---|
 | `->count(int $n)` | Ask the AI to generate `$n` records. A closure resolving below 1 throws, so put `->minValue(1)` on a user-input field that feeds it. |
+| `->extract(bool\|Closure $condition = true)` | Read every record in the input (an attachment, or text in the prompt) instead of generating `->count()` new ones. |
 | `->only(array $columns)` | Include only these columns in the schema. |
 | `->except(array $columns)` | Exclude these columns from the schema. |
 
@@ -470,9 +471,12 @@ AiGenerateAction::make('importPriceList')
     ->forModel(Product::class)
     ->prompt('Extract every product (name, sku, price) from the attached PDF.')
     ->attachmentField('price_list')   // a disk-backed FileUpload field
+    ->extract()                       // every record in the PDF, however many there are
     ->queued()
     ->createRecords();
 ```
+
+Without `->extract()` the AI is asked for `->count()` new records, 1 by default, and may stop there. An input without any records ends with "No records were found." See [Extract records](ai-generator.md#extract-records) for what counts as nothing found and what fails.
 
 The number of rows is unknown until the model answers, so the run's `total` stays `null` until it completes.
 
@@ -557,6 +561,7 @@ The action validates its configuration when it runs, before any AI call, and thr
 - More than one of `->handleUsing()`, `->handleChunkUsing()`, `->createRecords()`, `->updateRecords()` is set.
 - A class-string `->handleUsing()` is used without `->sourceRecords()` and without `->forModel()` ("a custom-schema single call takes a Closure"), or on a `->forModel()` run without `->sourceRecords()` with a class that does not implement `ChunkHandler`.
 - `->handleChunkUsing()` is used without `->sourceRecords()`.
+- `->extract()` is combined with `->count()`, `->sourceRecords()` or `->outputSchema()`.
 - `->count()` is combined with `->sourceRecords()`; `->rowAttachments()` is used without `->onePerCall()`; `->afterWritten()` / `->afterChunkWritten()` is used without `->createRecords()` / `->updateRecords()`.
 - `->queued()` is set on a handler action without `->sourceRecords()` (a handler without a source, `forModel()` or not, cannot be queued). A closure-gated `->queued(fn () => ...)` is not rejected there: it is ignored and the call runs inline.
 
@@ -775,7 +780,7 @@ The rows go in chunks of the staging call size: `->batchSize()` rows per call, o
 
 A returned row is sanitized and merged over its current values (fields the AI leaves out are kept, and so are hand-edited fields, whatever the AI returns for them), and becomes ready; a failed row whose answer still misses a required field stays failed (`incomplete answer: missing …`). A row in `failed` stays (or becomes) failed with the AI's reason. A row the AI does not answer is unchanged. In every case the comment moves to the row's history.
 
-The conversation is stored by laravel/ai under the signed-in user, so run laravel/ai's conversation migrations (`php artisan vendor:publish --tag=ai-migrations`), as for [conversational refinement on `AiFormAction`](ai-form-action.md#conversational-refinement).
+The conversation is stored by laravel/ai under the signed-in user, so run laravel/ai's conversation migrations (`php artisan vendor:publish --provider="Laravel\Ai\AiServiceProvider"`; laravel/ai has no tag for its migrations, so this also publishes its config and stubs when you don't have them yet), as for [conversational refinement on `AiFormAction`](ai-form-action.md#conversational-refinement).
 
 ### Not supported in this version
 

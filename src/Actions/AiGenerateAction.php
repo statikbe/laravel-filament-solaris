@@ -87,6 +87,10 @@ class AiGenerateAction extends SolarisAction
 
     protected int|Closure $recordCount = 1;
 
+    protected bool $recordCountExplicit = false;
+
+    protected bool|Closure $extract = false;
+
     /** @var array<string> */
     protected array $onlyColumns = [];
 
@@ -259,6 +263,19 @@ class AiGenerateAction extends SolarisAction
     public function count(int|Closure $count): static
     {
         $this->recordCount = $count;
+        $this->recordCountExplicit = true;
+
+        return $this;
+    }
+
+    /**
+     * (forModel only) read every record in the input — an attachment, or text in
+     * the prompt — when only the input knows how many there are. Without it the
+     * AI is asked for ->count() new records.
+     */
+    public function extract(bool|Closure $condition = true): static
+    {
+        $this->extract = $condition;
 
         return $this;
     }
@@ -715,6 +732,7 @@ class AiGenerateAction extends SolarisAction
         $this->validateConfiguration();
 
         $onePerCall = $this->resolveOnePerCall($userInput);
+        $this->resolveExtract($userInput); // also rejects it on a run that would not use it
 
         if ($this->shouldPreview()) {
             $this->executeForReview($userInput, $onePerCall);
@@ -805,7 +823,7 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * Translate this action's resolved from-scratch config into a headless
-     * {@see AiGenerator} (forModel, no source): ->count() generated rows into
+     * {@see AiGenerator} (forModel, no source): ->count() generated or ->extract()ed rows into
      * createRecords or the handler.
      *
      * @param  array<string, mixed>  $userInput
@@ -815,10 +833,10 @@ class AiGenerateAction extends SolarisAction
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         // A refine / commit of a staged run sends no files: the staged rows carry the run.
         $attachments = $forStagedRun ? [] : $this->resolveAttachments($userInput);
-        $count = $this->resolveRecordCount($userInput);
+        $rows = $this->resolveExtract($userInput) ? Rows::extract() : Rows::generate($this->resolveRecordCount($userInput));
 
         $generator = $this->baseGenerator($provider, $model, $attachments)
-            ->inputRows(Rows::generate($count)->userInput($userInput))
+            ->inputRows($rows->userInput($userInput))
             ->resultsTo($this->withResultCollection($this->resolveFromScratchDestination($userInput)))
             ->prompt($this->wrapInstruction(withRows: false));
 
@@ -1043,6 +1061,33 @@ class AiGenerateAction extends SolarisAction
         }
 
         return $count;
+    }
+
+    /**
+     * Resolve the (possibly closure-gated) ->extract() flag with `$userInput`
+     * and enforce its rules on the resolved value.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function resolveExtract(array $userInput): bool
+    {
+        if (! $this->evaluate($this->extract, ['userInput' => $userInput])) {
+            return false;
+        }
+
+        if ($this->recordCountExplicit) {
+            throw new RuntimeException('AiGenerateAction ->extract() and ->count() are mutually exclusive: extract() reads as many records as the input holds.');
+        }
+
+        if ($this->source !== null) {
+            throw new RuntimeException('AiGenerateAction ->extract() is incompatible with ->sourceRecords() — the source already defines the rows.');
+        }
+
+        if ($this->schemaResolver !== null) {
+            throw new RuntimeException('AiGenerateAction ->extract() needs ->forModel(); a custom ->outputSchema() single call returns no records.');
+        }
+
+        return true;
     }
 
     /**
@@ -1291,6 +1336,16 @@ class AiGenerateAction extends SolarisAction
             $run = $this->makeReviewGenerator($userInput, $onePerCall)->stageInline($this->reviewRunOptions($userInput));
         } catch (BatchGenerationException $e) {
             $this->notifyCallFailure($e);
+
+            return;
+        }
+
+        // The AI found no records: the run is completed, there is nothing to review.
+        if ($run->status === BatchRunStatus::Completed) {
+            Notification::make()
+                ->title((string) filament_solaris_trans('notifications.nothing_found'))
+                ->info()
+                ->send();
 
             return;
         }

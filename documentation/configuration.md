@@ -384,7 +384,7 @@ php artisan vendor:publish --tag="filament-solaris-migrations"
 php artisan migrate
 ```
 
-The review's refine turns also store their conversation in laravel/ai's conversation tables (`php artisan vendor:publish --tag=ai-migrations`).
+The review's refine turns also store their conversation in laravel/ai's conversation tables (`php artisan vendor:publish --provider="Laravel\Ai\AiServiceProvider"`; laravel/ai has no tag for its migrations, so this also publishes its config and stubs when you don't have them yet).
 
 **Staged field metadata.** A staged row keeps its per-field metadata ([`->fieldMetadata()`](ai-generator.md#field-metadata)) in a `metadata` column, added by the `add_metadata_to_solaris_staged_records_table` package migration (fresh installs get it from `create_solaris_staged_records_table`). When upgrading, publish the migrations and run the new one:
 

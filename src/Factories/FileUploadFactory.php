@@ -14,13 +14,10 @@ use Laravel\Ai\Files\Image;
 use Livewire\Component as LivewireComponent;
 use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Statikbe\FilamentSolaris\Support\UploadedAttachment;
 
 class FileUploadFactory extends ComponentFactory
 {
-    private const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg', 'heic', 'avif'];
-
-    private const AUDIO_EXTENSIONS = ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac', 'opus'];
-
     /**
      * Convert FileUpload form-state value(s) into laravel/ai attachment objects.
      *
@@ -80,24 +77,12 @@ class FileUploadFactory extends ComponentFactory
     }
 
     /**
-     * Build a Base64-backed attachment from any Laravel UploadedFile.
-     *
-     * Public so `HasAttachments` can normalize bare `UploadedFile` /
-     * `TemporaryUploadedFile` instances supplied via `->attachments(...)`.
-     * Type (Image/Audio/Document) is resolved from MIME with extension fallback.
+     * Build a Base64-backed attachment from any Laravel UploadedFile
+     * ({@see UploadedAttachment::make()}).
      */
     public static function attachmentFromUpload(UploadedFile $file): File
     {
-        $mimeType = $file->getMimeType() ?: $file->getClientMimeType();
-        $type = self::resolveAttachmentType($file->getClientOriginalName(), $mimeType);
-
-        return match ($type) {
-            Image::class => Image::fromUpload($file, $mimeType),
-            Document::class => Document::fromUpload($file, $mimeType),
-            // Audio has no fromUpload(); build a Base64Audio directly so the
-            // base64 + mime resolution stays consistent across all three types.
-            default => Audio::fromBase64(base64_encode($file->getContent()), $mimeType),
-        };
+        return UploadedAttachment::make($file);
     }
 
     /**
@@ -132,43 +117,14 @@ class FileUploadFactory extends ComponentFactory
     }
 
     /**
-     * Resolve the laravel/ai Files\* class for an attachment from MIME type and filename.
-     *
-     * Specific MIME types (image/*, audio/*) win immediately. For generic or
-     * unavailable MIMEs (application/octet-stream, null) the filename
-     * extension is the tiebreaker — Spatie's fake-file storage and various
-     * upload paths frequently produce a generic MIME for files whose
-     * extension makes their type obvious.
-     *
-     * Anything still unresolved falls into Document — the most permissive
-     * bucket — so unknown files attach gracefully and the upstream provider
-     * decides whether to accept them.
+     * Resolve the laravel/ai Files\* class for an attachment from MIME type and
+     * filename ({@see UploadedAttachment::resolveType()}).
      *
      * @return class-string<File>
      */
     public static function resolveAttachmentType(string $filename, ?string $mimeType): string
     {
-        if ($mimeType !== null) {
-            if (str_starts_with($mimeType, 'image/')) {
-                return Image::class;
-            }
-
-            if (str_starts_with($mimeType, 'audio/')) {
-                return Audio::class;
-            }
-        }
-
-        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-
-        if (in_array($extension, self::IMAGE_EXTENSIONS, true)) {
-            return Image::class;
-        }
-
-        if (in_array($extension, self::AUDIO_EXTENSIONS, true)) {
-            return Audio::class;
-        }
-
-        return Document::class;
+        return UploadedAttachment::resolveType($filename, $mimeType);
     }
 
     /**

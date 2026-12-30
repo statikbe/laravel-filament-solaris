@@ -2,6 +2,9 @@
 
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
+use Laravel\Ai\Responses\Data\FinishReason;
+use Laravel\Ai\Responses\StructuredAgentResponse;
+
 /**
  * Parsed structured-output response from one batched AI call.
  * Universal payload shape for AiGenerateAction in forModel mode.
@@ -45,6 +48,35 @@ final readonly class BatchResponse
                 self::objectList($payload, self::FAILED),
             ),
         );
+    }
+
+    /**
+     * The answer of a call without source rows. Nothing shows which records are
+     * missing there, so an answer that was cut off, or that has no `records` and
+     * no `failed` at all, is unusable and throws: it must not pass for "nothing
+     * found", which is an explicit empty `records`.
+     *
+     * @throws BatchGenerationException
+     */
+    public static function fromUnsourcedCall(StructuredAgentResponse $response): self
+    {
+        if ($response->steps->last()?->finishReason === FinishReason::Length) {
+            throw self::malformed('the answer was cut off at the token limit');
+        }
+
+        $payload = $response->toArray();
+
+        if (! isset($payload[self::RECORDS]) && blank($payload[self::FAILED] ?? null)) {
+            throw self::malformed('the answer has no records');
+        }
+
+        return self::fromArray($payload);
+    }
+
+    /** An empty answer without failures: the input held no records. */
+    public function isEmpty(): bool
+    {
+        return $this->records === [] && $this->failed === [];
     }
 
     /**

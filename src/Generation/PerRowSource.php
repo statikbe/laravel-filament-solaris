@@ -32,7 +32,7 @@ final class PerRowSource extends Rows
     }
 
     /**
-     * Resolve the attachments of one row: fn ($row): array<int, File>.
+     * Resolve the attachments of one row: fn ($row): array<int, File|UploadedFile>.
      */
     public function attachments(Closure $perRow): static
     {

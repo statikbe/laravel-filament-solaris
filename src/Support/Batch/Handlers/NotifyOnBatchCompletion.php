@@ -58,6 +58,10 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
                     'failed' => $summary->failed,
                 ]))
                 ->warning();
+        } elseif ($summary->nothingFound) {
+            $notification = Notification::make()
+                ->title(filament_solaris_trans('notifications.nothing_found'))
+                ->info();
         } else {
             $notification = Notification::make()
                 ->title(filament_solaris_trans('notifications.batch_completed', ['count' => $summary->succeeded]))

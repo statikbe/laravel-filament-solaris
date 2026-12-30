@@ -11,6 +11,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\UploadedFile;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Facades\Crypt;
@@ -68,6 +69,7 @@ use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
+use Statikbe\FilamentSolaris\Support\UploadedAttachment;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Throwable;
 use UnexpectedValueException;
@@ -326,11 +328,17 @@ class AiGenerator
     }
 
     /**
-     * @param  array<int, File>  $attachments
+     * An UploadedFile (a Livewire upload included) is converted at once, with its
+     * type detected from the contents.
+     *
+     * @param  array<int, File|UploadedFile>  $attachments
      */
     public function attachments(array $attachments): static
     {
-        $this->attachments = $attachments;
+        $this->attachments = array_map(
+            static fn (mixed $file): mixed => $file instanceof UploadedFile ? UploadedAttachment::make($file) : $file,
+            $attachments,
+        );
 
         return $this;
     }
@@ -707,6 +715,19 @@ class AiGenerator
     }
 
     /**
+     * The prompt of a run without source rows, by what it asks for: a number of
+     * new records, or every record in the input.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function promptWithoutSourceRows(array $userInput): string
+    {
+        return $this->withMetadataPrompt($this->inputRows instanceof ExtractedRows
+            ? BatchPromptBuilder::fromExtraction($this->prompt, $userInput)
+            : BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $userInput));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     protected function resolveUserInput(): array
@@ -815,6 +836,10 @@ class AiGenerator
             throw new BatchGenerationException($error);
         }
 
+        if ($run->completeWhenNothingFound()) {
+            return $run;
+        }
+
         $run->update([
             'status' => BatchRunStatus::Staged,
             'total' => $run->total ?? $run->stagedRecords()->count(),
@@ -920,7 +945,7 @@ class AiGenerator
         $userInput = $this->resolveUserInput();
 
         if ($rows === null) {
-            $instruction = $this->withMetadataPrompt(BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $userInput));
+            $instruction = $this->promptWithoutSourceRows($userInput);
 
             return fn (SolarisBatchRun $run) => (new QueuedRunner)->dispatchSingleCall($run, $this->stagingRunConfig($run, 1), $instruction, $attachments);
         }
@@ -2163,7 +2188,7 @@ class AiGenerator
         }
 
         return match ($config->rowsMode) {
-            StagedRunConfig::ROWS_SCRATCH => 1,
+            StagedRunConfig::ROWS_SCRATCH, StagedRunConfig::ROWS_EXTRACT => 1,
             StagedRunConfig::ROWS_PER_ROW => $rows,
             default => (int) ceil($rows / max(1, $config->perCall)),
         };
@@ -2399,6 +2424,7 @@ class AiGenerator
             run: $this->makeRunConfig($run, 1, $sanitizers->isEmpty() ? null : $sanitizers),
             prompt: $this->storablePrompt(),
             rowsMode: match (true) {
+                $this->inputRows instanceof ExtractedRows => StagedRunConfig::ROWS_EXTRACT,
                 $this->sourceRows() === null => StagedRunConfig::ROWS_SCRATCH,
                 $this->inputRows instanceof PerRowSource => StagedRunConfig::ROWS_PER_ROW,
                 default => StagedRunConfig::ROWS_BATCHED,
@@ -2505,6 +2531,7 @@ class AiGenerator
 
         $rows = match ($config->rowsMode) {
             StagedRunConfig::ROWS_SCRATCH => Rows::generate($config->recordCount),
+            StagedRunConfig::ROWS_EXTRACT => Rows::extract(),
             StagedRunConfig::ROWS_PER_ROW => Rows::from([])->context($config->contextColumns)->onePerCall(),
             default => Rows::from([])->perCall($config->perCall)->context($config->contextColumns),
         };
@@ -2749,7 +2776,7 @@ class AiGenerator
 
     protected function dispatchQueuedFromScratch(): SolarisBatchRun
     {
-        $instruction = $this->withMetadataPrompt(BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $this->resolveUserInput()));
+        $instruction = $this->promptWithoutSourceRows($this->resolveUserInput());
 
         $run = $this->createTrackedRun(null);   // total unknown until the model answers
         $config = $this->buildRunConfig($run);
@@ -2850,6 +2877,7 @@ class AiGenerator
             staging: $staging,
             rebuildConfig: $rebuildConfig,
             fieldMetadata: $this->fieldMetadata instanceof ClosureFieldMetadata ? null : $this->fieldMetadata,
+            extract: $this->inputRows instanceof ExtractedRows,
         );
     }
 
@@ -2990,15 +3018,15 @@ class AiGenerator
     }
 
     /**
-     * A per-row attachments closure returns a File or a list of Files; a single
-     * File is wrapped. Anything else throws (the row fails with `attachments error:`).
+     * A per-row attachments closure returns a File or a list of Files (an
+     * UploadedFile is converted); a single one is wrapped. Anything else throws (the row fails with `attachments error:`).
      *
      * @return array<int, File>
      */
     protected function normalizeRowFiles(mixed $files): array
     {
-        if ($files instanceof File) {
-            return [$files];
+        if ($files instanceof File || $files instanceof UploadedFile) {
+            $files = [$files];
         }
 
         if (! is_array($files)) {
@@ -3006,7 +3034,9 @@ class AiGenerator
         }
 
         foreach ($files as $key => $file) {
-            if (! $file instanceof File) {
+            if ($file instanceof UploadedFile) {
+                $files[$key] = UploadedAttachment::make($file);
+            } elseif (! $file instanceof File) {
                 throw new UnexpectedValueException('the row attachments closure must return only File objects, got '.get_debug_type($file)." at key {$key}.");
             }
         }
@@ -3141,11 +3171,10 @@ class AiGenerator
     protected function buildFromScratchResponseGenerator(): Closure
     {
         $schemaResolver = $this->resolveBatchSchemaResolver();
-        $count = $this->recordCount();
         $userInput = $this->resolveUserInput();
 
-        return function (array $batch) use ($schemaResolver, $count, $userInput): BatchResponse {
-            $instruction = $this->withMetadataPrompt(BatchPromptBuilder::fromScratch($this->prompt, $count, $userInput));
+        return function (array $batch) use ($schemaResolver, $userInput): BatchResponse {
+            $instruction = $this->promptWithoutSourceRows($userInput);
 
             $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
 
@@ -3161,7 +3190,7 @@ class AiGenerator
                 throw new BatchGenerationException($e->getMessage(), (int) $e->getCode(), $e);
             }
 
-            return BatchResponse::fromArray($response->toArray());
+            return BatchResponse::fromUnsourcedCall($response);
         };
     }
 
@@ -3215,6 +3244,8 @@ class AiGenerator
             $schema,
             $properties($schema),
             $identifierKey,
+            sourced: $this->sourceRows() !== null,
+            extracted: $this->inputRows instanceof ExtractedRows,
         );
     }
 

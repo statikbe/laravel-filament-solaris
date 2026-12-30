@@ -66,6 +66,8 @@ use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
  * the row schema in its envelopes and unwraps every returned record. A
  * {@see ClosureFieldMetadata} never travels (rejected at dispatch, or restored
  * by the configurator of a worker that rebuilds the generator).
+ *
+ * `extract` (spec 68) marks a Rows::extract() run, whose schema differs slightly.
  */
 final readonly class BatchRunConfig
 {
@@ -127,5 +129,6 @@ final readonly class BatchRunConfig
         public bool $staging = false,
         public ?string $rebuildConfig = null,
         public ?FieldMetadata $fieldMetadata = null,
+        public bool $extract = false,
     ) {}
 }
