@@ -24,7 +24,7 @@
         <!-- The full suite loads Filament and boots the package migrations per
              batch test; 128M (PHP's default) is exceeded around ~580 tests.
              Filament is large — PHPStan needs 512M for the same reason. -->
-        <ini name="memory_limit" value="512M"/>
+        <ini name="memory_limit" value="1G"/>
     </php>
     <logging>
         <junit outputFile="build/report.junit.xml"/>
