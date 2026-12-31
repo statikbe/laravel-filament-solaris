@@ -945,6 +945,42 @@ it('does not count a failed call', function () {
         ->and($run->fresh()->meta['staging']['calls_with_files'])->toBe(1);
 });
 
+it('sends the files in a conversation that has no counter yet, as one started on 0.5', function () {
+    signInRefineUser();
+    $run = refineRunWithFile();
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    refineGenerator()->refine($run, null);
+
+    $run = commentAllRows($run);
+    $staging = $run->meta['staging'];
+    unset($staging['calls_with_files']);
+    $run->update(['meta' => [...$run->meta, 'staging' => $staging]]);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    refineGenerator()->refine($run->fresh(), null);
+
+    expect($run->conversation_id)->toBeString()
+        ->and(sentFileCounts(1))->toBe([1])
+        ->and($run->fresh()->meta['staging']['calls_with_files'])->toBe(1);
+});
+
+it('does not send the files again after a turn that failed halfway', function () {
+    signInRefineUser();
+    $run = refineRunWithFile(3);
+
+    AiGenerator::fakeEach([['records' => [], 'failed' => []], new RuntimeException('provider down')]);
+
+    expect(fn () => refineGenerator(perCall: 1)->refine($run, null))->toThrow(AiException::class, 'provider down');
+    expect($run->fresh()->meta['staging']['calls_with_files'])->toBe(1);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    refineGenerator(perCall: 1)->refine(commentAllRows($run), null);
+
+    expect(sentFileCounts(3))->toBe([0, 0, 0])
+        ->and($run->fresh()->meta['staging']['calls_with_files'])->toBe(4);
+});
+
 it('sends the files again with a retried call', function () {
     signInRefineUser();
     $run = refineRunWithFile();

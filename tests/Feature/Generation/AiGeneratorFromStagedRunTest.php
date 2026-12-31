@@ -5,6 +5,7 @@ use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
+use Laravel\Ai\Files\LocalImage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Contracts\StagedRunConfigurator;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
@@ -535,4 +536,26 @@ it('gives the configurator contract a canReview() hook', function () {
     $run = SolarisBatchRun::start('x', null, null, 0, [], [], true, false, null);
 
     expect((new RecordingStagedRunConfigurator)->canReview($user, $run))->toBeFalse();
+});
+
+it('sends the local attachments a configurator restores with a comment (spec 69)', function () {
+    $photo = new LocalImage(__FILE__, 'image/png');
+    RecordingStagedRunConfigurator::$configure = fn (AiGenerator $generator): AiGenerator => $generator->attachments([$photo]);
+
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+
+    $run = AiGenerator::make()
+        ->prompt('Name the categories.')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->inputRows(Rows::from([['name' => 'a']]))
+        ->resultsTo(Create::records())
+        ->attachments([$photo])
+        ->reviewUsing(RecordingStagedRunConfigurator::class)
+        ->stageInline();
+
+    AiGeneratorFake::reset();
+    refineRebuiltRow(AiGenerator::fromStagedRun($run), $run, 0, ['name' => 'A2']);
+
+    AiGenerator::assertCalledWithAttachments(fn (array $files): bool => $files === [$photo]);
 });

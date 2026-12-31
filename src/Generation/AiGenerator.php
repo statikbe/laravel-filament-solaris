@@ -1300,18 +1300,23 @@ class AiGenerator
     /**
      * The files the run's comments are about (spec 69): those it was staged
      * with, whatever this generator has — an action rebuilds its generator
-     * without them. Only a run without a readable config, which cannot say,
-     * leaves it to the generator's own {@see attachments()}.
+     * without them. The generator's own {@see attachments()} count only when the
+     * config cannot say: it is unreadable, or it could not store the files and
+     * leaves them to the configurator to restore (local attachments).
      *
      * @return array<int, File>
      */
     protected function refineFiles(SolarisBatchRun $run): array
     {
         try {
-            return self::configFiles(self::decryptStagedConfig($run));
+            $config = self::decryptStagedConfig($run);
         } catch (InvalidArgumentException|UnexpectedValueException) {
             return $this->attachments;
         }
+
+        return in_array(StagedRunConfig::PART_ATTACHMENTS, $config->restoreParts, true)
+            ? $this->attachments
+            : self::configFiles($config);
     }
 
     /**
@@ -1320,7 +1325,9 @@ class AiGenerator
      * them: there is no user (and so maybe no conversation), no conversation
      * yet, they were never sent in it, or the message that carried them has
      * dropped out of the {@see ConversationalSolarisAgent::MAX_MESSAGES} a
-     * call includes — two per call since.
+     * call includes — two per call since. laravel/ai also stores a failed turn
+     * that completed tool steps, which is not counted here: after such failures
+     * the files can drop out a few calls before they are sent again.
      */
     protected function refineNeedsFiles(SolarisBatchRun $run, ?Authenticatable $user): bool
     {
