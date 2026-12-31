@@ -1,6 +1,6 @@
 # 70 — Run data, queued handlers and fixed attributes (0.7)
 
-> **Status:** Implemented, not released (design approved by Sten, 2026-12-31). Decisions in §6.
+> **Status:** Merged, not released (design approved by Sten, 2026-12-31). Decisions in §6.
 > **Context:** findings 4, 5 and 6 of [67](67-findings-from-manabi.md). Labels and failure reasons
 > (findings 8 and 10) get their own spec.
 
