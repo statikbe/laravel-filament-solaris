@@ -54,6 +54,7 @@ use Statikbe\FilamentSolaris\Support\Batch\FieldEnvelopes;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
+use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
@@ -819,10 +820,12 @@ class AiGenerator
         $run = $this->createTrackedRun($rows === null ? null : count($rows));
 
         try {
-            $run->update(['meta' => [...($run->meta ?? []), 'staging' => $staging, 'review' => $this->reviewMeta($run)]]);
+            $this->withStoredAttachments($run, function () use ($run, $rows, $staging): void {
+                $run->update(['meta' => [...($run->meta ?? []), 'staging' => $staging, 'review' => $this->reviewMeta($run)]]);
 
-            // Staged rows would touch the run once per insert; the status update below touches it once.
-            Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->stageRows($run, $rows, $staging['columns']));
+                // Staged rows would touch the run once per insert; the status update below touches it once.
+                Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->stageRows($run, $rows, $staging['columns']));
+            });
         } catch (Throwable $e) {
             $run->markCompleted(BatchRunStatus::Failed);
 
@@ -892,16 +895,18 @@ class AiGenerator
         $run = $this->createTrackedRun($rows === null ? null : count($rows));
 
         try {
-            $review = $this->reviewMeta($run);
-            self::assertRebuildable([], $review['blockers'], null);
+            $this->withStoredAttachments($run, function () use ($run, $staging, $dispatch): void {
+                $review = $this->reviewMeta($run);
+                self::assertRebuildable([], $review['blockers'], null);
 
-            $run->update([
-                'status' => BatchRunStatus::Staging,
-                // How it was staged decides how it is approved (spec 60): on the queue.
-                'meta' => [...($run->meta ?? []), 'staging' => [...$staging, 'mode' => self::STAGING_MODE_QUEUED], 'review' => $review],
-            ]);
+                $run->update([
+                    'status' => BatchRunStatus::Staging,
+                    // How it was staged decides how it is approved (spec 60): on the queue.
+                    'meta' => [...($run->meta ?? []), 'staging' => [...$staging, 'mode' => self::STAGING_MODE_QUEUED], 'review' => $review],
+                ]);
 
-            $dispatch($run);
+                $dispatch($run);
+            });
         } catch (Throwable $e) {
             $run->markCompleted(BatchRunStatus::Failed);
 
@@ -909,6 +914,26 @@ class AiGenerator
         }
 
         return $run;
+    }
+
+    /**
+     * Stage with the run-level files swapped for the run's copies on the review
+     * disk ({@see ReviewFiles::store()}), so the config, jobs and AI calls hold
+     * paths (spec 69). The originals come back: this instance may stage again.
+     *
+     * @param  Closure(): void  $stage
+     */
+    protected function withStoredAttachments(SolarisBatchRun $run, Closure $stage): void
+    {
+        $attachments = $this->attachments;
+
+        try {
+            $this->attachments = (new ReviewFiles)->store($run, $attachments);
+
+            $stage();
+        } finally {
+            $this->attachments = $attachments;
+        }
     }
 
     /**
@@ -933,7 +958,8 @@ class AiGenerator
     /**
      * Resolve what the queued staging dispatch needs and can fail on before the
      * run exists (run-level files; per-row prompts and descriptors); the returned
-     * closure dispatches the jobs for the run.
+     * closure dispatches the jobs for the run. It serializes the files again:
+     * by then they are the run's stored copies ({@see withStoredAttachments()}).
      *
      * @param  array<int, array<string, mixed>|Model>|null  $rows
      * @param  array<int, string>  $columns  the response schema's fields
@@ -941,13 +967,14 @@ class AiGenerator
      */
     protected function prepareQueuedStaging(?array $rows, array $columns): Closure
     {
-        $attachments = $this->serializeAttachments($this->attachments);
+        // Only to fail before a run exists; the jobs get what is serialized at dispatch.
+        $this->serializeAttachments($this->attachments);
         $userInput = $this->resolveUserInput();
 
         if ($rows === null) {
             $instruction = $this->promptWithoutSourceRows($userInput);
 
-            return fn (SolarisBatchRun $run) => (new QueuedRunner)->dispatchSingleCall($run, $this->stagingRunConfig($run, 1), $instruction, $attachments);
+            return fn (SolarisBatchRun $run) => (new QueuedRunner)->dispatchSingleCall($run, $this->stagingRunConfig($run, 1), $instruction, $this->serializeAttachments($this->attachments));
         }
 
         $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
@@ -969,7 +996,7 @@ class AiGenerator
                 serializeRowFiles: fn (array|Model $row): array => $resolver === null
                     ? []
                     : $this->serializeAttachments($this->normalizeRowFiles($resolver($row))),
-                attachments: $attachments,
+                attachments: $this->serializeAttachments($this->attachments),
                 // A row whose files fail is staged as failed, as stageInline() does.
                 failureSink: new StagingWriter($run, rowCount: count($rows), contextColumns: $this->contextColumns(), columns: $columns),
             );
@@ -983,7 +1010,7 @@ class AiGenerator
             chunks: $chunks,
             renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->prompt, $chunk, $userInput)),
             buildDescriptors: fn (array $chunk): array => $this->stagingDescriptors($chunk),
-            attachments: $attachments,
+            attachments: $this->serializeAttachments($this->attachments),
             precheck: $this->contextGuard(),
         );
     }
@@ -2156,6 +2183,33 @@ class AiGenerator
     }
 
     /**
+     * The run-level files of a staged run (spec 69), from its encrypted config —
+     * never from plain `meta`, as they are shown to the reviewer. Empty when it
+     * had none or the config cannot be read.
+     *
+     * @return array<int, File>
+     */
+    public static function stagedFiles(SolarisBatchRun $run): array
+    {
+        try {
+            return self::configFiles(self::decryptStagedConfig($run));
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return [];
+        }
+    }
+
+    /**
+     * @return array<int, File>
+     */
+    protected static function configFiles(StagedRunConfig $config): array
+    {
+        return array_values(array_filter(array_map(
+            static fn (array $data): ?File => File::fromArray($data),
+            $config->attachments,
+        )));
+    }
+
+    /**
      * The field metadata a run was staged with (spec 61), from its encrypted
      * config — for the review's badges and Needs attention tab. Null when it
      * had none, a closure one (not stored), or the config cannot be read.
@@ -2497,10 +2551,7 @@ class AiGenerator
             ->timeout($batch->timeout)
             ->options(new GenerationOptions($batch->temperature, $batch->maxTokens, $batch->maxSteps, $batch->topP))
             ->eventSource($batch->actionName, $batch->actionClass)
-            ->attachments(array_values(array_filter(array_map(
-                static fn (array $data): ?File => File::fromArray($data),
-                $config->attachments,
-            ))));
+            ->attachments(self::configFiles($config));
 
         if ($batch->modelClass !== null) {
             $this->forModel($batch->modelClass)
