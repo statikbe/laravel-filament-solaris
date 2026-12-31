@@ -14,7 +14,7 @@ AI actions for Filament v5 — drop a button on any form to summarize, classify,
 ## What you get
 
 - **`AiFormAction`** — read source fields, send them to an AI provider, write a structured response back into one or more target fields. Filament component types are auto-detected (Select, Toggle, RichEditor, …) and the AI is constrained to a matching JSON schema, so a `Select` only ever gets a valid option.
-- **`AiGenerateAction`** — generate structured data against a schema you control (custom or model-derived) and write it to records (seed, import, enrich selected rows) or hand it to your own code — no form required. Rows are batched per AI call, can run on the queue with progress, retries, completion notifications and a downloadable failure report.
+- **`AiGenerateAction`** — generate structured data against a schema you control (custom or model-derived) and write it to records (seed, import, enrich selected rows) or hand it to your own code — no form required. Rows are batched per AI call, can run on the queue with progress, retries, completion notifications and a downloadable failure report. Set fixed values such as a parent's key on every record, and pass private data to your handlers.
 - **`AiGenerator`** — the same engine, headless: call it from a controller, command, listener or job (single calls, record loops inline or queued, review and approve).
 - **Review before writing** — [stage generated rows](documentation/ai-generate-action.md#review-before-writing) in a review table or on a review page: comment, let the AI revise, edit by hand, exclude, then approve or discard.
 - **`ImageGenerationAction`** — generate (or edit/reskin) images and store them straight into a `FileUpload` / Spatie media field.

@@ -74,7 +74,7 @@ Because it is a batch run, the handler call behaves like a [`Handle::bulk()`](ai
 
 ### What `forModel` introspects
 
-- Column list from `Schema::getColumns()`.
+- Column list from the model's table, on the model's own database connection.
 - Fills only columns permitted by `$fillable` / `$guarded`.
 - Auto-excludes the primary key, `created_at`, `updated_at`, `deleted_at`.
 - Maps DB types to JSON schema types: strings → `string`, integers → `integer`, booleans → `boolean`, decimals/floats → `number`, everything else → `string`.
@@ -244,6 +244,59 @@ execution. Hook errors count in `BatchSummary::$hookErrors` and appear in the fa
 
 On the action, hook class validation (and the one-hook-per-kind rule) happens when the action runs, not at the setter; setting the same hook twice on the action keeps the last one.
 
+### Fixed attributes: `->fixedAttributes()`
+
+Values you set on every created record, such as the foreign key of the record the action is mounted
+on. It takes an array or a closure and needs `->createRecords()`.
+
+```php
+AiGenerateAction::make('importTasks')
+    ->forModel(Task::class)
+    ->only(['title', 'due_date'])
+    ->createRecords()
+    ->fixedAttributes(fn (Project $record): array => ['project_id' => $record->getKey()]);
+```
+
+- **The AI is not asked for them.** Their columns are left out of the response schema, also without
+  `->only()`, and also on a refine turn. The review does not show them.
+- **Your value wins** over anything the AI returns, and is not sanitized.
+- **Saved even when not `$fillable`.** The AI's values still respect `$fillable` / `$guarded`.
+- **Checked before the AI call:** every key must be a column of the model's table. Values are plain
+  values (strings, numbers, booleans, null, arrays of these), backed enums and dates. For a model,
+  pass its key.
+- **Worked out once**, when the run starts. A closure gets Filament's injection and `$userInput`. A
+  queued run and an approved review write those values.
+
+A value the database refuses (a project deleted meanwhile) fails the row with `write error: …`. See
+[Import under a parent record](recipes.md#import-under-a-parent-record) for a whole example.
+
+### Run data: `->runData()`
+
+Data for your own code: the id of the word list an import belongs to, say. The AI never sees it. Use
+it for that instead of user input, which is part of the prompt.
+
+```php
+AiGenerateAction::make('importWords')
+    ->forModel(DictationWord::class)
+    ->only(['text', 'answer'])
+    ->runData(fn (DictationWordList $record): array => ['word_list_id' => $record->getKey()])
+    ->handleUsing(AddWords::class);   // reads $row->runData['word_list_id']
+```
+
+- Takes an array or a closure. A closure gets Filament's injection and `$userInput`.
+- **Read it** from `RowResult::$runData` (handlers), `WrittenRecord::$runData` (write hooks) and
+  `BatchSummary::$runData` (completion handlers and the completion message), also on a queue worker
+  and after a review.
+- **Worked out once**, when the run starts, and stored with it. A refine or an approve uses the stored
+  value: on the review page there is no `$record`.
+- **Plain values only:** strings, numbers, booleans, null and arrays of these. For a model, pass its
+  key.
+- **Never** in a prompt, the prompt log, a usage event or the review. Prompt closures don't get it.
+- It is stored readable: put ids in it, no secrets (see [Security](security.md#run-data)).
+
+It needs `->forModel()` or `->sourceRecords()`: a custom `->outputSchema()` single call hands its
+data straight to your handler closure.
+
 ### Field metadata: `->fieldMetadata()`
 
 Ask for metadata beside every field of every generated row — where a value came from, how sure
@@ -278,7 +331,7 @@ AiGenerateAction::make('importUsers')
 
 ### Completion handlers
 
-When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`, `hookErrors`, `results`, `resultsTruncated`, `message`, plus `total()` and `run()`).
+When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`, `hookErrors`, `results`, `resultsTruncated`, `message`, [`runData`](#run-data--rundata), plus `total()` and `run()`).
 
 ```php
 use Statikbe\FilamentSolaris\Support\Batch\BatchCompletionHandler;
@@ -394,7 +447,7 @@ Mistakes throw a `RuntimeException`:
 
 Retry a failed step in place instead of losing the row (see [AiGenerator: Retries](ai-generator.md#retries) for the rules, the wait and the worker timeouts). Off by default.
 
-They apply to **batch runs**: the records loop (`->sourceRecords()`) and a from-scratch `->createRecords()` run, inline and `->queued()`; a `forModel()` from-scratch handler (inline only, it cannot be queued); and the per-row / per-chunk handlers. The custom-schema single call (`->outputSchema()` without `->sourceRecords()` and without a write terminal) is **not** retried.
+They apply to **batch runs**: the records loop (`->sourceRecords()`) and a from-scratch `->createRecords()` run, inline and `->queued()`; a `forModel()` from-scratch handler, inline and `->queued()`; and the per-row / per-chunk handlers. The custom-schema single call (`->outputSchema()` without `->sourceRecords()` and without a write terminal) is **not** retried.
 
 ```php
 AiGenerateAction::make('importProposals')
@@ -454,7 +507,7 @@ What happens on `->queued()`:
 **Requirements & limits:**
 
 - Your queue must support **batching** — `->queued()` uses `Bus::batch`, which needs Laravel's `job_batches` table (`php artisan queue:batches-table` if it isn't already in your migrations) and a batch-capable queue connection. The package ships no migration for this; it's the standard Laravel batch requirement.
-- Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler (`->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)`) with `->sourceRecords()`; a custom `->outputSchema()` is fine with a class handler. A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws, unless the action has a [`->reviewUsing()` configurator](#configurators--reviewusing) that restores it on the worker. The action has no `->tools()` setter: tools come from a configurator's `configure()`, which also gives them to the worker.
+- Requires a write terminal (`->forModel()` with `->createRecords()`/`->updateRecords()`), or a class handler: `->handleUsing(Class::class)` / `->handleChunkUsing(Class::class)` with `->sourceRecords()` (a custom `->outputSchema()` is fine there), or `->handleUsing(Class::class)` with `->forModel()` and no source rows (the class implements `ChunkHandler` and gets every generated row in one job). A closure handler, closure sanitizer or closure write hook cannot cross the serialization boundary, so `->queued()` with one throws, unless the action has a [`->reviewUsing()` configurator](#configurators--reviewusing) that restores it on the worker. The action has no `->tools()` setter: tools come from a configurator's `configure()`, which also gives them to the worker.
 - Queued mode **always persists a run** (the run row is how per-chunk outcomes are aggregated across jobs), regardless of `->trackBatchRuns()`.
 - **Job retries:** each un-throttled `ProcessChunkJob` runs with `tries = 1`; a throttled one instead gets a retry window for its rate-limit releases (a real exception still fails it at once, see [throttle](ai-generator.md#queue-connection-and-throttle)). `createRecords` is **not** idempotent — a retried chunk would re-create rows — so job-level retries are off by default (retrying a failed AI call or handler *in place* is safe: see [Retries](#retries--retries--handlertries--handlerbackoff)). `updateRecords` (update-by-primary-key) is naturally retry-safe.
 - **Source serialization:** `updateRecords` rows travel as their primary key and are re-fetched fresh on the worker (so the write hits current DB state; a row deleted mid-run becomes a recorded failure). Array/`createRecords` rows travel as plain-array snapshots.
@@ -479,6 +532,46 @@ AiGenerateAction::make('importPriceList')
 Without `->extract()` the AI is asked for `->count()` new records, 1 by default, and may stop there. An input without any records ends with "No records were found." See [Extract records](ai-generator.md#extract-records) for what counts as nothing found and what fails.
 
 The number of rows is unknown until the model answers, so the run's `total` stays `null` until it completes.
+
+**Under a parent record.** An import often belongs to something. `->runData()` and
+`->fixedAttributes()` link it without the AI knowing:
+
+```php
+AiGenerateAction::make('importWords')
+    ->userInput(UserInput::make()->fields([FileUpload::make('photo')->storeFiles(false)->required()]))
+    ->attachmentFromUserInput('photo')
+    ->forModel(DictationWord::class)
+    ->only(['text', 'answer'])
+    ->prompt('Read every printed word on the page.')
+    ->extract()
+    ->queued()
+    ->withPreview()
+    ->runData(fn (DictationWordList $record): array => ['word_list_id' => $record->getKey()])
+    ->handleUsing(AddReviewedWords::class);
+```
+
+The handler reads the list's id from the run data:
+
+```php
+use Statikbe\FilamentSolaris\Support\Batch\ChunkHandler;
+
+class AddReviewedWords implements ChunkHandler
+{
+    public function handle(array $rows): mixed
+    {
+        $list = DictationWordList::findOrFail($rows[0]->runData['word_list_id']);
+
+        foreach ($rows as $row) {
+            $list->words()->firstOrCreate(['text' => $row->output['text']], $row->output);
+        }
+
+        return null;
+    }
+}
+```
+
+When the handler only has to set the foreign key, use `->createRecords()` with
+[`->fixedAttributes()`](#fixed-attributes--fixedattributes) and drop the handler.
 
 > **Headless `execute()`:** an action with **no attachment channel** (no `->attachmentField()` / `->attachmentFromUserInput()` / `->attachments()`) can be `->execute()`'d outside a Livewire request — e.g. from a queued job or console command. If you do configure attachments, `execute()` still needs a mounted Livewire host to read the form fields.
 
@@ -526,7 +619,7 @@ AiGenerateAction::assertHandledWith(function (RowResult $result) {
 `->handleUsing()` is **required** when not using `->createRecords()` or `->updateRecords()`. Without `->sourceRecords()`, what it receives depends on the schema source:
 
 - **Custom schema** (`->outputSchema()`) → `array $data` — the raw decoded AI response (your schema's shape), unsanitized. This is the single call: one AI call, no batch run. The handler is fully responsible for its own success feedback (notifications, redirects, etc.). If it throws, the action `report()`s the exception and shows a generic error notification to the user.
-- **Model-derived** (`->forModel()`) → `array $rows` (also injected as `$data`) — a `RowResult[]`, one per generated row; read the values from `$row->output`. The synthetic identifier key is already stripped. This runs as a from-scratch batch run: sanitized output, the batch completion notification, and failed rows instead of an error notification when the handler throws (the exception is `report()`ed once; see [Model-Derived Schema](#model-derived-schema-seeding)). A class handler must implement `ChunkHandler`.
+- **Model-derived** (`->forModel()`) → `array $rows` (also injected as `$data`) — a `RowResult[]`, one per generated row; read the values from `$row->output`. The synthetic identifier key is already stripped. This runs as a from-scratch batch run: sanitized output, the batch completion notification, and failed rows instead of an error notification when the handler throws (the exception is `report()`ed once; see [Model-Derived Schema](#model-derived-schema-seeding)). A class handler must implement `ChunkHandler`, and can also run [`->queued()`](#large-imports---queued).
 
 The closure also receives `$userInput` (see [User Input](#user-input)) and Filament's standard dependency injection — `$record`, `$livewire`, `$get`, `$operation`, and the rest.
 
@@ -563,10 +656,15 @@ The action validates its configuration when it runs, before any AI call, and thr
 - `->handleChunkUsing()` is used without `->sourceRecords()`.
 - `->extract()` is combined with `->count()`, `->sourceRecords()` or `->outputSchema()`.
 - `->count()` is combined with `->sourceRecords()`; `->rowAttachments()` is used without `->onePerCall()`; `->afterWritten()` / `->afterChunkWritten()` is used without `->createRecords()` / `->updateRecords()`.
-- `->queued()` is set on a handler action without `->sourceRecords()` (a handler without a source, `forModel()` or not, cannot be queued). A closure-gated `->queued(fn () => ...)` is not rejected there: it is ignored and the call runs inline.
+- `->queued()` is set without `->sourceRecords()` on a custom `->outputSchema()` single call, or on a `->forModel()` closure handler without a `->reviewUsing()` configurator (use a class implementing `ChunkHandler`). A closure-gated `->queued(fn () => ...)` is not rejected in these two cases: it is ignored and the call runs inline.
+- `->fixedAttributes()` is used without `->createRecords()`.
+- `->runData()` is used on a custom `->outputSchema()` single call.
+- A `->runData()` or `->fixedAttributes()` closure does not return an array.
 
 These come from the [`AiGenerator`](ai-generator.md#mistakes-that-throw) the action runs on, as an `InvalidArgumentException` with the generator's message (still before any AI call):
 
+- `->runData()` or `->fixedAttributes()` holds a value of a type it does not take.
+- A `->fixedAttributes()` key is not a column of the model's table.
 - Both `->outputSchema()` and `->forModel()` are provided: `AiGenerator: ->forModel() and ->schema() both define the response schema; use one.`
 - `->createRecords()` or `->updateRecords()` is used without `->forModel()`: `AiGenerator: ->resultsTo(Create::records() | Update::records()) requires ->forModel().`
 - `->updateRecords()` is used without `->sourceRecords()`: `AiGenerator: ->resultsTo(Update::records()) needs ->inputRows(Rows::from(...)); without source rows there is nothing to update.`
@@ -877,6 +975,7 @@ Closing the step closes the action. For a record action, the step lists only the
 ### Things to know
 
 - Sanitizers run when a row is staged, when it is refined and when a reviewer saves a hand edit. Approve writes the staged values as stored, without sanitizing them again.
+- Approve uses the [run data](#run-data--rundata) and [fixed attributes](#fixed-attributes--fixedattributes) the run started with. If the stored fixed attributes can't be read any more (a rotated app key, say), refine and approve throw: discard the review and start again. A run with fixed attributes whose config can't be stored is refused before the AI call.
 - A refine turn sends the run's attachments with it, from the overlay too.
 - On approve, the rows are written in chunks of the staging call size over the non-excluded rows, so the chunks a `->handleChunkUsing()` handler receives shift when rows are excluded.
 - A model source row is fetched again on approve, so `->updateRecords()` writes to the current record; a row whose record was deleted meanwhile fails with `source record no longer exists`.

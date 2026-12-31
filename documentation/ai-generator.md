@@ -225,10 +225,53 @@ for batched, [one-call-per-row](#one-call-per-row-onepercall), queued and
 [staged](#review-before-writing) runs. Without `->context()` every row is sent; `Rows::generate()`
 has no input rows to check.
 
+### Your own data: `runData()`
+
+`runData()` hands data to your own code, such as the id of the record an import belongs to. The AI
+never sees it: it is not in a prompt, the prompt log, a usage event or the review, and prompt
+closures don't get it.
+
+```php
+AiGenerator::make()
+    ->prompt('Read every printed word on the page.')
+    ->attachments([$photo])
+    ->forModel(DictationWord::class)
+    ->only(['text', 'answer'])
+    ->runData(['word_list_id' => $list->id])
+    ->inputRows(Rows::extract())
+    ->resultsTo(Handle::bulk(AddWords::class))   // reads $rows[0]->runData['word_list_id']
+    ->runQueued();
+```
+
+Read it from [`RowResult::$runData`](#send-results-to-your-code-handleusing--handlebulk),
+[`WrittenRecord::$runData`](#act-on-what-was-written-afterwritten--afterchunkwritten) and
+`BatchSummary::$runData` (completion handlers and the completion message).
+
+It takes plain values only: strings, numbers, booleans, null and arrays of these. Anything else
+throws at the setter; for a model, pass its key. It needs `resultsTo()`. It is stored readable with
+the run: ids, no secrets (see [Security](security.md#run-data)).
+
+### Fixed attributes: `Create::records()->fixedAttributes()`
+
+Values you set on every created record, such as a foreign key:
+
+```php
+->resultsTo(Create::records()->fixedAttributes(['project_id' => $project->id]))
+```
+
+- The AI is not asked for these columns: they are left out of the schema, also without `only()`, and
+  also on a refine turn.
+- Your value wins over anything the AI returns, and is not sanitized.
+- It is saved even when the column is not `$fillable`. The AI's values still go through `fill()`.
+- Every key must be a column of the model's table, checked before the AI call.
+- Plain values, backed enums and dates. For a model, pass its key.
+
+A value the database refuses fails the row with `write error: …`. Only `Create` has them.
+
 ### Run inline
 
 `runInline()` returns a `BatchSummary` (`succeeded`, `failed`, `discarded`, `status`,
-`hookErrors`, `results` / `resultsTruncated`, `message`, `total()`, and `runId` / `run()` when
+`hookErrors`, `results` / `resultsTruncated`, `message`, [`runData`](#your-own-data-rundata), `total()`, and `runId` / `run()` when
 tracked). Options go in an `Inline` object:
 
 ```php
@@ -350,6 +393,7 @@ A `WrittenRecord` carries:
   the queued worker; `null` for a from-scratch create.
 - `metadata`: each written field's metadata with [`->fieldMetadata()`](#field-metadata) on
   (field => keys, e.g. `['email' => ['evidence' => 'derived']]`), `[]` otherwise.
+- `runData`: the run's [own data](#your-own-data-rundata) (`[]` when none).
 
 Order is per row `write` then `afterWritten`, then `afterChunkWritten` once for the chunk. There
 is no transaction around a write and its hook. A row whose `afterWritten` threw is still passed
@@ -419,6 +463,7 @@ A `RowResult` carries:
   UUID generated per run as the prefix.
 - `runId`: the `SolarisBatchRun` id of a tracked or queued run, `null` for an untracked inline run.
 - `userInput`: the run's user input (`[]` when none), so a class handler can read per-run options.
+- `runData`: the run's [own data](#your-own-data-rundata) (`[]` when none). The AI never sees it.
 - `metadata`: each field's metadata with [`->fieldMetadata()`](#field-metadata) on (field => keys),
   `[]` otherwise. `output` always holds the plain values.
 
@@ -783,6 +828,9 @@ All are `InvalidArgumentException`s, except the `runQueued()` closure guards (cl
 - `completionMessage()` with a class that does not implement `CompletionMessage`; `runQueued()` with a closure `completionMessage()` (a `RuntimeException`, with or without a configurator).
 - `runQueued()` without a `->reviewUsing()` configurator and with a closure sanitizer, closure write hook, closure handler, closure `retryWhen` or closure `fieldMetadata()` (a `RuntimeException`, not an `InvalidArgumentException`).
 - `reviewUsing()` with a class that does not implement `StagedRunConfigurator`.
+- `runData()` with anything but plain values (at the setter), or on a single call (no `resultsTo()`).
+- `Create::records()->fixedAttributes()` with anything but plain values, backed enums and dates (at the setter), or with a key that is not a column of the model's table.
+- `stageInline()` with fixed attributes, when the generator's config cannot be stored.
 - `stageQueued()`, and `runQueued()` with a configurator, when the generator's config cannot be stored (see [What can't be rebuilt](#what-cant-be-rebuilt)).
 - `perCall()` or `Rows::generate()` below 1.
 - `onePerCall()` after an explicit `perCall()`.
@@ -820,7 +868,7 @@ $summary = $generator()->commit($run, $options);                 // BatchSummary
 | `commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary\|SolarisBatchRun` | Writes every ready, non-excluded row through the destination: write hooks, handler retries, collected results, problems, completion message, completion handlers and notification, as on a normal run. Still-failed rows are failures; excluded rows are skipped. No AI call is made, and the staged values are written as stored. A run staged inline is written inline and `commit()` returns a `BatchSummary`; a run staged with `stageQueued()` is written on the queue and `commit()` returns the run (see below). The staged rows are deleted chunk by chunk as they are written, and the run ends `Completed`; if the commit throws it ends `Failed` and keeps only the rows it did not write. `$options` brings the completion handlers, failure report and completion message; without it the handlers stored at staging apply. |
 | `discard(SolarisBatchRun $run): void` | Writes nothing, deletes the staged rows and the run's [files](#files-of-a-staged-run), and ends the run `Discarded` with `finished_at` set. |
 
-**Pass the same `Inline` to the inline calls, and call each on a generator configured like the one that staged the run** (prompt, schema, destination, sanitizers, provider, tools, per-call size). Nothing is kept in memory between the calls; each rebuilds what it needs from the generator and the run. A closure completion message is not stored on the run, so it only applies when `commit()` gets it (a class one is also stored, for `stagedRunOptions()`). `refine()` and `commit()` do not use the source rows themselves, only their per-call size, context columns and per-row file resolver, so `Rows::from([])->perCall(20)` is enough there. Without the original code at hand (a review page, a queue worker), rebuild the generator from the run instead: [`AiGenerator::fromStagedRun($run)`](#rebuilding-from-the-run-fromstagedrun) with [`AiGenerator::stagedRunOptions($run)`](#rebuilding-from-the-run-fromstagedrun).
+**Pass the same `Inline` to the inline calls, and call each on a generator configured like the one that staged the run** (prompt, schema, destination, sanitizers, provider, tools, per-call size). Nothing is kept in memory between the calls; each rebuilds what it needs from the generator and the run. [Run data](#your-own-data-rundata) and [fixed attributes](#fixed-attributes-createrecords-fixedattributes) are the exception: `refine()` and `commit()` use what the run started with, never what the generator you call them on has. A closure completion message is not stored on the run, so it only applies when `commit()` gets it (a class one is also stored, for `stagedRunOptions()`). `refine()` and `commit()` do not use the source rows themselves, only their per-call size, context columns and per-row file resolver, so `Rows::from([])->perCall(20)` is enough there. Without the original code at hand (a review page, a queue worker), rebuild the generator from the run instead: [`AiGenerator::fromStagedRun($run)`](#rebuilding-from-the-run-fromstagedrun) with [`AiGenerator::stagedRunOptions($run)`](#rebuilding-from-the-run-fromstagedrun).
 
 > **Breaking (since spec 59):** `commit()` returns `BatchSummary|SolarisBatchRun`. Code that reads `->succeeded` on its result must check the type: a queued-staged run returns the `SolarisBatchRun`.
 
@@ -861,6 +909,8 @@ $summary = $generator()->commit($run, $options);                 // BatchSummary
 
 Configuration mistakes throw an `InvalidArgumentException` and leave the run as it was: `stageInline()` or `commit()` without `resultsTo()`, and `refine()` without `forModel()` or `->schema()`.
 
+A run with fixed attributes keeps them in its encrypted config only. When that config can't be read any more, `refine()` and `commit()` throw an `InvalidArgumentException` rather than write rows without them: discard the run and start again. Run data is then read from `meta.runData`.
+
 ### Run and staged rows
 
 Review adds three `BatchRunStatus` cases: `Staging` (a queued staging still running), `Staged` (rows awaiting review; `finished_at` stays null) and `Discarded`. The run's `meta` holds:
@@ -873,6 +923,8 @@ Review adds three `BatchRunStatus` cases: `Staging` (a queued staging still runn
 - `review`: what the review page and the queue need to rebuild the generator: `config` (the generator's config, encrypted with the app key), plus plain hints `configurator`, `restore`, `blockers` and `tenant`. The hints only let the Reviews index pre-filter, so changing them can only narrow what is listed: every decision is taken on the encrypted copy, and a configurator or tenant hint that differs from it refuses everyone (see [Who may review](#who-may-review-canreview)).
 - `staged_total`: set on commit, the run's original row count. `total` then becomes the number of rows the commit wrote or failed (the non-excluded ones), so `succeeded + failed = total`.
 - `userInput`, `completionHandlers`: as on any tracked run; refine and commit fall back to them when the generator has none.
+- `runData`: the run's [own data](#your-own-data-rundata), only when there is any.
+- `staging.fixed_attributes`: `true` for a run with [fixed attributes](#fixed-attributes-createrecords-fixedattributes).
 - `review_files`: the disk and directory the run's [files](#files-of-a-staged-run) were stored in. It is removed once they are deleted.
 
 `$run->stagedRecords()` returns `SolarisStagedRecord`s (table `batch_tracking.database.tables.staged_records`):
@@ -946,7 +998,7 @@ $result instanceof SolarisBatchRun;  // Processing (already finished on the sync
 
 ### Configurators: `reviewUsing()`
 
-The review page and the queue have no access to the code that built the generator. They rebuild it from a config stored on the run at staging (encrypted with the app key): the resolved prompt, the schema, the destination with class handlers and hooks, class sanitizers, provider, model, timeout, generation options, run-level files and the rows mode. Everything that does not serialise (closures, tools) is restored by a configurator you register with `->reviewUsing()`:
+The review page and the queue have no access to the code that built the generator. They rebuild it from a config stored on the run at staging (encrypted with the app key): the resolved prompt, the schema, the destination with class handlers and hooks, run data, fixed attributes, class sanitizers, provider, model, timeout, generation options, run-level files and the rows mode. Everything that does not serialise (closures, tools) is restored by a configurator you register with `->reviewUsing()`:
 
 ```php
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -980,7 +1032,7 @@ AiGenerator::make()
     ->stageQueued();
 ```
 
-- `configure()` gets the rebuilt generator and returns it (or the same generator, configured further). It must restore every closure and the tools the original had: a closure prompt over the rows, closure sanitizers, a closure handler or `retryWhen`, closure write hooks, tools and local attachments. When the destination held a closure (a closure handler, `retryWhen` or write hook), the stored config leaves the whole destination out, and `configure()` sets it again with `->resultsTo()`. It runs on every rebuild: each queue job, each review page request that acts on the run, and the probe before a queued approve. The configurator is resolved from the container.
+- `configure()` gets the rebuilt generator and returns it (or the same generator, configured further). It must restore every closure and the tools the original had: a closure prompt over the rows, closure sanitizers, a closure handler or `retryWhen`, closure write hooks, tools and local attachments. When the destination held a closure (a closure handler, `retryWhen` or write hook), the stored config leaves the whole destination out, and `configure()` sets it again with `->resultsTo()`. It does not have to set run data or fixed attributes: the run's own are used. It runs on every rebuild: each queue job, each review page request that acts on the run, and the probe before a queued approve. The configurator is resolved from the container.
 - `canReview()` decides who may review the run (see the next section). A typical implementation includes the stager.
 - `reviewUsing()` throws an `InvalidArgumentException` for a class that does not implement `StagedRunConfigurator`. The configurator is stored inside the encrypted config (with a plain hint for the Reviews index), so it cannot be swapped on the run.
 - The same configurator restores the tools and closures of a plain [`runQueued()`](#run-queued) run.

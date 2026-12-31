@@ -193,6 +193,47 @@ AiGenerateAction::make('import-price-list')
 
 See [Extract records](ai-generator.md#extract-records).
 
+## Import under a parent record
+
+Tasks into a project, words into a list: read them from a PDF or photo and link each to the record of
+the edit page you are on. The user checks the rows first, and the work runs on the queue.
+
+```php
+use Filament\Forms\Components\FileUpload;
+use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\Support\UserInput;
+
+// In getHeaderActions() of EditProject
+AiGenerateAction::make('importTasks')
+    ->userInput(UserInput::make()->fields([
+        FileUpload::make('file')->storeFiles(false)
+            ->acceptedFileTypes(['application/pdf', 'image/jpeg', 'image/png'])->required(),
+    ]))
+    ->attachmentFromUserInput('file')
+    ->prompt('Read every task from the attached file.')
+    ->forModel(Task::class)
+    ->only(['title', 'due_date'])
+    ->extract()
+    ->createRecords()
+    ->fixedAttributes(fn (Project $record): array => ['project_id' => $record->getKey()])
+    ->withPreview()
+    ->queued();
+```
+
+On a relation manager or a relation page (`ManageRelatedRecords`), take the parent from the page:
+
+```php
+->fixedAttributes(fn ($livewire): array => ['project_id' => $livewire->getOwnerRecord()->getKey()])
+```
+
+The AI is not asked for `project_id`, and it is saved even when it is not fillable. A queued review
+needs a queue worker and the plugin's [review pages](configuration.md#review-pages). See
+[Fixed attributes](ai-generate-action.md#fixed-attributes--fixedattributes).
+
+Use a handler with [`->runData()`](ai-generate-action.md#run-data--rundata) instead of
+`->createRecords()` when there is more to do than setting the key, such as skipping duplicates or
+numbering the rows. A class handler can [run on the queue](ai-generate-action.md#large-imports---queued) too.
+
 ## Enrich existing records
 
 ```php

@@ -1,6 +1,6 @@
 # 70 — Run data, queued handlers and fixed attributes (0.7)
 
-> **Status:** Design approved (Sten, 2026-12-31), not implemented. Decisions in §6.
+> **Status:** Implemented, not released (design approved by Sten, 2026-12-31). Decisions in §6.
 > **Context:** findings 4, 5 and 6 of [67](67-findings-from-manabi.md). Labels and failure reasons
 > (findings 8 and 10) get their own spec.
 
@@ -66,10 +66,12 @@ AiGenerateAction::make('…')->runData(fn ($record): array => […])     // arra
 |---|---|---|
 | class (`ChunkHandler`) | allowed (was refused) | queues (was ignored, ran inline) |
 | closure | refused, and the message says to use a class | ignored, runs inline (as now) |
+| closure on `->forModel()`, with a `->reviewUsing()` configurator | allowed | queues |
 | custom `->outputSchema()` single call | refused (as now) | ignored, runs inline (as now) |
 
-The same with `->withPreview()`: the run is then prepared and approved on the queue. A closure handler
-with a `->reviewUsing()` configurator that restores it may be queued too, as with source rows.
+The same with `->withPreview()`: the run is then prepared and approved on the queue. The configurator
+row holds with and without a review, as with source rows: the configurator restores the handler on the
+worker.
 
 ## 4. Fixed attributes
 
@@ -101,8 +103,12 @@ second already means ready-made prompts here.
 
 - Both are stored in the run's config (`BatchRunConfig`, and so the encrypted `StagedRunConfig`).
   Jobs and reviews from 0.6 get an empty array.
-- `refine()` and `commit()` take them from the run's config, as `refineFiles()` does for files, and only
-  fall back to the generator when there is no readable config.
+- A refine or approve of a staged run takes them from the run, never from the generator it is called on
+  or its configurator: a value worked out again could link the rows to another parent. When the config
+  can't be read, run data comes from `meta.runData`. Fixed attributes are only in the encrypted config,
+  so a run that has them (`meta.staging.fixed_attributes`) then stops the refine or approve with an
+  error; the review has to be discarded.
+- `stageInline()` with fixed attributes refuses a config that can't be stored, before the AI call.
 - `RecordWriter` creates with `fill()` for the AI's values and `forceFill()` for the fixed ones, in one
   `save()`: the same model events as today.
 - The schema leaves the columns out where `except()` is applied, in one place.

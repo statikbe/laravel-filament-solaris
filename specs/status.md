@@ -65,7 +65,7 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 |---|---|---|
 | **0.5.2** ✅ | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), released |
 | **0.6** ✅ | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | [69](69-files-in-the-review.md), released |
-| **0.7** | Private run data (F5), queue a class handler without source rows from `AiGenerateAction` (F4), fixed attributes on created records (F6) | [70](70-run-data-queued-handlers-fixed-attributes.md), approved |
+| **0.7** | Private run data (F5), queue a class handler without source rows from `AiGenerateAction` (F4), fixed attributes on created records (F6) | [70](70-run-data-queued-handlers-fixed-attributes.md), implemented, not released |
 | | Labels for schema fields (F8), a reason in the failure notification (F10) | none yet |
 | **0.8** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
 | **Later** | Repeater as a target field | [66](66-repeater-target-fields.md), proposal |
@@ -161,8 +161,8 @@ call whose result it saves itself, and needs none of the gaps below today.
 - `upsertRecords(uniqueBy: […])` — write-back is create *or* update; there is no
   `updateOrCreate` into a different model on a composite business key, so re-running
   duplicates rows.
-- `recordAttributes(array|Closure)` — becomes `fixedAttributes()` in 0.7, in a basic version
-  ([spec 70](70-run-data-queued-handlers-fixed-attributes.md)): no way to merge constant or derived
+- `recordAttributes(array|Closure)` — done as `fixedAttributes()` in 0.7, in a basic version
+  ([spec 70](70-run-data-queued-handlers-fixed-attributes.md)). Was: no way to merge constant or derived
   attributes (an FK, a context key) into each written record.
 - `identifyBy(string)` — reconciliation keys on the PK or `_index`; a business identifier
   would let synthetic rows round-trip naturally.

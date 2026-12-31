@@ -1,5 +1,23 @@
 # Upgrading
 
+## From 0.6.x to 0.7.0
+
+0.7.0 adds [run data](documentation/ai-generate-action.md#run-data--rundata),
+[fixed attributes](documentation/ai-generate-action.md#fixed-attributes--fixedattributes) on created
+records, and queued class handlers without source rows. There is no new migration.
+
+1. **Check closure `->queued()` calls on `forModel()` handlers without `->sourceRecords()`.** When the
+   closure returns true, the run is now queued if the handler is a class, or if a
+   `->reviewUsing()` configurator restores it. Before, it silently ran inline. So:
+   - you need a queue worker and Laravel's `job_batches` table;
+   - a closure `completionMessage()` is refused there: use a class implementing `CompletionMessage`;
+   - the other [limits of queued runs](documentation/ai-generate-action.md#large-imports---queued) apply
+     too: no closure sanitizers without a configurator, and attachments a worker can read;
+   - with `->withPreview()`, the review is on the review page and the approve runs on the queue.
+2. **Ids you passed as user input** (the parent of an import, say) were part of the prompt. Move them
+   to `->runData()`.
+3. **`forModel()` now reads the columns on the model's own database connection**, not the default one.
+
 ## From 0.5.x to 0.6.0
 
 0.6.0 shows the files of a reviewed run beside its rows, and deletes them when the review closes.

@@ -108,6 +108,14 @@ The reviewer of a run sees the files it was generated from. Put the [review disk
 
 **Links.** A file is served through a signed link that only works for the user it was made for, while they are signed in and the run is awaiting review. It is valid for 30 to 60 minutes. Every request runs the review's own access check, tenant included. Only images (JPEG, PNG, GIF, WebP, AVIF), PDF and audio are shown in the browser; everything else, SVG and HTML included, downloads.
 
+## Run data
+
+[`->runData()`](ai-generate-action.md#run-data--rundata) is never sent to the AI, but it is not secret
+storage. It is readable in the database: in `meta.runData` of a tracked, queued or reviewed run (until
+the run is pruned) and in the payload of queued jobs. So is the value of
+[`->fixedAttributes()`](ai-generate-action.md#fixed-attributes--fixedattributes) in a queued job's
+payload. Put ids in them, no secrets.
+
 ## Source-field steering
 
 If a `sourceFields()` entry is user-controlled (TextInput, Textarea, etc.), that user can influence what the AI outputs. This is by design — letting users steer AI is often the whole point — but if your form has multiple actors (e.g. a commenter triggers an action that affects a moderator's view), think about whether the actor of the source field is the same person reading the target.
