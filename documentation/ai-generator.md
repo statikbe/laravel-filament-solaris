@@ -818,11 +818,22 @@ $summary = $generator()->commit($run, $options);                 // BatchSummary
 | `refineAll(SolarisBatchRun $run, array $rowIds, string $message, ?Inline $options = null): SolarisBatchRun` | A refine turn that applies one message to the given rows (the review's [Apply to all rows](ai-generate-action.md#applying-guidance-to-all-rows)). Every given row that belongs to the run and is not excluded is sent with the message as its `_comment` (after its draft, when it has one); the message is not sent again as the general message. Ids of other runs, excluded rows and non-ids are ignored, so client-supplied ids are safe. Otherwise a normal `refine()` turn; each sent row's history entry gets `scope: all`. A blank message, or no row left to send, throws `StagedRunException::nothingToApply()`. |
 | `stageQueued(?Queued $options = null): SolarisBatchRun` | Stages on the queue: see [Queued staging and approve](#queued-staging-and-approve). |
 | `commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary\|SolarisBatchRun` | Writes every ready, non-excluded row through the destination: write hooks, handler retries, collected results, problems, completion message, completion handlers and notification, as on a normal run. Still-failed rows are failures; excluded rows are skipped. No AI call is made, and the staged values are written as stored. A run staged inline is written inline and `commit()` returns a `BatchSummary`; a run staged with `stageQueued()` is written on the queue and `commit()` returns the run (see below). The staged rows are deleted chunk by chunk as they are written, and the run ends `Completed`; if the commit throws it ends `Failed` and keeps only the rows it did not write. `$options` brings the completion handlers, failure report and completion message; without it the handlers stored at staging apply. |
-| `discard(SolarisBatchRun $run): void` | Writes nothing, deletes the staged rows, and ends the run `Discarded` with `finished_at` set. |
+| `discard(SolarisBatchRun $run): void` | Writes nothing, deletes the staged rows and the run's [files](#files-of-a-staged-run), and ends the run `Discarded` with `finished_at` set. |
 
 **Pass the same `Inline` to the inline calls, and call each on a generator configured like the one that staged the run** (prompt, schema, destination, sanitizers, provider, tools, per-call size). Nothing is kept in memory between the calls; each rebuilds what it needs from the generator and the run. A closure completion message is not stored on the run, so it only applies when `commit()` gets it (a class one is also stored, for `stagedRunOptions()`). `refine()` and `commit()` do not use the source rows themselves, only their per-call size, context columns and per-row file resolver, so `Rows::from([])->perCall(20)` is enough there. Without the original code at hand (a review page, a queue worker), rebuild the generator from the run instead: [`AiGenerator::fromStagedRun($run)`](#rebuilding-from-the-run-fromstagedrun) with [`AiGenerator::stagedRunOptions($run)`](#rebuilding-from-the-run-fromstagedrun).
 
 > **Breaking (since spec 59):** `commit()` returns `BatchSummary|SolarisBatchRun`. Code that reads `->succeeded` on its result must check the type: a queued-staged run returns the `SolarisBatchRun`.
+
+### Files of a staged run
+
+`stageInline()` and `stageQueued()` store each upload (and every other base64 file) of `->attachments()` once, on the [review disk](configuration.md#review-files), before the first AI call. The config, the jobs and the AI calls then use that copy (`Laravel\Ai\Files\StoredImage`, `StoredDocument`, …). Runs without a review are not changed, and neither are per-row files.
+
+- Files already on a disk, remote files and provider files stay as they are.
+- Provider options and headers you set on an upload are lost when it is stored.
+- A local file (`Image::fromPath()`, …) among the attachments means none of the run's files are kept in its config: the review shows no files, and a [configurator](#configurators-reviewusing) has to restore them.
+- The copies are deleted when the review is approved (once writing ended, also when it failed) or discarded, when staging fails or finds nothing, and when the run is pruned or deleted with `$run->delete()`.
+
+**Refine turns** send the run's files with the first call of the conversation; laravel/ai repeats them from the history. They are sent again once that message drops out of the 50 messages (25 calls) a call includes, and with every call when there is no acting user. `refine()` takes the files from the run's config, so the generator you call it on doesn't need them.
 
 ### Ownership
 
@@ -852,10 +863,12 @@ Review adds three `BatchRunStatus` cases: `Staging` (a queued staging still runn
 - `staging.columns`: the response schema's field names, in order. They are the review table's columns.
 - `staging.source_types`: the morph classes of the model source rows. A commit only re-fetches models of these types or of the generator's `forModel()` class.
 - `staging.turn`: the number of the last review turn.
+- `staging.calls_with_files`: the number of refine calls made since the run's files were last sent, that call included.
 - `staging.mode`: `queued` for a run staged with `stageQueued()` (absent for inline staging); it decides how the run is approved. `staging.committing` is set while a queued approve is being written.
 - `review`: what the review page and the queue need to rebuild the generator: `config` (the generator's config, encrypted with the app key), plus plain hints `configurator`, `restore`, `blockers` and `tenant`. The hints only let the Reviews index pre-filter, so changing them can only narrow what is listed: every decision is taken on the encrypted copy, and a configurator or tenant hint that differs from it refuses everyone (see [Who may review](#who-may-review-canreview)).
 - `staged_total`: set on commit, the run's original row count. `total` then becomes the number of rows the commit wrote or failed (the non-excluded ones), so `succeeded + failed = total`.
 - `userInput`, `completionHandlers`: as on any tracked run; refine and commit fall back to them when the generator has none.
+- `review_files`: the disk and directory the run's [files](#files-of-a-staged-run) were stored in. It is removed once they are deleted.
 
 `$run->stagedRecords()` returns `SolarisStagedRecord`s (table `batch_tracking.database.tables.staged_records`):
 
@@ -907,7 +920,7 @@ $run = AiGenerator::make()
 - **Staging.** The same jobs as [`runQueued()`](#run-queued) (chunks, one job per row, from scratch; queue, connection, throttle and AI-call retries), but every job rebuilds the generator from the run with [`fromStagedRun()`](#rebuilding-from-the-run-fromstagedrun) and stages its rows instead of writing them, at run-wide positions. The prompts are rendered in the request, as for `runQueued()`.
 - **Ready.** When the last job is done the run is `Staged`, and the user who staged it gets a "Your review is ready: N rows to review (, M failed)" database notification with a link to the [review page](configuration.md#review-pages) (see `StagedRunReviewUrl` there). No completion handler runs and no `SolarisBatchCompleted` event is fired yet: they wait for the approve.
 - **Failed.** A job that fails, a cancelled batch, or a run whose every staged row failed with an error (as `stageInline()`), ends the run `Failed` with the "Preparing the review failed" notification and, unless the failure report is off, the CSV / XLSX failure report; the rows the AI failed on are copied into its problems. `SolarisBatchCompleted` is fired with `Failed`.
-- **Stuck.** A run whose batch never finishes (a worker killed hard before the batch's `finally` hook, a queue that is not worked) stays `Staging`: it is never pruned (neither window touches `Staging`), and the Reviews index and its review page keep polling while it is listed. Find such runs by age (`status = staging`, an old `created_at`) and delete them (their staged rows cascade), or set them `Failed` with `finished_at` so `--days` prunes them.
+- **Stuck.** A run whose batch never finishes (a worker killed hard before the batch's `finally` hook, a queue that is not worked) stays `Staging`: it is never pruned (neither window touches `Staging`), and the Reviews index and its review page keep polling while it is listed. Find such runs by age (`status = staging`, an old `created_at`) and delete them with `$run->delete()` (their staged rows cascade), or end them with `$run->markCompleted(BatchRunStatus::Failed)` so `--days` prunes them. Don't delete them with a bulk query: that leaves their [files](#files-of-a-staged-run) on the disk.
 - **Notifications** go only to the run's user (a run without one logs a warning) and follow `batch_tracking.review.notify` (default `true`), independent of `completion.notify`. See [Configuration › Review pages](configuration.md#review-pages).
 - **Rejected before any run row, dispatch or AI call** with an `InvalidArgumentException`: no `resultsTo()`, an invalid run (as for `runQueued()`), a generator that [cannot be rebuilt](#what-cant-be-rebuilt) from its stored config (a closure, tools or local files without a configurator, or a blocker), and a config that cannot be stored.
 
@@ -971,7 +984,8 @@ AiGenerator::make()
 
 - **With a configurator** its `canReview($user, $run)` decides, everywhere the review is reachable: the Reviews index, the review page, refine, approve and discard, including the headless calls. The stager is not let in automatically.
 - **Without one** only the user who staged the run may (spec 59's rule).
-- `canReview()` runs on every request: each Livewire request of the review page, and each render (and poll) of the Reviews index for every candidate run. It is not cached, so the answer is never stale; keep it cheap.
+- `canReview()` runs on every request: each Livewire request of the review page, each render (and poll) of the Reviews index for every candidate run, and each request for one of the run's files. It is not cached, so the answer is never stale; keep it cheap.
+- The route that serves the files is outside your panels. Use the `$user` and `$run` arguments there: the run's tenant and the user's guard (as the default guard) are set, `Filament::getCurrentPanel()` is not, and no `TenantSet` event fires. The same goes for the user's `canAccessTenant()`, which this route calls too.
 - Runs without a user (staged by a command or a job) reach `canReview()` as well, with `$run->user_id === null`: with a configurator they are reviewable in the UI by whoever it allows (a headless queued import reviewed by a team). Without a configurator the UI refuses them.
 - It **fails closed**: when the run's meta names a configurator but the encrypted config is missing, cannot be decrypted, was stored for another run, or names a different configurator, everyone is refused, the stager included. Only a run whose meta names no configurator falls back to stager-only when its config cannot be read.
 - The review UI also checks the Filament tenant: see [Configuration › Tenancy](configuration.md#tenancy).

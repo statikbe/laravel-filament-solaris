@@ -101,6 +101,8 @@ php artisan solaris:icons --json   # e.g. to let an LLM remap them to another ic
 | `review.badge.edited` | `Heroicon::PencilSquare` | Badge on a value edited by hand, in the row modal and in the row history. |
 | `review.badge.sent-to-all` | `heroicon-m-queue-list` | Badge in the row history on a message that was applied to all rows. |
 | `review.errors` | `heroicon-o-exclamation-triangle` | Callout above the review table telling how many rows failed with an error. |
+| `review.files.toggle` | `Heroicon::OutlinedPaperClip` | Button beside the review table that shows or hides the files the run was generated from. |
+| `review.files.download` | `Heroicon::OutlinedArrowDownTray` | Download link of a file the run was generated from, beside the review table and in the row modal. |
 | `review.row.open` | `Heroicon::Eye` | Icon button that opens a row: in the review table and in the problems table. |
 | `review.row.exclude` | `Heroicon::EyeSlash` | Exclude action on a review row (table, row modal and bulk action): leaves the row out of the write. |
 | `review.row.include` | `Heroicon::Eye` | Include action on an excluded review row (table, row modal and bulk action): puts the row back. |
@@ -406,7 +408,32 @@ Without it, saving a hand edit fails on the unknown column.
 
 **Conversation tables published under laravel/ai 0.x:** laravel/ai 1.x changed their schema and ships no upgrade migration, so the first **Submit review** fails with `Unknown column 'participant_type'`. In 1.x, `agent_conversations` and `agent_conversation_messages` replace `user_id` with a polymorphic `participant_type` + `participant_id`, and the messages table replaces `tool_calls` / `tool_results` with `steps` (longtext, `'[]'` for old rows) and `status` (`'completed'` for old rows). Write a migration that renames `user_id` to `participant_id` (nullable), adds `participant_type` (your user model's morph class for existing rows), adds `steps` and `status`, drops `tool_calls` / `tool_results`, and recreates the indexes from laravel/ai's current migration (`vendor/laravel/ai/database/migrations`). If the old conversations don't matter, dropping both tables and running laravel/ai's migration is simpler.
 
-A run still being staged on the queue (`Staging`) is never pruned by either window. A run that gets stuck there (a worker killed hard before the batch finished, a queue nobody works) stays `Staging` for good, and the Reviews index and its review page keep polling while it is listed: delete such runs yourself (their staged rows cascade), or set them `Failed` with `finished_at` so `--days` prunes them. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
+An abandoned review also keeps its [files](#review-files) until it is pruned.
+
+A run still being staged on the queue (`Staging`) is never pruned by either window. A run that gets stuck there (a worker killed hard before the batch finished, a queue nobody works) stays `Staging` for good, and the Reviews index and its review page keep polling while it is listed: delete such runs yourself with `$run->delete()` (their staged rows cascade), or end them with `$run->markCompleted(BatchRunStatus::Failed)` so `--days` prunes them. Don't delete them with a bulk query: that leaves their [files](#review-files) on the disk. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
+
+## Review files
+
+A reviewed run ([`->withPreview()`](ai-generate-action.md#review-before-writing), `stageInline()`, `stageQueued()`) keeps one copy of its uploaded files on a disk, so the reviewer sees them beside the rows. Use a private disk that all web servers and queue workers share. On more than one server that means a disk such as S3, not `local`.
+
+```php
+'batch_tracking' => [
+    'review' => [
+        'files' => [
+            'disk' => env('FILAMENT_SOLARIS_REVIEW_DISK', 'local'),
+            'directory' => 'solaris-reviews',  // not empty, no ".."
+        ],
+    ],
+],
+```
+
+If you published the config before 0.6.0, add the `files` block yourself. Without it the defaults apply and `FILAMENT_SOLARIS_REVIEW_DISK` is ignored.
+
+Each run has its own folder, `{directory}/{run id}`. It is deleted when the review is approved or discarded, when preparing it fails or finds nothing, and when the run is pruned or deleted with `$run->delete()`. An abandoned review keeps its files, so set `batch_tracking.database.pruning.staged_after_days` or schedule `solaris:prune-batches --staged-days=N`.
+
+A failed delete is reported and does not stop the approve or discard. Pruning keeps such a run, warns, and tries again the next time.
+
+See [Security › Files of a reviewed run](security.md#files-of-a-reviewed-run) for who can open the files.
 
 ## Review pages
 

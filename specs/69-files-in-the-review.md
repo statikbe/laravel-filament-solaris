@@ -1,6 +1,6 @@
 # 69 — Files in the review (0.6)
 
-> **Status:** Design approved (Sten, 2026-12-31), not implemented. Decisions in §9.
+> **Status:** Implemented, not released. Decisions in §9.
 > **Context:** findings 7 and 9 of [67](67-findings-from-manabi.md). Builds on
 > [59](59-review-generated-rows.md) and [60](60-review-page-and-queued-staging.md).
 
@@ -99,8 +99,11 @@ The folder is deleted as soon as the run no longer needs it:
   directory used are kept in the run's `meta`, as the settings may change in between.
 - The files are then also taken out of the encrypted config, which stays readable. This cleans
   reviews that were opened on 0.5.x too, with the file still inside.
+- The files are deleted after a surrounding database transaction commits: rolled back, the run is in
+  review again and still needs them. `$run->delete()` deletes them too.
 - A failed delete is `report()`ed and never fails the approve or discard. Pruning tries again.
-- The prune command deletes rows in bulk, so it has to delete the folders of each chunk first.
+- The prune command deletes rows in bulk, so it deletes the folders of each chunk first. A run whose
+  folder can't be deleted is kept, as only its `meta` says where the files are; the command warns.
 - An abandoned review keeps its files until `--staged-days` prunes it, like its rows. The docs should
   say that this now matters more.
 
@@ -145,11 +148,14 @@ Dutch and French; icons through `SolarisIcon`.
 
 `filament-solaris/review-files/{run}/{index}`, inline or as a download.
 
-- The review component makes the link after its own access check: signed and valid for at
-  least 30 minutes. It stays the same within each half hour, so the photo doesn't reload on every
-  click. The signature covers the auth guard in use.
-- The controller checks the signature, then the signed-in user on that guard with `canReview()`, and
-  that the run is still `Staged`. A copied link is useless to anyone else.
+- The review component makes the link after its own access check: signed and valid for 30 to
+  60 minutes. It stays the same within each half hour, so the photo doesn't reload on every
+  click. The signature covers the auth guard in use and the viewer: the link is bound to them.
+- The controller checks the signature, then that the viewer is the user signed in on that guard, that
+  the run is still `Staged`, and the review's own check (`ensureReviewer()`: `canReview()` and the
+  tenant). The route belongs to no panel, so it sets the default guard and the run's tenant first,
+  after `canAccessTenant()`. A copied link is useless to anyone else.
+- A request from Livewire's `wire:navigate` gets a 404, as it would show the file as a page.
 - `{index}` points into the encrypted config. A path never comes from the request or from plain `meta`.
 - Only the types in the table above are sent inline. The rest is sent as a download, since an SVG or
   HTML file could run scripts. Headers: `nosniff`, `Cache-Control: private, no-store`, and a sandboxing
@@ -157,7 +163,8 @@ Dutch and French; icons through `SolarisIcon`.
 
 ## 7. Comments to the AI
 
-- The files are sent with the first comment turn. Later turns continue the conversation, and
+- The files are sent with the first comment turn, also files a configurator restores (those the
+  config could not store). Later turns continue the conversation, and
   laravel/ai adds the files again from its history, so sending them each time would only repeat them.
 - Without a signed-in user there is no conversation, so every turn sends them.
 - The overlay does the same as the page: `refine()` takes the files from the run's config, not from

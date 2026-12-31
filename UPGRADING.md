@@ -1,5 +1,24 @@
 # Upgrading
 
+## From 0.5.x to 0.6.0
+
+0.6.0 shows the files of a reviewed run beside its rows, and deletes them when the review closes.
+There is no new migration.
+
+1. **Check the review disk.** Uploads of reviewed runs are now stored on a disk, `local` by default.
+   With more than one web server or queue worker host, set `FILAMENT_SOLARIS_REVIEW_DISK` to a
+   private disk they all share, such as S3. If you published the config, first add the
+   `batch_tracking.review.files` block: without it the variable is ignored. See
+   [Configuration › Review files](documentation/configuration.md#review-files).
+2. **Prune abandoned reviews.** They keep their files. Set `staged_after_days` or `--staged-days`.
+3. **Rebuild your Filament theme** (`npm run build`): the review uses new Tailwind classes.
+4. **Comments in the overlay now send the files**, as on the review page. This costs more tokens.
+5. **Tests of staged runs:** `assertCalledWithAttachments()` now gets `Stored*` files instead of
+   `Base64*` files. See [Testing](documentation/testing.md#reviewing-staged-rows).
+
+Reviews opened on 0.5.x keep working, and their files are cleaned from the run when they close.
+A comment on such a review still stores the file's contents in laravel/ai's conversation table.
+
 ## From 0.4.x to 0.5.0
 
 0.5.0 is a large release: the headless `AiGenerator` (records loop, queue, retries, handlers,

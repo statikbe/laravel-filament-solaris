@@ -64,7 +64,7 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 | Release | Topic | Spec |
 |---|---|---|
 | **0.5.2** ✅ | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), released |
-| **0.6** | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | [69](69-files-in-the-review.md), approved |
+| **0.6** | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | [69](69-files-in-the-review.md), implemented, not released |
 | | Fixed attributes on `Create::records()` (F6; the same as knxcou's `recordAttributes()` in Track B) and run context that stays out of the prompt (F5) | none yet |
 | | Queue a class handler without source rows from `AiGenerateAction` (F4) | none yet |
 | | Labels for schema fields (F8), a reason in the failure notification (F10) | none yet |

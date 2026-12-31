@@ -655,8 +655,27 @@ AiGenerateAction::make('importCompanies')
 2. **Review.** The user is sent to the [review page](configuration.md#review-pages) when it can host the run, under the same conditions as **Resume** (see [Resuming an unfinished review](#resuming-an-unfinished-review)): it keeps the panel's navigation and gives the review a URL. Otherwise an overlay opens on the staged rows: a full-screen modal by default, a slide-over with `->previewSlideOver()`. Both show the rows in a table, with a column per schema field, the status, a marker for rows with a draft comment and one for rows changed in the last turn. Tabs above it — All, Ready, Failed, Commented, Excluded, each with an icon and the run's count — narrow the table; you can also search the generated values and page through the rows.
    - **Row:** click a row to see its input next to the generated values, the failure reason and the history (comments and hand edits). Add a comment there, [edit the values by hand](#editing-rows-by-hand), or exclude / include the row. **Previous** / **Next** step through the rows as the table shows them (its filter, search and sort, across pages; the heading reads "Row 3 · 1 of 2"), keeping a typed but not yet added comment as the row's draft. Exclude / include move on to the next row, and close the modal on the last one.
    - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
+   - **Files:** the uploads and other files the run was generated from are shown with the rows (see [Files in the review](#files-in-the-review)).
 3. **Submit review.** Sends the commented rows to the AI, with an optional general message, as one turn of the run's conversation. The AI returns the revised rows; the table shows the new values and marks the rows that changed. Repeat as often as needed. To give the same guidance to every row on a tab instead, use **Apply to all rows** (see [Applying guidance to all rows](#applying-guidance-to-all-rows)).
 4. **Approve & write N rows** writes every ready, non-excluded row through the action's real destination (`->createRecords()`, `->updateRecords()` or your handler), inline. You get the usual summary, completion notification, collected results and failure report. Rows that are still failed are reported as failures; excluded rows are skipped and are not failures. **Discard** writes nothing. Either one deletes the staged rows and closes the overlay, unless the write fails: the run is then `Failed` and keeps the rows it did not write (each chunk's rows are deleted once written).
+
+### Files in the review
+
+A run with attachments shows them in a **Files** panel. On a wide screen it sits beside the table and stays in view while you scroll; on a narrow one it is above the table, collapsed. A button shows or hides it. The row window shows the same files under **Source**, in place of the source row of a run generated from scratch, or below its values.
+
+| File | Shown as |
+|---|---|
+| JPEG, PNG, GIF, WebP, AVIF | the image; click for full size |
+| PDF | the browser's viewer |
+| audio | a player |
+| anything else (HEIC, SVG, text, video, …) | name and a download link |
+| remote file | name and a link (`http` / `https` only) |
+| provider file | name only |
+| no longer on the disk | name, with "No longer available" |
+
+Images, PDFs and audio can also be downloaded. The links change every half hour, so an open PDF or playing audio then reloads at the next refresh of the review. Per-row files (`->rowAttachments()`) are not shown. With a local file (`Image::fromPath()`, …) among the attachments, the review shows none of them.
+
+Set up the disk for these files: see [Configuration › Review files](configuration.md#review-files).
 
 ### Field metadata in the review
 
@@ -766,6 +785,8 @@ the ids the client sent through it), and a blank message or no row left is refus
 
 Only rows with a draft comment that are not excluded are sent. Submit with no such row is refused with a hint ("Comment on rows, or select rows and comment on them, before submitting the review."); a general message alone is not enough.
 
+The run's files go along, on the review page and in the overlay, so the AI corrects with them in view. They are sent with the first call of the conversation, and laravel/ai repeats them from the history, so they count as input tokens on every turn (see [AiGenerator › Files of a staged run](ai-generator.md#files-of-a-staged-run)).
+
 The rows go in chunks of the staging call size: `->batchSize()` rows per call, one per call with `->onePerCall()`, all at once for a run generated from scratch. Each chunk is one exchange in the run's laravel/ai conversation. The system instructions are the action's prompt (and `## User context`), and the message holds the general message under `## Reviewer message`, then a `## Records` block with one object per row:
 
 ```json
@@ -850,12 +871,13 @@ Closing the step closes the action. For a record action, the step lists only the
 
 - A `->withPreview()` run is always tracked, whatever `->trackBatchRuns()` says: the staged rows belong to the run. Run the package migrations, including `create_solaris_staged_records_table` (see [Configuration](configuration.md#staged-rows)).
 - The run keeps the action's user-input form values (`meta.userInput`) for its later refine and approve steps, until the run is pruned.
-- An abandoned `Staged` run (kept for later, never approved or discarded) stays until it is pruned, and is offered for resuming until then. Prune them by last activity with `batch_tracking.database.pruning.staged_after_days` or `solaris:prune-batches --staged-days=N`; we recommend setting a window. See [Pruning old runs](#pruning-old-runs).
+- The run's uploads are stored once on the [review disk](configuration.md#review-files) and deleted when the review is approved or discarded.
+- An abandoned `Staged` run (kept for later, never approved or discarded) stays, with its files, until it is pruned, and is offered for resuming until then. Prune them by last activity with `batch_tracking.database.pruning.staged_after_days` or `solaris:prune-batches --staged-days=N`; we recommend setting a window. See [Pruning old runs](#pruning-old-runs).
 
 ### Things to know
 
 - Sanitizers run when a row is staged, when it is refined and when a reviewer saves a hand edit. Approve writes the staged values as stored, without sanitizing them again.
-- A refine turn does not resend the action's attachments.
+- A refine turn sends the run's attachments with it, from the overlay too.
 - On approve, the rows are written in chunks of the staging call size over the non-excluded rows, so the chunks a `->handleChunkUsing()` handler receives shift when rows are excluded.
 - A model source row is fetched again on approve, so `->updateRecords()` writes to the current record; a row whose record was deleted meanwhile fails with `source record no longer exists`.
 - Approve and discard are safe against a double click or a second tab: only the first one goes through.
@@ -909,7 +931,7 @@ Toggle the actions globally with `batch_tracking.completion.failure_report` (def
 
 ### Pruning old runs
 
-`solaris:prune-batches` deletes old runs (their problems, results and staged rows cascade) to keep the tracking tables tidy:
+`solaris:prune-batches` deletes old runs (their problems, results and staged rows cascade, and their [review files](configuration.md#review-files) are deleted) to keep the tracking tables tidy:
 
 ```bash
 php artisan solaris:prune-batches --days=30 --force

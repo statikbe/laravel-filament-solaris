@@ -68,6 +68,22 @@ The same `->sanitize()` / `->sanitizeField()` setters exist on `AiGenerateAction
 
 No sanitizer is applied by default, because the right policy is application-specific. The hook is here so you can plug in HTML Purifier, `strip_tags`, your CSP rules, or whatever your security review demands.
 
+## Files of a reviewed run
+
+The reviewer of a run sees the files it was generated from. Put the [review disk](configuration.md#review-files) on private storage.
+
+**What is stored, and until when.**
+
+- Uploads are stored once per run, in `{directory}/{run id}` on that disk. Solaris does not encrypt them; use your disk's or server's encryption if you need it.
+- The run's config, its queued jobs and laravel/ai's conversation hold the path of a stored upload, not its contents. A file your configurator restores is not stored by Solaris: laravel/ai keeps it as you give it.
+- The folder is deleted when the review is approved (once writing ended, also when it failed) or discarded, when preparing it fails or finds nothing, or when the run is pruned. An abandoned review keeps its files until then.
+- laravel/ai's conversations are not deleted. They keep their text and the path of a file that is gone.
+- Files that are not uploads (your own disks, URLs, provider files) are not copied and never deleted.
+
+**Who sees them.** Everyone who may review the run, including files you attach from your own disks. A remote file is shown as a link to its own URL. With [`canReview()`](ai-generator.md#who-may-review-canreview), don't attach a file that not every reviewer may read.
+
+**Links.** A file is served through a signed link that only works for the user it was made for, while they are signed in and the run is awaiting review. It is valid for 30 to 60 minutes. Every request runs the review's own access check, tenant included. Only images (JPEG, PNG, GIF, WebP, AVIF), PDF and audio are shown in the browser; everything else, SVG and HTML included, downloads.
+
 ## Source-field steering
 
 If a `sourceFields()` entry is user-controlled (TextInput, Textarea, etc.), that user can influence what the AI outputs. This is by design — letting users steer AI is often the whole point — but if your form has multiple actors (e.g. a commenter triggers an action that affects a moderator's view), think about whether the actor of the source field is the same person reading the target.
