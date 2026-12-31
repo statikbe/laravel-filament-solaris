@@ -2,6 +2,48 @@
 
 All notable changes to `laravel-filament-solaris` will be documented in this file.
 
+## v0.6.0 - 2026-12-31
+
+A review now shows the photo, PDF or audio the rows were read from, and deletes it when the review closes. **Upgrading from 0.5.x? Read [UPGRADING.md](https://github.com/statikbe/laravel-filament-solaris/blob/main/UPGRADING.md) first.** There is no new migration.
+
+### Before you upgrade
+
+- **Filament 5.12 or newer is required.**
+- **Finish open reviews that have files.** Their files are not moved to the new disk, and on MySQL a comment on one can fail.
+- **Check the review disk.** Uploads of reviewed runs go to a private disk, `local` by default. With several web servers or workers, set `FILAMENT_SOLARIS_REVIEW_DISK` to one they share. If you published the config, add the `batch_tracking.review.files` block first.
+- **Prune abandoned reviews.** They keep their files: set `staged_after_days` or use `--staged-days`.
+- **Rebuild your Filament theme.** The review uses new Tailwind classes.
+
+### Security
+
+- **A tampered upload field could make Solaris read any file on the disk** and send it to the AI. Upload fields in an action's `->userInput()` now only accept uploads; a preset path needs `preventFilePathTampering(allowFilePathUsing: …)`. The preview chat and Media Library fields no longer read paths either.
+- **`attachmentField()` on your own form** now respects Filament's `preventFilePathTampering()`. Turn it on for those fields: without it, a changed request can still pick another file on that disk. See [Security](https://github.com/statikbe/laravel-filament-solaris/blob/main/documentation/security.md).
+
+### Added
+
+- **Files in the review:** shown beside the rows and in the row window, on the review page, in the overlay and in the slide-over. Images, PDFs and audio open in place; other types download.
+- **One private copy per run.** The run's config, the jobs and the AI conversation only hold its path. The copy is deleted when the review is approved or discarded, when preparing it fails, or when it is pruned. Files from your app's own disks are shown but never deleted.
+- **Protected links:** bound to the reviewer, valid for 30 to 60 minutes, and checked against the review's own access rules.
+- Settings `batch_tracking.review.files.disk` and `.directory`, and two new icons (`review.files.toggle`, `review.files.download`).
+
+### Changed
+
+- Comments in the review send the files once per conversation instead of on every call. The overlay now sends them too, so the AI corrects with the file in view; this uses more tokens there.
+- `--staged-days` also prunes interrupted runs (`Processing` or `Staging`) that have review files. Pruning keeps a run whose files it can't delete, warns, and tries again.
+- Uploads in an action's user input (`->storeFiles(false)`) are no longer part of the prompt; send them with `attachmentFromUserInput()`. A stored run keeps an empty array in place of each.
+- Tests of staged runs: `assertCalledWithAttachments()` gets `Stored*` files instead of `Base64*`.
+
+### Fixed
+
+- A review of an action with an upload in its own form could not store its settings, and refused even its own user.
+- A single `FileUpload` with `->storeFiles(false)` bound with `attachmentFromUserInput()` was silently never sent to the AI.
+- `AiFormAction` put an upload's temporary path in the prompt, and failed on several uploads or a multiple select in its user input.
+- On MySQL, a comment on a review with a normal photo failed, as the file didn't fit in laravel/ai's conversation table.
+
+See [Review files](https://github.com/statikbe/laravel-filament-solaris/blob/main/documentation/configuration.md#review-files).
+
+**Full Changelog**: https://github.com/statikbe/laravel-filament-solaris/compare/0.5.2...0.6.0
+
 ## v0.5.2 - 2026-12-31
 
 ### Added
