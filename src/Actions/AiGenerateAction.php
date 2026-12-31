@@ -849,13 +849,12 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Whether a run without ->sourceRecords() can go on the queue (spec 70):
-     * records to write, or a ->forModel() handler the worker can have: a class,
-     * or, with a plain queued(), a closure that the {@see reviewUsing()}
-     * configurator restores. A closure-gated flag never queues a closure handler,
-     * as the configurator may only be there for `canReview()`. When the run can't
-     * queue, queued(true) is rejected in validateConfiguration() and a
-     * closure-gated flag is ignored: the run stays inline.
+     * Whether a run without ->sourceRecords() can go on the queue (spec 70): it
+     * writes records, or has a ->forModel() handler that is a class. A closure
+     * handler only with a plain queued() and a {@see reviewUsing()} configurator
+     * to restore it; with a closure-gated flag that may only be there for
+     * `canReview()`. Otherwise queued(true) is rejected in validateConfiguration()
+     * and a closure-gated flag is ignored: the run stays inline.
      */
     protected function mayQueueWithoutSource(): bool
     {

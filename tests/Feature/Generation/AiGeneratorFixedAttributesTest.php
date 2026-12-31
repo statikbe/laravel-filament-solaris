@@ -233,17 +233,16 @@ it('writes them on a model that guards nothing', function (string $method) {
 
 it('goes through casts and mutators', function (string $method) {
     fakeFixedAttributesAnswer(['title' => 'a', 'status' => 'not a status']);
-    $active = SeedCategoryStatus::Draft;
 
     runWithFixedAttributes(fixedAttributesGenerator(...), [
-        'status' => $active,
+        'status' => SeedCategoryStatus::Draft,
         'due_on' => CarbonImmutable::parse('2027-03-01'),
         'options' => ['a' => [1, null]],
         'code' => 'abc',
     ], $method);
 
     $task = FixedAttributesTask::sole();
-    expect($task)->status->toBe($active)->options->toBe(['a' => [1, null]])->code->toBe('ABC')
+    expect($task)->status->toBe(SeedCategoryStatus::Draft)->options->toBe(['a' => [1, null]])->code->toBe('ABC')
         ->and($task->due_on->toDateString())->toBe('2027-03-01');
 })->with('fixed attribute paths');
 

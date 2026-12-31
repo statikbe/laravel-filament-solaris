@@ -50,26 +50,15 @@ class RecordWriter implements CollectingTerminal, RowTerminal
     ) {}
 
     /**
-     * A copy that hands `$runData` on to the write hooks.
+     * A copy with the app's own values of a run (spec 70), see the constructor.
      *
      * @param  array<string, mixed>  $runData
+     * @param  array<string, mixed>  $fixedAttributes
      */
-    public function withRunData(array $runData): static
+    public function withRunValues(array $runData, array $fixedAttributes): static
     {
         $writer = clone $this;
         $writer->runData = $runData;
-
-        return $writer;
-    }
-
-    /**
-     * A copy that writes `$fixedAttributes` on every created record.
-     *
-     * @param  array<string, mixed>  $fixedAttributes
-     */
-    public function withFixedAttributes(array $fixedAttributes): static
-    {
-        $writer = clone $this;
         $writer->fixedAttributes = $fixedAttributes;
 
         return $writer;

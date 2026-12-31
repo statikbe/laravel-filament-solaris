@@ -3452,8 +3452,7 @@ class AiGenerator
         }
 
         return $this->buildRecordWriter($keyPrefix, $sanitizers)
-            ->withRunData($runData)
-            ->withFixedAttributes($this->fixedAttributesOf($run));
+            ->withRunValues($runData, $this->fixedAttributesOf($run));
     }
 
     /**

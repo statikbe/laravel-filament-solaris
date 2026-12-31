@@ -21,7 +21,6 @@ use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
-use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
@@ -142,13 +141,13 @@ function runWithRunData(Closure $destination, string $method, bool $perRow = fal
     };
 }
 
-/** A serialized config as 0.6 stored it: without the run data property. */
-function serializedConfigWithoutRunData(BatchRunConfig $config): string
+/** An object serialized as 0.6 did: without the run data property. */
+function serializedWithoutRunData(object $value): string
 {
-    $properties = get_object_vars($config);
+    $properties = get_object_vars($value);
     unset($properties['runData']);
 
-    return 'O:'.strlen(BatchRunConfig::class).':"'.BatchRunConfig::class.'"'.substr(serialize($properties), 1);
+    return 'O:'.strlen($value::class).':"'.$value::class.'"'.substr(serialize($properties), 1);
 }
 
 /** Replace the encrypted config of a staged run by an older or unreadable one. */
@@ -385,7 +384,7 @@ it('stores a run without run data as before', function () {
 
 it('reads a config and a job stored without run data', function () {
     $config = makeRunConfig('run-1');
-    $old = serializedConfigWithoutRunData($config);
+    $old = serializedWithoutRunData($config);
     $job = str_replace(serialize($config), $old, serialize(new ProcessChunkJob($config, 'Name it.', [])));
 
     expect($job)->not->toContain('runData')
@@ -394,11 +393,10 @@ it('reads a config and a job stored without run data', function () {
 });
 
 it('reads a row and a summary an app queued without run data', function (object $value) {
-    $properties = get_object_vars($value);
-    unset($properties['runData']);
-    $class = $value::class;
+    $old = serializedWithoutRunData($value);
 
-    expect(unserialize('O:'.strlen($class).':"'.$class.'"'.substr(serialize($properties), 1)))->toEqual($value);
+    expect($old)->not->toContain('runData')
+        ->and(unserialize($old))->toEqual($value);
 })->with([
     'row' => fn () => new RowResult(['name' => 'a'], null, [], 0, 'k:0', null, []),
     'summary' => fn () => new BatchSummary('import', null, 1, 0, 0, BatchRunStatus::Completed, true),
@@ -411,7 +409,7 @@ it('approves a review stored without run data', function () {
 
     /** @var StagedRunConfig $config */
     $config = Crypt::decrypt($run->meta['review']['config']);
-    $old = str_replace(serialize($config->run), serializedConfigWithoutRunData($config->run), serialize($config));
+    $old = str_replace(serialize($config->run), serializedWithoutRunData($config->run), serialize($config));
     expect($old)->not->toContain('runData');
 
     runDataGenerator($destination(), ['list_id' => 2])->commit(replaceRunDataConfig($run, Crypt::encryptString($old)));

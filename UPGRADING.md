@@ -17,6 +17,9 @@ records, and queued class handlers without source rows. There is no new migratio
 2. **Ids you passed as user input** (the parent of an import, say) were part of the prompt. Move them
    to `->runData()`.
 3. **`forModel()` now reads the columns on the model's own database connection**, not the default one.
+4. **`$record` is no longer empty in the closures of an action that sets an AI model** with
+   `->provider('anthropic', 'claude-…')`. A subclass that read or set `$this->model` for the AI model now
+   uses `$this->aiModel`; `->model()` is only Filament's own.
 
 ## From 0.5.x to 0.6.0
 
