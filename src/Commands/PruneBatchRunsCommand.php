@@ -13,8 +13,9 @@ use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 /**
  * Prune old AiGenerateAction batch runs from the tracking tables, in chunks; their
  * problems, results and staged records cascade via the FK, and their review files
- * (spec 69) are deleted from the disk. Two opt-in windows —
- * the command never deletes without one:
+ * (spec 69) are deleted from the disk first. A run whose files cannot be deleted
+ * is kept, as only its `meta` says where they are; the next prune tries again.
+ * Two opt-in windows — the command never deletes without one:
  *  - --days / batch_tracking.database.pruning.after_days: terminal runs
  *    (Completed/Failed/Discarded) finished before the cutoff;
  *  - --staged-days / batch_tracking.database.pruning.staged_after_days: abandoned
@@ -51,6 +52,7 @@ class PruneBatchRunsCommand extends Command
         }
 
         $pruned = 0;
+        $kept = [];
 
         if ($days !== null) {
             $cutoff = now()->subDays($days);
@@ -58,7 +60,7 @@ class PruneBatchRunsCommand extends Command
 
             $pruned += $this->pruneChunked(fn (): Builder => SolarisBatchRun::query()
                 ->whereIn('status', [BatchRunStatus::Completed, BatchRunStatus::Failed, BatchRunStatus::Discarded])
-                ->where('finished_at', '<', $cutoff));
+                ->where('finished_at', '<', $cutoff), $kept);
         }
 
         if ($stagedDays !== null) {
@@ -67,10 +69,14 @@ class PruneBatchRunsCommand extends Command
 
             $pruned += $this->pruneChunked(fn (): Builder => SolarisBatchRun::query()
                 ->where('status', BatchRunStatus::Staged)
-                ->where('updated_at', '<', $cutoff));
+                ->where('updated_at', '<', $cutoff), $kept);
         }
 
         $this->info("Pruned {$pruned} batch run(s).");
+
+        if ($kept !== []) {
+            $this->warn('Kept '.count($kept).' run(s) whose review files could not be deleted; see the reported errors. The next prune tries again.');
+        }
 
         return self::SUCCESS;
     }
@@ -81,38 +87,41 @@ class PruneBatchRunsCommand extends Command
     }
 
     /**
+     * Rows are always deleted through the query again: a run used after it was
+     * selected (approved, commented on) no longer matches and stays.
+     *
      * @param  callable(): Builder<SolarisBatchRun>  $query
+     * @param  array<int, string>  $kept  ids of the runs whose review files could not be deleted, added to
      */
-    private function pruneChunked(callable $query): int
+    private function pruneChunked(callable $query, array &$kept): int
     {
         $chunk = FilamentSolaris::config()->getBatchPruneChunk();
         $pruned = 0;
 
-        do {
-            $ids = $query()->limit($chunk)->pluck('id');
-            $this->deleteReviewFiles($ids->all());
+        while (($ids = $query()->whereKeyNot($kept)->limit($chunk)->pluck('id')->all()) !== []) {
+            // The bulk delete fires no model events, so runs with review files go one by one.
+            $withFiles = $query()->whereKey($ids)->whereNotNull('meta->'.ReviewFiles::META)->pluck('id')->all();
 
-            $deleted = $ids->isEmpty() ? 0 : SolarisBatchRun::whereKey($ids->all())->delete();
-            $pruned += $deleted;
-        } while ($deleted > 0);
+            foreach ($withFiles as $id) {
+                // Loaded here, as deleting the previous folders may have taken a while.
+                $run = $query()->whereKey($id)->first(['id', 'meta']);
+
+                if ($run === null) {
+                    continue;
+                }
+
+                if (! (new ReviewFiles)->delete($run)) {
+                    $kept[] = $run->id;
+
+                    continue;
+                }
+
+                $pruned += $query()->whereKey($id)->delete();
+            }
+
+            $pruned += $query()->whereKey(array_diff($ids, $withFiles))->delete();
+        }
 
         return $pruned;
-    }
-
-    /**
-     * The bulk delete fires no model events, so the review files of its runs go
-     * first. A folder that cannot be deleted is reported and does not stop the pruning.
-     *
-     * @param  array<int, string>  $ids
-     */
-    private function deleteReviewFiles(array $ids): void
-    {
-        SolarisBatchRun::query()
-            ->whereKey($ids)
-            ->whereNotNull('meta->'.ReviewFiles::META)
-            ->get(['id', 'meta'])
-            ->each(function (SolarisBatchRun $run): void {
-                (new ReviewFiles)->delete($run);
-            });
     }
 }

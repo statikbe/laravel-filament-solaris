@@ -77,7 +77,8 @@ class ReviewFiles
      * Delete the run's folder from the disk it was stored on, which the settings
      * may no longer name. Only ever `{directory}/{run id}`, built from the run's
      * id. Never throws, as it must not break an approve or discard: a failure is
-     * reported and the run keeps its marker, so pruning tries again.
+     * reported with the disk and folder, and the caller keeps the run's marker so
+     * pruning can try again.
      *
      * @return bool whether nothing is left (also when nothing was stored)
      */
@@ -96,12 +97,21 @@ class ReviewFiles
 
             // Some disks answer false for a folder that is not there.
             if (! $disk->deleteDirectory($folder) && $disk->allFiles($folder) !== []) {
-                throw new RuntimeException("Disk [{$name}] did not delete [{$folder}].");
+                throw new RuntimeException('The disk did not delete all files.');
             }
 
             return true;
         } catch (Throwable $e) {
-            report(new RuntimeException("Could not delete the review files of run [{$run->id}]: {$e->getMessage()}", previous: $e));
+            // As noted on the run, which may be what was refused.
+            [$disk, $directory] = array_map(
+                static fn (mixed $value): string => is_string($value) ? $value : get_debug_type($value),
+                [$stored['disk'] ?? null, $stored['directory'] ?? null],
+            );
+
+            report(new RuntimeException(
+                "Could not delete the review files of run [{$run->id}] (disk [{$disk}], folder [{$directory}/{$run->id}]): {$e->getMessage()}",
+                previous: $e,
+            ));
 
             return false;
         }

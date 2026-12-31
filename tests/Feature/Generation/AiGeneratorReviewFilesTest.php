@@ -4,6 +4,7 @@ use Illuminate\Bus\PendingBatch;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -447,7 +448,7 @@ it('does not break an approve when a delete fails', function () {
         ->and(AiGenerator::stagedFiles($run))->toBe([])
         ->and($disk->directoryExists(reviewStagingFolder($run)))->toBeTrue();
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getPrevious()?->getMessage() === 'disk down'
-        && str_contains($e->getMessage(), $run->id));
+        && str_contains($e->getMessage(), 'disk ['.reviewStagingDisk().'], folder ['.reviewStagingFolder($run).']'));
 
     Storage::set(reviewStagingDisk(), $disk);
     $this->travel(10)->days();
@@ -530,3 +531,24 @@ it('cleans a 0.5 run', function () {
 
     expect(Crypt::decrypt($run->fresh()->meta['review']['config'])->attachments)->toBe([]);
 });
+
+it('keeps the files until an outer transaction commits', function (string $close) {
+    $generator = reviewStagingGenerator();
+    $run = $generator->stageInline();
+
+    DB::beginTransaction();
+    $generator->{$close}($run->fresh());
+    DB::rollBack();
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and($run->fresh()->meta)->toHaveKey(ReviewFiles::META)
+        ->and(AiGenerator::stagedFiles($run->fresh())[0]->content())->toBe(REVIEW_STAGING_JPEG);
+
+    DB::transaction(function () use ($generator, $close, $run) {
+        $generator->{$close}($run->fresh());
+
+        expect(reviewStagingFiles())->toHaveCount(1);
+    });
+
+    expectReviewFilesGone($run);
+})->with(['commit', 'discard']);

@@ -53,11 +53,14 @@ class SolarisBatchRun extends Model
         'finished_at' => 'datetime',
     ];
 
-    /** A run deleted on its own takes its review files along; pruning deletes in bulk and does it itself. */
+    /**
+     * A run deleted on its own takes its review files along, once a surrounding
+     * transaction commits. Pruning deletes in bulk and does it itself.
+     */
     protected static function booted(): void
     {
         static::deleting(function (self $run): void {
-            (new ReviewFiles)->delete($run);
+            $run->getConnection()->afterCommit(fn () => (new ReviewFiles)->delete($run));
         });
     }
 
@@ -243,15 +246,22 @@ class SolarisBatchRun extends Model
      * is reported, and a folder that could not be deleted stays noted in `meta`
      * for pruning to try again. Does nothing for a run without a review.
      *
-     * Works on the `meta` in the database rather than this instance's copy, so
-     * it keeps what another process wrote there since this one was loaded.
+     * Waits for a surrounding transaction to commit: rolled back, the run is in
+     * review again and still needs its files.
      */
     public function releaseReviewFiles(): void
     {
-        if (! isset($this->meta[ReviewFiles::META]) && ! isset($this->meta['review']['config'])) {
-            return;
+        if (isset($this->meta[ReviewFiles::META]) || isset($this->meta['review']['config'])) {
+            $this->getConnection()->afterCommit(fn () => $this->releaseReviewFilesNow());
         }
+    }
 
+    /**
+     * Works on the `meta` in the database rather than this instance's copy, so
+     * it keeps what another process wrote there since this one was loaded.
+     */
+    private function releaseReviewFilesNow(): void
+    {
         $deleted = (new ReviewFiles)->delete($this);
 
         rescue(fn () => $this->getConnection()->transaction(function () use ($deleted): void {
