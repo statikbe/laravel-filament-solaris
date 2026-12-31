@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Tests\Fixtures;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -50,6 +51,33 @@ class TamperedUploadComponent extends FormsComponent
                 ->multiple()
                 ->preventFilePathTampering(allowFilePathUsing: fn (string $file): bool => $file === 'templates/preset.pdf')
                 ->hidden(fn ($get): bool => (bool) $get('hide')),
+            Section::make('Removed')->schema(fn ($get): array => $get('hide') ? [] : [
+                FileUpload::make('removable')->multiple()->preventFilePathTampering(),
+                SpatieMediaLibraryFileUpload::make('removablePhoto'),
+            ]),
+            SpatieMediaLibraryFileUpload::make('photo')->hidden(fn ($get): bool => (bool) $get('hide')),
+            // The fields of the section have the names of fields outside it, with the opposite protection.
+            FileUpload::make('scan')->multiple(),
+            FileUpload::make('letter')->multiple()->preventFilePathTampering(),
+            FileUpload::make('picture')->multiple(),
+            Section::make('Nested')->statePath('nested')->schema([
+                FileUpload::make('scan')->multiple()->preventFilePathTampering(
+                    allowFilePathUsing: fn (string $file): bool => $file === 'templates/preset.pdf',
+                ),
+                FileUpload::make('letter')->multiple(),
+                SpatieMediaLibraryFileUpload::make('picture'),
+                FileUpload::make('onlyNested')->multiple(),
+                TagsInput::make('paths')->hintAction($this->readFieldAction()->name('readFromNested')),
+            ]),
+            // Two fields for one state, as in a form that shows one of them.
+            FileUpload::make('shared')->multiple(),
+            FileUpload::make('shared')->multiple()->preventFilePathTampering()->hidden(),
+            FileUpload::make('sharedReversed')->multiple()->preventFilePathTampering()->hidden(),
+            FileUpload::make('sharedReversed')->multiple(),
+            FileUpload::make('sharedPhoto')->multiple()->hidden(),
+            SpatieMediaLibraryFileUpload::make('sharedPhoto'),
+            SpatieMediaLibraryFileUpload::make('sharedPhotoReversed'),
+            FileUpload::make('sharedPhotoReversed')->multiple()->hidden(),
         ]);
     }
 
@@ -87,6 +115,28 @@ class TamperedUploadComponent extends FormsComponent
     public function readGuardedAction(): AiFormAction
     {
         return AiFormAction::make('readGuarded')->targetField('summary')->prompt('Summarize.')->attachmentField('guarded');
+    }
+
+    /** Sends the form field named in the action's arguments. */
+    public function readFieldAction(): AiFormAction
+    {
+        return AiFormAction::make('readField')
+            ->targetField('summary')
+            ->prompt('Summarize.')
+            ->attachmentField(fn (array $arguments): string => $arguments['field']);
+    }
+
+    /** The same, in a run that is reviewed. */
+    public function reviewFieldAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('reviewField')
+            ->forModel(SeedCategory::class)
+            ->only(['name', 'description'])
+            ->extract()
+            ->prompt('Read the categories.')
+            ->createRecords()
+            ->withPreview()
+            ->attachmentField(fn (array $arguments): string => $arguments['field']);
     }
 
     /** Media Library's upload is not part of the modal's data unless the app asks for it. */

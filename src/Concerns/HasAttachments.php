@@ -3,10 +3,12 @@
 namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
-use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\Field;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Schema;
 use Illuminate\Http\UploadedFile;
 use Laravel\Ai\Files\File;
+use Statikbe\FilamentSolaris\Factories\ComponentFactory;
 use Statikbe\FilamentSolaris\Factories\FileUploadFactory;
 use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
 use Statikbe\FilamentSolaris\Support\UploadPathGuard;
@@ -116,21 +118,15 @@ trait HasAttachments
             ? $this->resolveFormSchemaComponent()
             : null;
 
-        $components = collect($livewire->getCachedSchemas())
-            ->filter()
-            ->flatMap(fn ($schema) => $schema->getFlatComponents())
-            ->all();
-        $resolver = app(ComponentFactoryResolver::class);
-
         foreach ($this->resolveFieldList($this->attachmentFieldList) as $field) {
-            $factoryClass = $resolver->resolveFactoryClassForField($components, $field) ?? FileUploadFactory::class;
+            [$factoryClass, $holders] = $this->resolveAttachmentSource($field, $schemaComponent);
             // Each factory decides how to read its field — FileUploadFactory
             // reads raw $livewire->data so the `[uuid => TempFile]` shape
             // survives; everything else goes through the schema-based Get.
             // The form is not validated here, so apply its own path protection.
             $value = UploadPathGuard::withoutUnauthorizedPaths(
                 $factoryClass::readState($livewire, $field, $schemaComponent),
-                $this->uploadFieldsHolding($field, $schemaComponent),
+                $holders,
             );
             $attachments = array_merge(
                 $attachments,
@@ -201,21 +197,63 @@ trait HasAttachments
     }
 
     /**
-     * The upload fields whose state an attachment field name reads. Hidden ones
-     * too: a request can also change the state that hides a field.
+     * The factory that reads an attachment field, and the fields that hold the
+     * state it reads. Found by state path, not by name: a field elsewhere with
+     * the same name says nothing about this state. No fields when the form has
+     * none for it (any more).
      *
-     * @return array<BaseFileUpload>
+     * @return array{class-string<ComponentFactory>, array<Field>}
      */
-    private function uploadFieldsHolding(string $field, ?Component $schemaComponent): array
+    private function resolveAttachmentSource(string $field, ?Component $schemaComponent): array
     {
-        $statePaths = array_filter(["data.{$field}", $schemaComponent?->resolveRelativeStatePath($field)]);
+        $rawPath = "data.{$field}";
+        $relativePath = $schemaComponent?->resolveRelativeStatePath($field) ?? $rawPath;
 
-        return collect($this->getLivewire()->getCachedSchemas())
+        $fields = collect($this->getLivewire()->getCachedSchemas())
             ->filter()
-            ->flatMap(fn ($schema): array => array_values($schema->getFlatComponents(withHidden: true)))
-            ->filter(fn ($component): bool => $component instanceof BaseFileUpload
-                && in_array($component->getStatePath(), $statePaths, true))
-            ->all();
+            ->flatMap(fn (Schema $schema): array => $this->fieldsIn($schema))
+            ->sortBy(fn (Field $component): bool => $component->isHidden());
+
+        foreach (array_unique([$rawPath, $relativePath]) as $statePath) {
+            $holders = $fields->filter(fn (Field $component): bool => $component->getStatePath() === $statePath)->values()->all();
+
+            if ($holders === []) {
+                continue;
+            }
+
+            $factoryClass = app(ComponentFactoryResolver::class)->resolveFactoryClassForComponent($holders[0]) ?? FileUploadFactory::class;
+
+            // Where a factory reads: see ComponentFactory::readState() and its override in FileUploadFactory.
+            if ($statePath === (is_a($factoryClass, FileUploadFactory::class, true) ? $rawPath : $relativePath)) {
+                return [$factoryClass, $holders];
+            }
+        }
+
+        return [FileUploadFactory::class, []];
+    }
+
+    /**
+     * Every field of a schema. Hidden ones too, as a request can change the
+     * state that hides a field. Filament's `getFlatComponents()` keeps only the
+     * last of several fields with the same state path.
+     *
+     * @return array<Field>
+     */
+    private function fieldsIn(Schema $schema): array
+    {
+        $fields = [];
+
+        foreach ($schema->getComponents(withActions: false, withHidden: true) as $component) {
+            if ($component instanceof Field) {
+                $fields[] = $component;
+            }
+
+            foreach ($component->getChildSchemas(withHidden: true) as $childSchema) {
+                $fields = [...$fields, ...$this->fieldsIn($childSchema)];
+            }
+        }
+
+        return $fields;
     }
 
     /**

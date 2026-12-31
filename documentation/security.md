@@ -74,7 +74,7 @@ The state of a Filament `FileUpload` comes from the browser. A changed request c
 
 **What Solaris protects.**
 
-- **Upload fields in an action's modal** (`->userInput()`), nested ones included. Solaris turns on Filament's `preventFilePathTampering()`, also when you set it to `false`. A made-up path fails validation before any AI call. A path the action's record already holds in the attribute of the same name is accepted. To preset another path, allow it:
+- **Upload fields in an action's modal** (`->userInput()`), nested ones included. Solaris turns on Filament's `preventFilePathTampering()`, also when you set it to `false`. A made-up path fails validation before any AI call. One exception: Filament does not validate a `Builder` block whose type you did not define, so check a block's type before your own code reads its files. A path the action's record already holds in the attribute of the same name is accepted. To preset another path, allow it:
 
   ```php
   FileUpload::make('template')->preventFilePathTampering(
@@ -83,12 +83,13 @@ The state of a Filament `FileUpload` comes from the browser. A changed request c
   ```
 
 - **Files added in the preview chat.** Only uploads are sent.
-- **`SpatieMediaLibraryFileUpload`.** It never reads a path. On the main form it sends the media whose UUID is in the state, without checking whose media it is.
+- **`SpatieMediaLibraryFileUpload`.** On your own form (`attachmentField()`), Solaris reads uploads and media UUIDs from its state, never a path, also when the field is hidden or nested. It sends the media with that UUID without checking whose media it is. In an action's modal, a made-up path fails validation, as above.
+- **`attachmentField()` without a form field.** When no field of the form holds that state, for example because a closure no longer returns the field, only uploads are sent.
 
 **What stays your job.**
 
-- **`attachmentField()`** reads a field of your own form, which can hold the path of an existing file. Add `->preventFilePathTampering()` to that field: Solaris then leaves out every path Filament does not authorise. Without it, a changed request can send any file on the disk.
-- **Another field used as a path**, such as a `TextInput` bound with `attachmentFromUserInput()`, or a path your own closure reads. Check the value yourself.
+- **`attachmentField()`** reads a field of your own form, which can hold the path of an existing file. Add `->preventFilePathTampering()` to that field: Solaris then only sends a path that the record already holds in that attribute, or that `allowFilePathUsing` allows, and leaves out the others. This also counts while the field is hidden. If several fields share one state path, every protected one must allow the path. Without the protection, a changed request can send any file on the disk. If you pass `preventFilePathTampering()` a condition, don't base it on form state: a request can change that too.
+- **Another field used as a path**, such as a `TextInput` bound with `attachmentFromUserInput()`, a `Hidden` bound with `attachmentField()`, or a path your own closure reads. Check the value yourself.
 - **The disk.** Paths are read from the default filesystem disk (`->disk()` on an image action). Keep files that users must not read on another disk, and give the [review files](configuration.md#review-files) a private disk of their own.
 
 ## Files of a reviewed run

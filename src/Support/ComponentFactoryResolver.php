@@ -62,10 +62,7 @@ class ComponentFactoryResolver
      * Resolve the factory CLASS for a field name without instantiating it.
      *
      * Returns null when no component matches the field, or no factory is
-     * registered for the matched component's class hierarchy. Used by
-     * `HasAttachments` so it can dispatch to a subclass's static
-     * `toAttachments()` (e.g. SpatieMediaLibraryFileUploadFactory) without
-     * needing a full ComponentFactory instance.
+     * registered for the matched component's class hierarchy.
      *
      * @param  array<Component>  $components
      * @return class-string<ComponentFactory>|null
@@ -74,10 +71,19 @@ class ComponentFactoryResolver
     {
         $component = $this->findComponent($components, $fieldName);
 
-        if ($component === null) {
-            return null;
-        }
+        return $component === null ? null : $this->resolveFactoryClassForComponent($component);
+    }
 
+    /**
+     * Resolve the factory CLASS for a component, or null when none is
+     * registered for its class hierarchy. Used by `HasAttachments`, which finds
+     * the component itself, to dispatch to a subclass's static
+     * `toAttachments()` (e.g. SpatieMediaLibraryFileUploadFactory).
+     *
+     * @return class-string<ComponentFactory>|null
+     */
+    public function resolveFactoryClassForComponent(Component $component): ?string
+    {
         try {
             return $this->getFactoryClass($component);
         } catch (RuntimeException) {

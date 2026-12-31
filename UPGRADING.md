@@ -29,8 +29,13 @@ could not open.
    validation, as a changed request could put any path there. Allow it on the field with
    `->preventFilePathTampering(allowFilePathUsing: fn (string $file): bool => …)`. An upload field in
    a modal gets this protection from Solaris, also with `preventFilePathTampering(false)`.
+   The same goes for a modal that is submitted again after your own `->before()` hook halted it: the
+   first submit stored the upload, so the field now holds a path. Use `->storeFiles(false)` or
+   `allowFilePathUsing` on such a field.
 9. **Fields bound with `attachmentField()`:** add `->preventFilePathTampering()` to them. Solaris now
-   respects it, but does not turn it on. See
+   respects it, but does not turn it on. A name without a form field behind it (a key you only set in
+   `$data`) now only passes uploads, no paths. Send a stored file with `attachments()` instead, from a path the
+   browser can't change. See
    [Security › Paths in upload fields](documentation/security.md#paths-in-upload-fields).
 10. **`SpatieMediaLibraryFileUploadFactory`** no longer reads a string as a path, only as a media UUID.
 

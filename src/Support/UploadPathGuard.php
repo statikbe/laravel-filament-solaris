@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Support;
 
 use Closure;
 use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\Field;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
@@ -51,16 +52,21 @@ final class UploadPathGuard
     }
 
     /**
-     * An upload field's state without the paths that a field with Filament's
+     * A form field's state without the paths that a field with Filament's
      * protection does not authorise. Uploads stay, and so does everything when
-     * none of the fields has the protection.
+     * none of the fields has the protection. Without any field nobody vouches
+     * for a path: a request can make up state, or change what hides the field.
      *
-     * @param  array<BaseFileUpload>  $fields  the fields that hold this state
+     * @param  array<Field>  $fields  the fields that hold this state
      */
     public static function withoutUnauthorizedPaths(mixed $state, array $fields): mixed
     {
+        if ($fields === []) {
+            return array_filter(Arr::wrap($state), static fn (mixed $file): bool => ! is_string($file));
+        }
+
         foreach ($fields as $field) {
-            if (! $field->shouldPreventFilePathTampering()) {
+            if (! $field instanceof BaseFileUpload || ! $field->shouldPreventFilePathTampering()) {
                 continue;
             }
 

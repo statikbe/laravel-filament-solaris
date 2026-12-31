@@ -1,5 +1,7 @@
 <?php
 
+use Filament\Actions\Testing\TestAction;
+use Filament\Forms\Components\TagsInput;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
@@ -10,6 +12,9 @@ use Spatie\MediaLibrary\MediaLibraryServiceProvider;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Actions\ImageGenerationAction;
+use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Factories\FileUploadFactory;
+use Statikbe\FilamentSolaris\Factories\TextFactory;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
@@ -223,7 +228,74 @@ it('leaves out the paths a protected form field does not authorise', function (b
     expect(filesSentToAi(AiFormAction::class))->toBe(['%PDF-1.4 preset', '%PDF-1.4 mine']);
 })->with(['visible' => [false], 'hidden by the request' => [true]]);
 
-describe('Media Library uploads in the user input', function () {
+/** Run an action on a form field whose state holds an upload and two paths. */
+function readTamperedField(string $action, string $field, bool $hide): array
+{
+    Livewire::test(TamperedUploadComponent::class)
+        ->set('data.hide', $hide)
+        ->set("data.{$field}", [
+            'x' => OTHERS_FILE,
+            'y' => 'templates/preset.pdf',
+            'z' => createTempUploadedFile('a.pdf', 'application/pdf', '%PDF-1.4 mine'),
+        ])
+        ->callAction($action, arguments: ['field' => $field]);
+
+    return filesSentToAi($action === 'readField' ? AiFormAction::class : AiGenerateAction::class);
+}
+
+it('lets the field that holds the state decide which paths are sent', function (string $action, string $field, bool $hide, array $sent) {
+    expect(readTamperedField($action, $field, $hide))->toBe($sent);
+})->with(['form action' => ['readField'], 'reviewed run' => ['reviewField']])->with([
+    'removed by a closure' => ['removable', true, ['%PDF-1.4 mine']],
+    'Media Library, removed by a closure' => ['removablePhoto', true, ['%PDF-1.4 mine']],
+    'Media Library' => ['photo', false, ['%PDF-1.4 mine']],
+    'Media Library, hidden' => ['photo', true, ['%PDF-1.4 mine']],
+    'Media Library, nested' => ['nested.picture', false, ['%PDF-1.4 mine']],
+    'nested, protected' => ['nested.scan', false, ['%PDF-1.4 preset', '%PDF-1.4 mine']],
+    'nested, not protected' => ['nested.letter', false, ['%PDF-1.4 secret', '%PDF-1.4 preset', '%PDF-1.4 mine']],
+    'not protected, namesake is' => ['scan', false, ['%PDF-1.4 secret', '%PDF-1.4 preset', '%PDF-1.4 mine']],
+    'protected, namesake is not' => ['letter', false, ['%PDF-1.4 mine']],
+    'two fields for the state, the last protected' => ['shared', false, ['%PDF-1.4 mine']],
+    'two fields for the state, the first protected' => ['sharedReversed', false, ['%PDF-1.4 mine']],
+    'Media Library after a hidden upload field' => ['sharedPhoto', false, ['%PDF-1.4 mine']],
+    'Media Library before a hidden upload field' => ['sharedPhotoReversed', false, ['%PDF-1.4 mine']],
+    'no field, only a nested namesake' => ['onlyNested', false, ['%PDF-1.4 mine']],
+    'no field' => ['nowhere', false, ['%PDF-1.4 mine']],
+    'a layout, not a field' => ['nested', false, ['%PDF-1.4 mine']],
+]);
+
+it('lets the field that is read decide for an action in a scope of its own', function (string $field, array $state, array $sent) {
+    // A factory of the app that sends paths and reads them as Filament does, from the action's scope.
+    $factory = new class(TagsInput::make('paths')) extends TextFactory
+    {
+        public static function toAttachments(mixed $value, ?string $disk): array
+        {
+            return FileUploadFactory::toAttachments($value, $disk);
+        }
+    };
+    FilamentSolaris::registerFactory(TagsInput::class, $factory::class);
+
+    Livewire::test(TamperedUploadComponent::class)
+        ->set('data', array_replace_recursive(['nested' => ['paths' => []]], $state))
+        ->callAction(TestAction::make('readFromNested')->schemaComponent('nested.paths')->arguments(['field' => $field]));
+
+    expect(filesSentToAi(AiFormAction::class))->toBe($sent);
+})->with([
+    'upload field outside the scope, protected' => ['letter', ['letter' => [OTHERS_FILE]], []],
+    'upload field outside the scope, not protected' => ['scan', ['scan' => [OTHERS_FILE]], ['%PDF-1.4 secret']],
+    'upload field only in the scope' => ['onlyNested', ['onlyNested' => [OTHERS_FILE]], []],
+    'custom field in the scope' => ['paths', ['nested' => ['paths' => ['templates/preset.pdf']], 'paths' => [OTHERS_FILE]], ['%PDF-1.4 preset']],
+]);
+
+it('ignores a bare path when no field holds the state', function () {
+    Livewire::test(TamperedUploadComponent::class)
+        ->set('data.nowhere', OTHERS_FILE)
+        ->callAction('readField', arguments: ['field' => 'nowhere']);
+
+    expect(filesSentToAi(AiFormAction::class))->toBe([]);
+});
+
+describe('Media Library uploads', function () {
     beforeEach(function () {
         if (! app()->getProvider(MediaLibraryServiceProvider::class)) {
             app()->register(MediaLibraryServiceProvider::class);
@@ -246,6 +318,15 @@ describe('Media Library uploads in the user input', function () {
 
         AiFormAction::assertCalled();
     });
+
+    it('sends the media of a form field', function (string $field, bool $hide) {
+        Livewire::test(TamperedUploadComponent::class)
+            ->set('data.hide', $hide)
+            ->set("data.{$field}", [$this->media->uuid => $this->media->uuid])
+            ->callAction('readField', arguments: ['field' => $field]);
+
+        expect(filesSentToAi(AiFormAction::class))->toBe([Storage::disk('public')->get($this->media->getPathRelativeToRoot())]);
+    })->with(['visible' => ['photo', false], 'hidden' => ['photo', true], 'nested' => ['nested.picture', false]]);
 
     it('refuses a path', function (string $field) {
         submitTampered('media', $field, ['x' => OTHERS_FILE])->assertHasErrors("mountedActions.0.data.{$field}");
