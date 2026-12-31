@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Support;
 
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
+use Statikbe\FilamentSolaris\Generation\Create;
 
 /**
  * Checks values an app hands over to be stored with a run: they have to come
@@ -20,26 +21,42 @@ final class PlainValues
      *
      * @param  array<array-key, mixed>  $values
      * @param  string  $subject  the setter that got the values, as the message starts with it
+     * @param  array<int, class-string>  $alsoAllow  types that pass too, for values stored serialized only ({@see Create::fixedAttributes()})
      *
      * @throws InvalidArgumentException naming the first other value by its key path and type
      */
-    public static function assert(array $values, string $subject): void
+    public static function assert(array $values, string $subject, array $alsoAllow = []): void
     {
-        self::assertAt($values, $subject, '');
+        self::assertAt($values, $subject, '', $alsoAllow);
     }
 
-    /** @param  array<array-key, mixed>  $values */
-    private static function assertAt(array $values, string $subject, string $path): void
+    /**
+     * @param  array<array-key, mixed>  $values
+     * @param  array<int, class-string>  $alsoAllow
+     */
+    private static function assertAt(array $values, string $subject, string $path, array $alsoAllow): void
     {
         foreach ($values as $key => $value) {
             if (is_array($value)) {
-                self::assertAt($value, $subject, $path.$key.'.');
-            } elseif ($value !== null && ! is_scalar($value)) {
+                self::assertAt($value, $subject, $path.$key.'.', $alsoAllow);
+            } elseif ($value !== null && ! is_scalar($value) && ! self::isOneOf($value, $alsoAllow)) {
                 throw new InvalidArgumentException(
                     "{$subject} takes plain values only; {$path}{$key} is a ".get_debug_type($value).'.'
                     .($value instanceof Model ? ' Pass its key.' : ''),
                 );
             }
         }
+    }
+
+    /** @param  array<int, class-string>  $types */
+    private static function isOneOf(mixed $value, array $types): bool
+    {
+        foreach ($types as $type) {
+            if ($value instanceof $type) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

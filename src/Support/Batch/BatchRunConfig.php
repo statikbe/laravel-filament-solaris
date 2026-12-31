@@ -71,6 +71,9 @@ use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
  *
  * `runData` (spec 70) is the app's own data for its handlers and hooks; it never
  * goes into a prompt.
+ *
+ * `fixedAttributes` (spec 70) are the app's own values on every created record;
+ * their columns are in `exceptColumns` too, which keeps them out of the schema.
  */
 final readonly class BatchRunConfig
 {
@@ -92,6 +95,7 @@ final readonly class BatchRunConfig
      * @param  int|array<int, int>  $handlerBackoff
      * @param  class-string<RetryDecider>|null  $handlerRetryWhen
      * @param  array<string, mixed>  $runData
+     * @param  array<string, mixed>  $fixedAttributes
      */
     public function __construct(
         public string $actionName,
@@ -135,5 +139,6 @@ final readonly class BatchRunConfig
         public ?FieldMetadata $fieldMetadata = null,
         public bool $extract = false,
         public array $runData = [],
+        public array $fixedAttributes = [],
     ) {}
 }

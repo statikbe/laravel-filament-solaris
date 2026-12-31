@@ -187,6 +187,9 @@ class AiGenerator
     /** @var array<string, mixed> set by {@see runData()} */
     protected array $runData = [];
 
+    /** @var array<string, mixed>|null those of the run this generator was rebuilt from or is refining; null: the destination's */
+    protected ?array $storedFixedAttributes = null;
+
     /** Per-field metadata asked beside every value of a generated row (spec 61); null = off. */
     protected ?FieldMetadata $fieldMetadata = null;
 
@@ -860,6 +863,11 @@ class AiGenerator
         $rows = $this->sourceRows();
         $rows = $rows === null ? null : collect($rows)->values()->all();
 
+        // An approve needs them from the stored config, so a config that cannot be stored fails before the AI call.
+        if ($this->fixedAttributes() !== []) {
+            $this->ensureStorableStagedConfig();
+        }
+
         // Before the run exists: a schema that fails to resolve leaves no run behind.
         $staging = $this->stagingMeta($rows);
 
@@ -1247,6 +1255,26 @@ class AiGenerator
     {
         $this->ensureStagedFor($run);
 
+        $previous = $this->storedFixedAttributes;
+
+        try {
+            // The columns the run left out of its schema stay out, whatever this generator has.
+            $this->storedFixedAttributes = $this->fixedAttributesOf($run);
+
+            return $this->refineStagedRows($run, $scope, $nothingToSend, $message, $guidance, $options);
+        } finally {
+            $this->storedFixedAttributes = $previous;
+        }
+    }
+
+    /**
+     * {@see refineRows()}, with the run's fixed attributes in place.
+     *
+     * @param  Closure(HasMany<SolarisStagedRecord, SolarisBatchRun>): HasMany<SolarisStagedRecord, SolarisBatchRun>  $scope
+     * @param  Closure(): StagedRunException  $nothingToSend
+     */
+    protected function refineStagedRows(SolarisBatchRun $run, Closure $scope, Closure $nothingToSend, ?string $message, ?string $guidance, ?Inline $options): SolarisBatchRun
+    {
         $this->validateRun(queued: false, options: $options);
 
         $propertiesResolver = $this->resolveSingleCallSchemaResolver()
@@ -1405,8 +1433,9 @@ class AiGenerator
      * position as its run-wide index (a handler's RowResult index / key, a
      * collected result's index). `$options` brings the completion handlers,
      * failure report and completion message; without it the run's stored
-     * completion handlers apply. The run data is what the run started with,
-     * never this generator's {@see runData()}.
+     * completion handlers apply. The run data and the fixed attributes are what
+     * the run started with, never this generator's {@see runData()} or
+     * {@see Create::fixedAttributes()}.
      *
      * A run staged on the queue ({@see stageQueued()}) is approved on the queue
      * (spec 60): the same claim, then chunked commit jobs write the staged rows
@@ -1422,6 +1451,8 @@ class AiGenerator
     public function commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary|SolarisBatchRun
     {
         $this->ensureStagedFor($run);
+        // Throws when they cannot be read: before the claim, inline and queued.
+        $this->fixedAttributesOf($run);
 
         if ($this->destination === null) {
             throw new InvalidArgumentException('AiGenerator: ->commit() needs the ->resultsTo(…) destination the run was staged with.');
@@ -1938,9 +1969,11 @@ class AiGenerator
      * `source_types` — the morph classes of the model source rows, the only
      * types (besides the generator's model class) a commit re-fetches. Each
      * model row keeps its own type and key in its `source_type` / `source_key`.
+     * With fixed attributes, `fixed_attributes` notes that the run has them, so
+     * they are missed when the stored config cannot be read ({@see fixedAttributesOf()}).
      *
      * @param  array<int, array<string, mixed>|Model>|null  $rows
-     * @return array{columns: array<int, string>, source_types: array<int, string>}
+     * @return array{columns: array<int, string>, source_types: array<int, string>, identified_by: string, fixed_attributes?: true}
      */
     protected function stagingMeta(?array $rows): array
     {
@@ -1959,6 +1992,7 @@ class AiGenerator
             // What a commit's problem identifiers are ({@see stagedIdentifier()}): the run-wide
             // row position, or an Update's record key — so a screen can number them like the review.
             'identified_by' => $this->destination instanceof Update ? self::IDENTIFIED_BY_KEY : self::IDENTIFIED_BY_POSITION,
+            ...($this->fixedAttributes() === [] ? [] : ['fixed_attributes' => true]),
         ];
     }
 
@@ -2062,8 +2096,9 @@ class AiGenerator
             throw new InvalidArgumentException('AiGenerator: run '.$run->id.' was staged with a destination its stored config cannot carry; '.($configurator ?? 'its configurator').'::configure() must restore it with ->resultsTo().');
         }
 
-        // A configurator may return a generator of its own; the run data is what the run started with.
+        // A configurator may return a generator or destination of its own; these are what the run started with.
         $generator->runData = $config->run->runData;
+        $generator->storedFixedAttributes = $config->run->fixedAttributes;
 
         $generator->assertRestored($config, $run, $configurator, $queued);
 
@@ -2760,6 +2795,50 @@ class AiGenerator
         return self::storedConfigOf($run)->runData ?? $run->meta['runData'] ?? [];
     }
 
+    /** @return array<string, mixed> */
+    protected function fixedAttributes(): array
+    {
+        return $this->storedFixedAttributes
+            ?? ($this->destination instanceof Create ? $this->destination->getFixedAttributes() : []);
+    }
+
+    /**
+     * The fixed attributes that go with a run. A staged run always has its own,
+     * as its run data ({@see runDataOf()}); they are only in its encrypted config,
+     * so without that the rows would be written without them.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException when the run has them but its config cannot be read
+     */
+    protected function fixedAttributesOf(?SolarisBatchRun $run): array
+    {
+        if (! isset($run->meta['staging'])) {
+            return $this->fixedAttributes();
+        }
+
+        $config = self::storedConfigOf($run);
+
+        if ($config === null && ($run->meta['staging']['fixed_attributes'] ?? false)) {
+            throw new InvalidArgumentException("AiGenerator: the fixed attributes of run {$run->id} cannot be read; discard the review and start again.");
+        }
+
+        return $config->fixedAttributes ?? [];
+    }
+
+    /**
+     * The columns left out of the response schema: {@see except()}'s and the
+     * fixed attributes'. The stored configs carry the same list.
+     *
+     * @return array<int, string>
+     */
+    protected function excludedColumns(): array
+    {
+        $fixed = array_diff(array_keys($this->fixedAttributes()), $this->exceptColumns);
+
+        return [...$this->exceptColumns, ...array_values($fixed)];
+    }
+
     /**
      * What the run was staged with, from its encrypted config. Null when the
      * config cannot be read.
@@ -3043,7 +3122,7 @@ class AiGenerator
             actionName: $this->sourceName,
             modelClass: $this->modelClass,
             onlyColumns: $this->onlyColumns,
-            exceptColumns: $this->exceptColumns,
+            exceptColumns: $this->excludedColumns(),
             columnHints: $this->columnHints,
             columnEnums: $this->columnEnums,
             identifierKey: $this->resolveIdentifierKey(),
@@ -3083,6 +3162,7 @@ class AiGenerator
             fieldMetadata: $this->fieldMetadata instanceof ClosureFieldMetadata ? null : $this->fieldMetadata,
             extract: $this->inputRows instanceof ExtractedRows,
             runData: $this->runData,
+            fixedAttributes: $this->fixedAttributes(),
         );
     }
 
@@ -3350,7 +3430,9 @@ class AiGenerator
             );
         }
 
-        return $this->buildRecordWriter($keyPrefix, $sanitizers)->withRunData($runData);
+        return $this->buildRecordWriter($keyPrefix, $sanitizers)
+            ->withRunData($runData)
+            ->withFixedAttributes($this->fixedAttributesOf($run));
     }
 
     /**
@@ -3518,7 +3600,7 @@ class AiGenerator
      * 4 Create/Update without forModel() (spec 52: Handle without any schema),
      * 5 update without source rows,
      * 10 Inline options on a single call, 9 queued without a destination,
-     * then run data on a single call (spec 70).
+     * then run data on a single call and an unknown fixed attribute (spec 70).
      * Rules 1–2 (a second resultsTo()/inputRows()) throw at the setter.
      */
     protected function validateRun(bool $queued, Inline|Queued|null $options): void
@@ -3560,6 +3642,32 @@ class AiGenerator
         if ($this->runData !== [] && ! $hasDestination) {
             throw new InvalidArgumentException('AiGenerator: ->runData() needs ->resultsTo(); a single call hands its result back to you.');
         }
+
+        $this->ensureFixedAttributesAreColumns();
+    }
+
+    /**
+     * A key that is no column would only fail when the rows are written, after
+     * the AI call is paid for.
+     *
+     * @throws InvalidArgumentException
+     */
+    protected function ensureFixedAttributesAreColumns(): void
+    {
+        $fixed = $this->fixedAttributes();
+
+        if ($fixed === [] || $this->modelClass === null) {
+            return;
+        }
+
+        $model = new ($this->modelClass);
+        $columns = $model->getConnection()->getSchemaBuilder()->getColumnListing($model->getTable());
+
+        foreach (array_keys($fixed) as $key) {
+            if (! in_array((string) $key, $columns, true)) {
+                throw new InvalidArgumentException("AiGenerator: ->fixedAttributes(): {$this->modelClass} has no column {$key}.");
+            }
+        }
     }
 
     /**
@@ -3581,11 +3689,14 @@ class AiGenerator
             return null;
         }
 
+        // Read now: the schema may be built once a refine has put this generator's own fixed attributes back.
+        $excluded = $this->excludedColumns();
+
         return fn (JsonSchemaTypeFactory $schema): array => (new ModelSchemaResolver)->resolve(
             $schema,
             $modelClass,
             $this->onlyColumns,
-            $this->exceptColumns,
+            $excluded,
             $this->columnHints,
             $this->columnEnums,
         );

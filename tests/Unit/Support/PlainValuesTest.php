@@ -26,3 +26,12 @@ it('refuses anything else, naming its key path and type', function (Closure $val
     'model' => [fn () => ['list' => new SeedCategory], 'AiGenerator: ->runData() takes plain values only; list is a '.SeedCategory::class.'. Pass its key.'],
     'nested' => [fn () => ['a' => 1, 'list' => [new stdClass]], 'AiGenerator: ->runData() takes plain values only; list.0 is a stdClass.'],
 ]);
+
+it('accepts other types only when asked to, nested too', function () {
+    $values = ['status' => SeedCategoryStatus::Draft, 'options' => ['when' => new DateTimeImmutable]];
+
+    PlainValues::assert($values, 'Subject', [BackedEnum::class, DateTimeInterface::class]);
+
+    expect(fn () => PlainValues::assert($values, 'Subject', [BackedEnum::class]))
+        ->toThrow(InvalidArgumentException::class, 'options.when is a DateTimeImmutable.');
+});

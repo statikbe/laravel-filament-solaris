@@ -651,6 +651,7 @@ class ProcessChunkJob implements ShouldQueue
             $this->config->collectResults,
             $this->config->runId,
             $this->config->runData,
+            $this->config->fixedAttributes,
         );
     }
 

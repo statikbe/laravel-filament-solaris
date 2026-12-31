@@ -35,6 +35,7 @@ class RecordWriter implements CollectingTerminal, RowTerminal
      * @param  bool  $collectResults  collect one result per written row, its subject the written model (spec 56)
      * @param  string  $resultKeyPrefix  a collected result's key is "{prefix}:{index}": the run id, or a per-run UUID when untracked
      * @param  array<string, mixed>  $runData  handed on to the write hooks, never written
+     * @param  array<string, mixed>  $fixedAttributes  the app's own values on every created record, fillable or not
      */
     public function __construct(
         private string $modelClass,
@@ -45,6 +46,7 @@ class RecordWriter implements CollectingTerminal, RowTerminal
         private bool $collectResults = false,
         private string $resultKeyPrefix = '',
         private array $runData = [],
+        private array $fixedAttributes = [],
     ) {}
 
     /**
@@ -56,6 +58,19 @@ class RecordWriter implements CollectingTerminal, RowTerminal
     {
         $writer = clone $this;
         $writer->runData = $runData;
+
+        return $writer;
+    }
+
+    /**
+     * A copy that writes `$fixedAttributes` on every created record.
+     *
+     * @param  array<string, mixed>  $fixedAttributes
+     */
+    public function withFixedAttributes(array $fixedAttributes): static
+    {
+        $writer = clone $this;
+        $writer->fixedAttributes = $fixedAttributes;
 
         return $writer;
     }
@@ -136,10 +151,15 @@ class RecordWriter implements CollectingTerminal, RowTerminal
      */
     public function write(array|Model $row, array $attrs): Model
     {
+        if ($this->terminal === self::CREATE) {
+            // Dropped first: a value the AI returned anyway must not fail a cast or a sanitizer.
+            $attrs = array_diff_key($attrs, $this->fixedAttributes);
+        }
+
         $attrs = $this->sanitizers?->execute($attrs) ?? $attrs;
 
         if ($this->terminal === self::CREATE) {
-            return $this->modelClass::create($attrs);
+            return $this->create($attrs);
         }
 
         // UPDATE
@@ -159,6 +179,25 @@ class RecordWriter implements CollectingTerminal, RowTerminal
         }
 
         $model->update($attrs);
+
+        return $model;
+    }
+
+    /**
+     * The fixed attributes skip mass assignment protection, which would silently
+     * drop a foreign key that is not fillable; the AI's values do not. One save,
+     * so the model events fire once and see both.
+     *
+     * @param  array<string, mixed>  $attrs
+     */
+    private function create(array $attrs): Model
+    {
+        if ($this->fixedAttributes === []) {
+            return $this->modelClass::create($attrs);
+        }
+
+        $model = (new $this->modelClass)->fill($attrs)->forceFill($this->fixedAttributes);
+        $model->save();
 
         return $model;
     }
