@@ -38,8 +38,6 @@ Checked on 0.5.2:
 - A comment sent from the review page sends the file again. laravel/ai stores it with the message:
   the full contents, unencrypted, once per call. Its column is a `TEXT`, 64 KB on MySQL, so a normal
   photo fails there: error 1406, "Data too long", confirmed with 132 KB in the column.
-  A review opened on 0.5.x moves its files to the disk before its next comment (section 7), so it
-  doesn't fail there after the update either.
 - A comment sent from the overlay does not send the file, so the AI corrects without seeing it.
 - laravel/ai stores a file on a disk as its path and reads it when needed.
 
@@ -178,9 +176,8 @@ Dutch and French; icons through `SolarisIcon`.
 - The files are sent with the first comment turn, also files a configurator restores (those the
   config could not store). Later turns continue the conversation, and
   laravel/ai adds the files again from its history, so sending them each time would only repeat them.
-- A review opened on 0.5.x holds the contents in its config. Before the first call of a turn they are
-  moved to the review disk and the config is saved with the paths, only while the run is still
-  `Staged`. If storing fails, the turn fails before any AI call and the config stays as it was.
+- A review opened on 0.5.x keeps the contents in its config: they are not moved to the disk, so on
+  MySQL a comment on it can still fail. Approve or discard such reviews before upgrading.
 - Without a signed-in user there is no conversation, so every turn sends them.
 - The overlay does the same as the page: `refine()` takes the files from the run's config, not from
   the generator it is called on. This changes spec 59's rule that an action's attachments aren't
@@ -196,7 +193,7 @@ Dutch and French; icons through `SolarisIcon`.
 - One file on the disk after staging, inline and queued; no base64 in the config, job or conversation.
 - Deleted after each moment in §5; the app's own files never are. A failed delete doesn't break an
   approve. Closed runs can still be checked with `canReview()`.
-- A run staged by 0.5.2, with the file in its config, still shows, refines, approves and gets cleaned.
+- A run staged by 0.5.2, with the file in its config, still shows, approves and gets cleaned.
 - The route: other user, other guard, changed signature, expired link, closed run, unknown index,
   each file type, SVG and HTML as downloads.
 - Files once per conversation, again after 50 messages; from the overlay too.

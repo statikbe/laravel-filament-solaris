@@ -9,8 +9,6 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Ai\Files\File;
 use RuntimeException;
-use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
-use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Symfony\Component\Mime\MimeTypes;
@@ -32,18 +30,13 @@ class ReviewFiles
      *
      * The disk and directory are saved on the run before the first write, as the
      * settings may change before the folder is deleted and a crash must not
-     * leave files nobody knows of. A failed write removes the folder and throws,
-     * and so does a surrounding transaction that rolls the run back.
-     *
-     * A run already in review (one opened on 0.5) is only marked while it still
-     * is. A failed write then removes no more than this call wrote: another
-     * request may have stored the files just before, as their only copy.
+     * leave files nobody knows of. A failed write removes the folder and throws.
+     * It is also removed when a surrounding transaction rolls the run back.
      *
      * @param  array<int, File>  $files
      * @return array<int, File> same order and count
      *
      * @throws InvalidArgumentException when the configured disk or directory is one {@see delete()} would refuse
-     * @throws StagedRunException when the run in review was closed meanwhile
      */
     public function store(SolarisBatchRun $run, array $files): array
     {
@@ -67,27 +60,16 @@ class ReviewFiles
         $folder = $this->folder($run, $directory);
 
         $run->meta = [...($run->meta ?? []), self::META => ['disk' => $disk, 'directory' => $directory]];
-        $inReview = $run->status === BatchRunStatus::Staged;
-
-        if (! $inReview) {
-            $run->save();
-        } elseif (! $run->saveWhileStaged()) {
-            $run->refresh();
-
-            throw StagedRunException::notStaged($run);
-        }
+        $run->save();
 
         $this->deleteAfterRollBack($run);
-        $paths = [];
 
         try {
             foreach ($contents as $key => $data) {
-                $files[$key] = $this->write($disk, $folder, $key + 1, $data, $paths);
+                $files[$key] = $this->write($disk, $folder, $key + 1, $data);
             }
         } catch (Throwable $e) {
-            $inReview
-                ? rescue(fn () => Storage::disk($disk)->delete($paths))
-                : $this->delete($run);
+            $this->delete($run);
 
             throw $e;
         }
@@ -190,17 +172,14 @@ class ReviewFiles
      * gets the type its contents show.
      *
      * @param  array<string, mixed>  $data  the `base64-*` file as an array
-     * @param  array<int, string>  $paths  the path is added before the write, so a failed one can be cleaned up
      */
-    private function write(string $disk, string $folder, int $number, array $data, array &$paths): File
+    private function write(string $disk, string $folder, int $number, array $data): File
     {
         $contents = base64_decode($data['base64']);
         $mimeType = $data['mime'] ?? ((new finfo(FILEINFO_MIME_TYPE))->buffer($contents) ?: null);
         $extensions = $mimeType === null ? [] : MimeTypes::getDefault()->getExtensions($mimeType);
         $extension = $extensions[0] ?? 'bin';
         $path = "{$folder}/{$number}-".Str::random(16).".{$extension}";
-
-        $paths[] = $path;
 
         $written = Storage::disk($disk)->put(
             $path,

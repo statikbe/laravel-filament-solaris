@@ -15,7 +15,6 @@ use Laravel\Ai\Files\LocalImage;
 use Laravel\Ai\Files\StoredImage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
-use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
@@ -26,7 +25,6 @@ use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
-use Statikbe\FilamentSolaris\Support\Batch\ReviewFile;
 use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
@@ -602,122 +600,6 @@ it('keeps the files when a transaction on another connection rolls back', functi
     DB::connection('other')->rollBack();
 
     expect(AiGenerator::stagedFiles($run->fresh())[0]->content())->toBe(JPEG_CONTENTS);
-});
-
-// ── Reviews opened on 0.5 ────────────────────────────────────
-
-/** A run as 0.5 staged it, with a commented row: the contents in its config, nothing on a disk. */
-function reviewStagedOnOldVersion(): SolarisBatchRun
-{
-    $run = reviewStagingGenerator(files: [])->stageInline();
-    putFilesInRunConfig($run, [reviewStagingPhoto()]);
-    reviewStagingComment($run);
-
-    return $run->fresh();
-}
-
-function reviewStagingComment(SolarisBatchRun $run): void
-{
-    $run->stagedRecords()->sole()->addDraftComment('Change it');
-    AiGenerator::fake(['records' => [], 'failed' => []]);
-}
-
-dataset('refining generators', [
-    // The action rebuilds its generator without the files.
-    'overlay' => [fn (SolarisBatchRun $run): AiGenerator => reviewStagingGenerator(files: [])],
-    'page' => [fn (SolarisBatchRun $run): AiGenerator => AiGenerator::fromStagedRun($run)->forUser($run->getUser())],
-]);
-
-it('moves the files of a 0.5 review to the disk before its first comment is sent', function (Closure $generator) {
-    $run = reviewStagedOnOldVersion();
-    $base64 = base64_encode(JPEG_CONTENTS);
-
-    $generator($run)->refine($run);
-
-    $messages = DB::table('agent_conversation_messages')->pluck('attachments')->implode('');
-    expect($messages)->toContain('stored-image')->not->toContain($base64);
-    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->attachments->first() instanceof StoredImage);
-
-    // The instance the caller holds, and the database.
-    foreach ([$run, $run->fresh()] as $moved) {
-        expect($moved->meta)->toHaveKey(ReviewFiles::META)
-            ->and(serialize(Crypt::decrypt($moved->meta['review']['config'])))->not->toContain($base64)
-            ->and(AiGenerator::stagedFiles($moved)[0])->toBeInstanceOf(StoredImage::class)
-            ->and(AiGenerator::stagedFiles($moved)[0]->name())->toBe('page.jpg');
-    }
-
-    $this->actingAs($run->getUser());
-    expect($this->get(ReviewFile::url($run, 0, 'web'))->assertOk()->getContent())->toBe(JPEG_CONTENTS);
-
-    // A second turn finds them there.
-    $stored = reviewStagingFiles();
-    reviewStagingComment($run);
-    $generator($run->fresh())->refine($run->fresh());
-    expect(reviewStagingFiles())->toBe($stored)->toHaveCount(1);
-
-    $generator($run->fresh())->discard($run->fresh());
-    expectReviewFilesGone($run);
-})->with('refining generators');
-
-it('does not move the files twice for an instance loaded before', function () {
-    $run = reviewStagedOnOldVersion();
-    $stale = $run->fresh();
-    reviewStagingGenerator(files: [])->refine($run);
-
-    reviewStagingComment($run);
-    reviewStagingGenerator(files: [])->refine($stale);
-
-    expect(reviewStagingFiles())->toHaveCount(1)
-        ->and($stale->fresh()->meta['staging']['turn'])->toBe(2);
-});
-
-it('sends nothing and keeps the config when the files of a 0.5 review cannot be stored', function () {
-    $run = reviewStagedOnOldVersion();
-    $config = $run->meta['review']['config'];
-    $disk = Storage::disk(reviewStagingDisk());
-    // Stored by another tab at the same time: not this turn's to delete.
-    $disk->put(reviewStagingFolder($run).'/1-other.jpg', 'keep');
-    $broken = Mockery::mock($disk);
-    $broken->shouldReceive('put')->andThrow(new RuntimeException('disk full'));
-    Storage::set(reviewStagingDisk(), $broken);
-
-    expect(fn () => reviewStagingGenerator(files: [])->refine($run))->toThrow(RuntimeException::class, 'disk full');
-
-    AiGenerator::assertNotCalled();
-    expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
-        ->and($run->fresh()->meta['review']['config'])->toBe($config)
-        ->and($disk->allFiles())->toBe([reviewStagingFolder($run).'/1-other.jpg'])
-        ->and($run->stagedRecords()->sole()->draft_comment)->toBe('Change it');
-});
-
-it('deletes what it moved when the review was closed meanwhile', function () {
-    $run = reviewStagedOnOldVersion();
-    $config = $run->meta['review']['config'];
-    $disk = Storage::disk(reviewStagingDisk());
-    $slow = Mockery::mock($disk);
-    $slow->shouldReceive('put')->andReturnUsing(function (...$arguments) use ($disk, $run) {
-        SolarisBatchRun::query()->whereKey($run->id)->update(['status' => BatchRunStatus::Discarded]);
-
-        return $disk->put(...$arguments);
-    });
-    Storage::set(reviewStagingDisk(), $slow);
-
-    expect(fn () => reviewStagingGenerator(files: [])->refine($run))->toThrow(StagedRunException::class);
-
-    AiGenerator::assertNotCalled();
-    expect($disk->allFiles())->toBe([])
-        ->and($run->status)->toBe(BatchRunStatus::Discarded)
-        ->and($run->fresh()->meta['review']['config'])->toBe($config);
-});
-
-it('deletes the moved files when an instance loaded before closes the run', function () {
-    $run = reviewStagedOnOldVersion();
-    $stale = $run->fresh();
-    reviewStagingGenerator(files: [])->refine($run);
-
-    reviewStagingGenerator()->discard($stale);
-
-    expectReviewFilesGone($run);
 });
 
 // ── A queued staging that died ───────────────────────────────

@@ -1149,8 +1149,6 @@ class AiGenerator
      * A failing AI call throws (an {@see AiException}, or a
      * {@see BatchGenerationException} for an answer without the batched shape);
      * chunks already applied stay applied, the rest keep their draft comments.
-     * On a run staged on 0.5 its files move to the review disk first
-     * ({@see moveStagedFilesToDisk()}); when that fails, no call is made.
      *
      * @throws StagedRunException when the acting user (->forUser() or the signed-in one) may not review the run ({@see SolarisBatchRun::canReview()}), the run is not Staged, or no row is commented
      */
@@ -1246,7 +1244,6 @@ class AiGenerator
         // the run's configurator lets review — their turns are attributed to them in
         // the run's one conversation); none when nobody acts as a user (stateless).
         $user = $this->actingUser();
-        $this->moveStagedFilesToDisk($run);
         $files = $this->refineFiles($run);
         $turn = (int) ($run->meta['staging']['turn'] ?? 0) + 1;
         $sanitizers = $this->resolveSanitizers();
@@ -1309,59 +1306,6 @@ class AiGenerator
         }
 
         return $run;
-    }
-
-    /**
-     * Move the files a review opened on 0.5 still holds in its config to the
-     * review disk, before a comment sends them: laravel/ai would store their
-     * contents with the message, which doesn't fit its column on MySQL.
-     *
-     * @throws StagedRunException when the run was closed meanwhile; what was stored is deleted
-     * @throws Throwable when the files cannot be stored; the config is left as it was
-     */
-    protected function moveStagedFilesToDisk(SolarisBatchRun $run): void
-    {
-        if (! self::configHoldsContents($run)) {
-            return;
-        }
-
-        // Another request may have moved them, or closed the run, since this one loaded it.
-        $run->refresh();
-
-        if ($run->status !== BatchRunStatus::Staged) {
-            throw StagedRunException::notStaged($run);
-        }
-
-        if (! self::configHoldsContents($run)) {
-            return;
-        }
-
-        $config = self::decryptStagedConfig($run);
-        $reviewFiles = new ReviewFiles;
-        $files = $reviewFiles->store($run, self::configFiles($config));
-
-        $meta = $run->meta;
-        $meta['review']['config'] = Crypt::encrypt($config->withAttachments($this->serializeAttachments($files)));
-        $run->meta = $meta;
-
-        if (! $run->saveWhileStaged()) {
-            $reviewFiles->delete($run);
-            $run->refresh();
-
-            throw StagedRunException::notStaged($run);
-        }
-    }
-
-    /** Whether the run's config holds a file with its contents, as 0.5 stored uploads. */
-    protected static function configHoldsContents(SolarisBatchRun $run): bool
-    {
-        try {
-            $attachments = self::decryptStagedConfig($run)->attachments;
-        } catch (InvalidArgumentException|UnexpectedValueException) {
-            return false;
-        }
-
-        return collect($attachments)->contains(fn (array $data): bool => str_starts_with((string) ($data['type'] ?? ''), 'base64-'));
     }
 
     /**

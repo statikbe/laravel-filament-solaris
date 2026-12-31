@@ -23,8 +23,8 @@ There is no new migration.
 7. **A single `FileUpload` with `->storeFiles(false)`** bound with `attachmentFromUserInput()` is now
    sent to the AI. Before, it was silently dropped.
 
-Reviews opened on 0.5.x keep working. Their files move to the review disk with the next comment, and
-are deleted when the review closes. If they can't be stored, the comment fails and nothing is sent.
+Approve or discard open reviews with files before you upgrade. On MySQL a comment on one can fail, as
+their files are not moved to the review disk.
 
 Reviews already closed on 0.5.x keep their files inside the run's encrypted config until
 `solaris:prune-batches --days=N` prunes the run.

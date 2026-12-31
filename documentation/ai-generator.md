@@ -833,7 +833,7 @@ $summary = $generator()->commit($run, $options);                 // BatchSummary
 - A local file (`Image::fromPath()`, …) among the attachments means none of the run's files are kept in its config: the review shows no files, and a [configurator](#configurators-reviewusing) has to restore them.
 - The copies are deleted when the review is approved (once writing ended, also when it failed) or discarded, when staging fails or finds nothing, and when the run is pruned or deleted with `$run->delete()`. They are also deleted when a database transaction around the staging rolls back.
 
-**Refine turns** send the run's files with the first call of the conversation; laravel/ai repeats them from the history. They are sent again once that message drops out of the 50 messages (25 calls) a call includes, and with every call when there is no acting user. `refine()` takes the files from the run's config, so the generator you call it on doesn't need them. The files of a run staged on 0.5.x are first moved to the review disk; if that fails, no call is made.
+**Refine turns** send the run's files with the first call of the conversation; laravel/ai repeats them from the history. They are sent again once that message drops out of the 50 messages (25 calls) a call includes, and with every call when there is no acting user. `refine()` takes the files from the run's config, so the generator you call it on doesn't need them.
 
 **Known limits:**
 
