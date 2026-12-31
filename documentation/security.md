@@ -68,6 +68,29 @@ The same `->sanitize()` / `->sanitizeField()` setters exist on `AiGenerateAction
 
 No sanitizer is applied by default, because the right policy is application-specific. The hook is here so you can plug in HTML Purifier, `strip_tags`, your CSP rules, or whatever your security review demands.
 
+## Paths in upload fields
+
+The state of a Filament `FileUpload` comes from the browser. A changed request can hold the path of any file on the disk instead of an upload ([Filament › Authorizing existing file paths](https://filamentphp.com/docs/5.x/forms/file-upload#authorizing-existing-file-paths)). Solaris reads that file: it goes to the AI, and a review shows it.
+
+**What Solaris protects.**
+
+- **Upload fields in an action's modal** (`->userInput()`), nested ones included. Solaris turns on Filament's `preventFilePathTampering()`, also when you set it to `false`. A made-up path fails validation before any AI call. A path the action's record already holds in the attribute of the same name is accepted. To preset another path, allow it:
+
+  ```php
+  FileUpload::make('template')->preventFilePathTampering(
+      allowFilePathUsing: fn (string $file): bool => $file === 'templates/default.pdf',
+  )
+  ```
+
+- **Files added in the preview chat.** Only uploads are sent.
+- **`SpatieMediaLibraryFileUpload`.** It never reads a path. On the main form it sends the media whose UUID is in the state, without checking whose media it is.
+
+**What stays your job.**
+
+- **`attachmentField()`** reads a field of your own form, which can hold the path of an existing file. Add `->preventFilePathTampering()` to that field: Solaris then leaves out every path Filament does not authorise. Without it, a changed request can send any file on the disk. This needs Filament 5.6 or later.
+- **Another field used as a path**, such as a `TextInput` bound with `attachmentFromUserInput()`, or a path your own closure reads. Check the value yourself.
+- **The disk.** Paths are read from the default filesystem disk (`->disk()` on an image action). Keep files that users must not read on another disk, and give the [review files](configuration.md#review-files) a private disk of their own.
+
 ## Files of a reviewed run
 
 The reviewer of a run sees the files it was generated from. Put the [review disk](configuration.md#review-files) on private storage.

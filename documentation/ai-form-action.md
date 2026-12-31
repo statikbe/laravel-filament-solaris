@@ -314,9 +314,11 @@ Type detection is automatic: MIME-sniffed first, extension fallback. Image MIMEs
 
 `attachmentField()` and `attachmentFromUserInput()` accept a single field name, an array, or a Closure resolving to either. `attachments()` accepts a single `Files\File`, a single `UploadedFile` (auto-converted via the same MIME detection), an array mixing both, or a Closure returning any of the above — multiple `attachments()` calls accumulate. Multiple uploads via Filament's `->multiple()` modifier flow through unchanged. Persisted paths fall back to the action's resolved storage disk (image-gen reuses `->disk()`).
 
+An upload field in the modal accepts uploads only; a preset path needs `preventFilePathTampering(allowFilePathUsing: …)`. A field bound with `attachmentField()` can hold a path the browser sent: add `->preventFilePathTampering()` to it. See [Paths in upload fields](security.md#paths-in-upload-fields).
+
 Provider behaviour for attachments is delegated entirely to `laravel/ai` — providers that don't accept the file type silently drop it.
 
-**Spatie media-library**: when `filament/spatie-laravel-media-library-plugin` is installed, `SpatieMediaLibraryFileUpload` fields are auto-detected — `->attachmentField('reference_image')` resolves both fresh uploads and existing media records (looked up by UUID through the package's own `Media` model) without any extra wiring.
+**Spatie media-library**: when `filament/spatie-laravel-media-library-plugin` is installed, `SpatieMediaLibraryFileUpload` fields are auto-detected — `->attachmentField('reference_image')` resolves both fresh uploads and existing media records (looked up by UUID through the package's own `Media` model) without any extra wiring. A path in its state is ignored.
 
 ## Preview
 

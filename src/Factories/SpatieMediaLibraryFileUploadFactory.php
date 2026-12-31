@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Factories;
 
+use Illuminate\Support\Str;
 use Laravel\Ai\Files\File;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
@@ -19,50 +20,23 @@ class SpatieMediaLibraryFileUploadFactory extends FileUploadFactory
     /**
      * {@inheritDoc}
      *
-     * Handles Spatie's post-mount state shape on top of the parent's
-     * `[uuid => TemporaryUploadedFile]` (fresh upload) and `string`/`string[]`
-     * (persisted path) cases. The Spatie shape is `[mediaUuid => mediaUuid]`
-     * — both key and value are the Spatie Media model's UUID, set by
-     * `SpatieMediaLibraryFileUpload::loadStateFromRelationshipsUsing`.
+     * Spatie's state holds fresh uploads (`[key => TemporaryUploadedFile]`) and
+     * the record's media (`[mediaUuid => mediaUuid]`, set by
+     * `SpatieMediaLibraryFileUpload::loadStateFromRelationshipsUsing`), never a
+     * path. A string is therefore only looked up as a media UUID: the state
+     * comes from the browser, and Filament's path protection is off for this
+     * component, so a path in it can only be made up.
      *
      * @return array<int, File>
      */
     public static function toAttachments(mixed $value, ?string $disk): array
     {
-        if (blank($value)) {
-            return [];
-        }
+        [$strings, $uploads] = collect(is_array($value) ? $value : [$value])->partition(fn (mixed $entry): bool => is_string($entry));
 
-        if (is_array($value) && self::looksLikeMediaUuidMap($value)) {
-            return self::resolveFromMediaUuids(array_values($value));
-        }
-
-        return parent::toAttachments($value, $disk);
-    }
-
-    /**
-     * Discriminate Spatie's `[uuid => uuid]` from plain FileUpload state.
-     *
-     * The signature is unambiguous: every entry's key equals its (string) value.
-     * Filament's `mapWithKeys(fn (Media $media) => [$uuid => $uuid])` guarantees
-     * this; plain FileUpload's array shapes (TempFile values, indexed paths)
-     * never look like this.
-     *
-     * @param  array<mixed, mixed>  $value
-     */
-    private static function looksLikeMediaUuidMap(array $value): bool
-    {
-        if (empty($value)) {
-            return false;
-        }
-
-        foreach ($value as $key => $entry) {
-            if (! is_string($key) || ! is_string($entry) || $key !== $entry || blank($entry)) {
-                return false;
-            }
-        }
-
-        return true;
+        return [
+            ...self::resolveFromMediaUuids($strings->filter(fn (string $entry): bool => Str::isUuid($entry))->values()->all()),
+            ...parent::toAttachments($uploads->all(), $disk),
+        ];
     }
 
     /**
@@ -71,7 +45,7 @@ class SpatieMediaLibraryFileUploadFactory extends FileUploadFactory
      */
     private static function resolveFromMediaUuids(array $uuids): array
     {
-        if (! class_exists(Media::class)) {
+        if ($uuids === [] || ! class_exists(Media::class)) {
             return [];
         }
 

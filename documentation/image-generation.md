@@ -117,6 +117,8 @@ ImageGenerationAction::make('reskin')
     ->attachmentField('reference_image')   // FileUpload on the parent form
 ```
 
+Add `->preventFilePathTampering()` to the form's upload field, or a changed request can send any file on the disk ([Security](security.md#paths-in-upload-fields)).
+
 Closure form (e.g. for a brand logo from a record relationship):
 
 ```php

@@ -22,6 +22,14 @@ There is no new migration.
    [AiGenerateAction › User Input](documentation/ai-generate-action.md#user-input).
 7. **A single `FileUpload` with `->storeFiles(false)`** bound with `attachmentFromUserInput()` is now
    sent to the AI. Before, it was silently dropped.
+8. **A preset path in an action's upload field** (`->fillForm()`, `->default()`, `$set()`) now fails
+   validation, as a changed request could put any path there. Allow it on the field with
+   `->preventFilePathTampering(allowFilePathUsing: fn (string $file): bool => …)`. An upload field in
+   a modal gets this protection from Solaris, also with `preventFilePathTampering(false)`.
+9. **Fields bound with `attachmentField()`:** add `->preventFilePathTampering()` to them. Solaris now
+   respects it, but does not turn it on. See
+   [Security › Paths in upload fields](documentation/security.md#paths-in-upload-fields).
+10. **`SpatieMediaLibraryFileUploadFactory`** no longer reads a string as a path, only as a media UUID.
 
 Approve or discard open reviews with files before you upgrade. Their files are not moved to the review
 disk: a comment on one still stores an unencrypted copy in laravel/ai's conversation table, and on MySQL

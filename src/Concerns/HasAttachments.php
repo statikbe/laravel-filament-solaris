@@ -3,10 +3,13 @@
 namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
+use Filament\Forms\Components\BaseFileUpload;
+use Filament\Schemas\Components\Component;
 use Illuminate\Http\UploadedFile;
 use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Factories\FileUploadFactory;
 use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
+use Statikbe\FilamentSolaris\Support\UploadPathGuard;
 
 trait HasAttachments
 {
@@ -25,6 +28,10 @@ trait HasAttachments
      * Accepts a literal field name, an array of field names, or a Closure
      * resolving to either at execution time. Replaces any previously set
      * value — pass an array to bind multiple fields in one call.
+     *
+     * The field can hold the path of a stored file, and that path comes from
+     * the browser. Add Filament's `preventFilePathTampering()` to the field, or
+     * a changed request can send any file on the disk.
      */
     public function attachmentField(string|array|Closure $fields): static
     {
@@ -40,6 +47,9 @@ trait HasAttachments
      *
      * Accepts a literal key, an array of keys, or a Closure resolving to
      * either at execution time. Replaces any previously set value.
+     *
+     * An upload field in the modal only accepts uploads; a preset path needs
+     * `preventFilePathTampering(allowFilePathUsing: ...)`.
      */
     public function attachmentFromUserInput(string|array|Closure $keys): static
     {
@@ -117,7 +127,11 @@ trait HasAttachments
             // Each factory decides how to read its field — FileUploadFactory
             // reads raw $livewire->data so the `[uuid => TempFile]` shape
             // survives; everything else goes through the schema-based Get.
-            $value = $factoryClass::readState($livewire, $field, $schemaComponent);
+            // The form is not validated here, so apply its own path protection.
+            $value = UploadPathGuard::withoutUnauthorizedPaths(
+                $factoryClass::readState($livewire, $field, $schemaComponent),
+                $this->uploadFieldsHolding($field, $schemaComponent),
+            );
             $attachments = array_merge(
                 $attachments,
                 $factoryClass::toAttachments($value, $disk),
@@ -178,8 +192,30 @@ trait HasAttachments
     {
         return array_merge(
             $this->resolveAttachments($userInput),
-            FileUploadFactory::toAttachments($turnAttachments, $this->resolveAttachmentDisk()),
+            // Any request can fill this property: only uploads count, never a path.
+            FileUploadFactory::toAttachments(
+                array_filter($turnAttachments, fn (mixed $file): bool => $file instanceof UploadedFile),
+                $this->resolveAttachmentDisk(),
+            ),
         );
+    }
+
+    /**
+     * The upload fields whose state an attachment field name reads. Hidden ones
+     * too: a request can also change the state that hides a field.
+     *
+     * @return array<BaseFileUpload>
+     */
+    private function uploadFieldsHolding(string $field, ?Component $schemaComponent): array
+    {
+        $statePaths = array_filter(["data.{$field}", $schemaComponent?->resolveRelativeStatePath($field)]);
+
+        return collect($this->getLivewire()->getCachedSchemas())
+            ->filter()
+            ->flatMap(fn ($schema): array => array_values($schema->getFlatComponents(withHidden: true)))
+            ->filter(fn ($component): bool => $component instanceof BaseFileUpload
+                && in_array($component->getStatePath(), $statePaths, true))
+            ->all();
     }
 
     /**

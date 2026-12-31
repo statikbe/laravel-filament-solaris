@@ -1012,8 +1012,8 @@ AiGenerateAction::make('enrich-from-spreadsheet')
     ->updateRecords();
 ```
 
-- `->attachmentField('upload')` — bind a parent-form `FileUpload` field.
-- `->attachmentFromUserInput('csv')` — bind a key from the UserInput modal.
+- `->attachmentField('upload')` — bind a parent-form `FileUpload` field. Add `->preventFilePathTampering()` to the field, or a changed request can send any file on the disk ([Security](security.md#paths-in-upload-fields)).
+- `->attachmentFromUserInput('csv')` — bind a key from the UserInput modal. An upload field there accepts uploads only; a preset path needs `preventFilePathTampering(allowFilePathUsing: …)`.
 - `->attachments(fn () => Image::fromUrl(...))` — supply files programmatically.
 
 Resolution is **job-level**: the same `Files\File[]` flows to every per-batch AI call in the records loop. Disk resolution uses `config('filesystems.default')`.

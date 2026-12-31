@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Actions;
 
 use Closure;
 use Filament\Actions\Action;
+use Filament\Schemas\Schema;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Statikbe\FilamentSolaris\Concerns\HasAttachments;
@@ -15,6 +16,7 @@ use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\AiCaller;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
+use Statikbe\FilamentSolaris\Support\UploadPathGuard;
 
 /**
  * Abstract base for every Solaris action.
@@ -62,6 +64,16 @@ abstract class SolarisAction extends Action
         parent::setUp();
 
         $this->hidden(static fn (): bool => ! static::isAllowedInCurrentPanel());
+    }
+
+    /**
+     * The modal's schema, with upload fields that refuse a path the user could
+     * not have chosen: Solaris would send that file to the AI and show it in
+     * the review ({@see UploadPathGuard}).
+     */
+    public function getSchema(Schema $schema): ?Schema
+    {
+        return UploadPathGuard::protect(parent::getSchema($schema));
     }
 
     /**

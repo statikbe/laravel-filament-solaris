@@ -36,12 +36,24 @@ it('falls through to plain FileUploadFactory for fresh uploads', function () {
         ->and($result[0])->toBeInstanceOf(Base64Image::class);
 });
 
-it('falls through to plain FileUploadFactory for indexed path arrays', function () {
-    $result = SpatieMediaLibraryFileUploadFactory::toAttachments(['uploads/a.png', 'uploads/b.pdf'], 'public');
+it('never reads a path: the state only holds uploads and media UUIDs', function () {
+    expect(SpatieMediaLibraryFileUploadFactory::toAttachments(['uploads/a.png', 'x' => 'uploads/b.pdf'], 'public'))->toBe([])
+        ->and(SpatieMediaLibraryFileUploadFactory::toAttachments('uploads/a.png', 'public'))->toBe([]);
+});
+
+it('resolves media next to a fresh upload', function () {
+    $media = SpatieTestModel::create()
+        ->addMedia(UploadedFile::fake()->image('product.png'))
+        ->toMediaCollection('default', 'public');
+
+    $result = SpatieMediaLibraryFileUploadFactory::toAttachments([
+        $media->uuid => $media->uuid,
+        'new' => createTempUploadedFile('photo.png', 'image/png', 'fake-png'),
+    ], null);
 
     expect($result)->toHaveCount(2)
         ->and($result[0])->toBeInstanceOf(StoredImage::class)
-        ->and($result[1])->toBeInstanceOf(StoredDocument::class);
+        ->and($result[1])->toBeInstanceOf(Base64Image::class);
 });
 
 it('resolves Spatie [uuid => uuid] state into StoredImage attachments', function () {
