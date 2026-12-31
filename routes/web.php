@@ -11,8 +11,9 @@ Route::middleware(['signed', SubstituteBindings::class])
     ->get('filament-solaris/batch-failures/{run}', BatchFailureDownloadController::class)
     ->name(BatchFailureReport::ROUTE);
 
-// `web` for the session: the controller asks who is signed in.
-Route::middleware(['web', 'signed', SubstituteBindings::class])
+// `signed` first, so a request without a valid signature touches nothing;
+// `web` for the session, as the controller asks who is signed in.
+Route::middleware(['signed', 'web', SubstituteBindings::class])
     ->get('filament-solaris/review-files/{run}/{index}', ReviewFileController::class)
     ->whereNumber('index')
     ->name(ReviewFile::ROUTE);

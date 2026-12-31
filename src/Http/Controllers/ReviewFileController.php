@@ -2,6 +2,8 @@
 
 namespace Statikbe\FilamentSolaris\Http\Controllers;
 
+use Filament\Facades\Filament;
+use Filament\Models\Contracts\HasTenants;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -10,15 +12,17 @@ use InvalidArgumentException;
 use Laravel\Ai\Contracts\Files\HasContent;
 use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\ReviewFile;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /**
- * Serves a file of a run in review to someone who may review it (spec 69). The
- * `signed` middleware checks the link; this checks the user behind it, so a
- * copied link is useless to anyone else. Everything refused here is a 404.
+ * Serves a file of a run in review to the user the link was made for (spec 69).
+ * The `signed` middleware checks the link; this checks that user, with the same
+ * policy as the review itself. Everything refused here is a 404.
  *
  * The files come from users and are served from the app's own domain: only types
  * a browser can show without running scripts are sent inline.
@@ -30,10 +34,7 @@ class ReviewFileController
 
     public function __invoke(Request $request, SolarisBatchRun $run, int $index): Response
     {
-        $user = $this->user($request);
-
-        // canReview() lets anyone act on a run without a user, so ask for one first.
-        abort_if($user === null || $run->status !== BatchRunStatus::Staged || ! $run->canReview($user), 404);
+        abort_unless($run->status === BatchRunStatus::Staged && $this->mayReview($request, $run), 404);
 
         $file = AiGenerator::stagedFiles($run)[$index] ?? null;
         abort_if($file === null, 404);
@@ -44,24 +45,110 @@ class ReviewFileController
 
         $inline = $kind !== ReviewFile::DOWNLOAD && ! $request->boolean('download');
 
-        return new Response($contents, 200, [
+        $headers = [
             'Content-Type' => $type,
             'Content-Disposition' => $this->disposition($inline, $file, $index),
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-store',
             // The browser's PDF viewer doesn't work in a sandbox.
             ...($kind === ReviewFile::PDF ? [] : ['Content-Security-Policy' => self::CONTENT_SECURITY_POLICY]),
-        ]);
+        ];
+
+        return $kind === ReviewFile::AUDIO
+            ? $this->audio($request, $contents, $headers)
+            : new Response($contents, 200, $headers);
     }
 
-    /** The user signed in on the guard the link was made for; null when it no longer exists. */
-    private function user(Request $request): ?Authenticatable
+    /**
+     * Whether the link was made for the user signed in on its guard, and the
+     * review would let them in ({@see SolarisBatchRun::ensureReviewer()}). This
+     * route belongs to no panel, so it first sets what a panel sets for that
+     * check: the default guard and, for a run staged in one, the tenant.
+     */
+    private function mayReview(Request $request, SolarisBatchRun $run): bool
     {
+        $guard = (string) $request->query('guard');
+
         try {
-            return auth()->guard((string) $request->query('guard'))->user();
-        } catch (InvalidArgumentException) {
-            return null;
+            $user = auth()->guard($guard)->user();
+
+            if ($user === null || (string) $user->getAuthIdentifier() !== $request->query('viewer')) {
+                return false;
+            }
+
+            auth()->shouldUse($guard);
+
+            if (! $this->enterTenant($run, $user)) {
+                return false;
+            }
+
+            $run->ensureReviewer($user);
+
+            return true;
+        } catch (StagedRunException|InvalidArgumentException) {
+            // Not a reviewer; or a guard, tenant or configurator that is gone or was tampered with.
+            return false;
         }
+    }
+
+    /**
+     * Make the run's own tenant the current one. False when it no longer exists
+     * or the user may not access it. A run without a tenant needs none.
+     *
+     * @throws InvalidArgumentException when the tenant cannot be trusted
+     */
+    private function enterTenant(SolarisBatchRun $run, Authenticatable $user): bool
+    {
+        $stagedIn = AiGenerator::stagedReviewTenant($run);
+
+        if ($stagedIn === null) {
+            return true;
+        }
+
+        $tenant = StagedRunTenant::resolve($stagedIn);
+
+        if ($tenant === null || ($user instanceof HasTenants && ! $user->canAccessTenant($tenant))) {
+            return false;
+        }
+
+        Filament::setTenant($tenant, isQuiet: true);
+
+        return true;
+    }
+
+    /**
+     * Audio, in parts when the player asks for one: Safari plays nothing without.
+     * Answers a single byte range; any other `Range` header is ignored, as is one
+     * with `If-Range`, since we send no version to compare it with.
+     *
+     * @param  array<string, string>  $headers
+     */
+    private function audio(Request $request, string $contents, array $headers): Response
+    {
+        $size = strlen($contents);
+        $status = 200;
+
+        if (! $request->headers->has('If-Range')
+            && preg_match('/^bytes=(?:(\d+)-(\d*)|-(\d+))$/iD', (string) $request->header('Range'), $range, PREG_UNMATCHED_AS_NULL) === 1) {
+            [, $from, $to, $last] = $range;
+
+            // `-n` asks for the last n bytes. Too large a number becomes PHP_INT_MAX.
+            $start = $from === null ? max(0, $size - (int) $last) : (int) $from;
+            $end = in_array($to, [null, ''], true) ? PHP_INT_MAX : (int) $to;
+
+            if ($start <= $end) {
+                $end = min($end, $size - 1);
+                $status = $start < $size ? 206 : 416;
+                $headers['Content-Range'] = $status === 206 ? "bytes {$start}-{$end}/{$size}" : "bytes */{$size}";
+                $contents = $status === 206 ? substr($contents, $start, $end - $start + 1) : '';
+            }
+        }
+
+        return new Response($contents, $status, [
+            ...$headers,
+            'Accept-Ranges' => 'bytes',
+            'Content-Length' => (string) strlen($contents),
+        ]);
     }
 
     /** The header takes no slashes in a name, and only plain ASCII without `%` in the fallback. */

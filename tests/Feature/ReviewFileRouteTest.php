@@ -1,7 +1,9 @@
 <?php
 
+use Filament\Facades\Filament;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
@@ -16,7 +18,10 @@ use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\AllowListStagedRunConfigurator;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ReviewTeam;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SignedInStagedRunConfigurator;
+use Statikbe\FilamentSolaris\Tests\Fixtures\TenantUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingStagedRunConfigurator;
 
 /*
@@ -46,6 +51,17 @@ beforeEach(function () {
         (include $file)->up();
     }
 
+    Schema::dropIfExists('review_teams');
+    Schema::create('review_teams', function ($table) {
+        $table->id();
+        $table->string('name');
+    });
+    TenantUser::$tenants = [];
+
+    // As on the route: no current panel.
+    Filament::setCurrentPanel(null);
+    Filament::setTenant(null, isQuiet: true);
+
     config()->set('auth.providers.users.model', NotifiableUser::class);
     config()->set('auth.guards.other', ['driver' => 'session', 'provider' => 'users']);
 
@@ -55,6 +71,8 @@ beforeEach(function () {
 
 afterEach(function () {
     AiGeneratorFake::reset();
+    Filament::setTenant(null, isQuiet: true);
+    Schema::dropIfExists('review_teams');
     Schema::dropIfExists('users');
     Schema::dropIfExists('seed_categories');
     foreach (solarisMigrationFiles() as $file) {
@@ -127,6 +145,31 @@ function reviewFileRunHolding(array $files): SolarisBatchRun
     $properties = [...get_object_vars($config), 'attachments' => array_map(fn (File $file): array => $file->toArray(), $files)];
     $meta['review']['config'] = Crypt::encrypt(new ($config::class)(...$properties));
     $run->update(['meta' => $meta]);
+
+    return $run;
+}
+
+/** The link the review makes for `$viewer` (default: the owner); who is signed in afterwards doesn't change. */
+function reviewFileUrl(SolarisBatchRun $run, int $index, string $guard, bool $download = false, ?NotifiableUser $viewer = null): string
+{
+    $session = auth()->guard($guard);
+    $before = $session->user();
+    $session->setUser($viewer ?? reviewFileUser());
+
+    try {
+        return ReviewFile::url($run, $index, $guard, $download);
+    } finally {
+        $before === null ? $session->forgetUser() : $session->setUser($before);
+    }
+}
+
+/** A run staged in a new team, by a configurator that allows its owner; the tenant is not current afterwards. */
+function reviewFileTenantRun(): SolarisBatchRun
+{
+    AllowListStagedRunConfigurator::$allowed = [(string) reviewFileUser()->id];
+    Filament::setTenant(ReviewTeam::create(['name' => 'A']), isQuiet: true);
+    $run = reviewFileRun(configurator: AllowListStagedRunConfigurator::class);
+    Filament::setTenant(null, isQuiet: true);
 
     return $run;
 }
@@ -232,7 +275,7 @@ it('describes nothing for a run whose config cannot be read', function () {
 it('serves the file to a reviewer', function () {
     $run = reviewFileRun();
 
-    $response = $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))
+    $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))
         ->assertOk()
         ->assertHeader('Content-Type', 'image/jpeg')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
@@ -246,7 +289,7 @@ it('serves the file to a reviewer', function () {
 it('serves a PDF without a sandbox, which its viewer does not work in', function () {
     $run = reviewFileRun([reviewFileUpload('application/pdf', 'a.pdf', "%PDF-1.4\n%%EOF")]);
 
-    $response = $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))
+    $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))
         ->assertOk()
         ->assertHeader('Content-Type', 'application/pdf')
         ->assertHeader('X-Content-Type-Options', 'nosniff')
@@ -258,7 +301,7 @@ it('serves a PDF without a sandbox, which its viewer does not work in', function
 it('sends files that could run scripts as a download', function (string $mime, string $name, string $contents) {
     $run = reviewFileRun([reviewFileUpload($mime, $name, $contents)]);
 
-    $response = $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))
+    $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))
         ->assertOk()
         ->assertHeader('Content-Type', 'application/octet-stream');
 
@@ -272,22 +315,23 @@ it('sends files that could run scripts as a download', function (string $mime, s
 it('downloads every kind it serves', function (string $mime) {
     $run = reviewFileRunHolding([reviewFileUpload($mime, contents: 'contents')]);
 
-    $response = $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web', download: true))->assertOk();
+    $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web', download: true))->assertOk();
 
     expect($response->headers->get('Content-Disposition'))->toStartWith('attachment;')
         ->and($response->getContent())->toBe('contents');
 })->with(['image/jpeg', 'application/pdf', 'audio/mpeg', 'text/html']);
 
-it('serves a file with a difficult name', function (string $name, string $fallback, string $encoded) {
+it('serves a file with a difficult name', function (string $name, string $fallback, ?string $encoded) {
     $run = reviewFileRun([reviewFileUpload(name: $name)]);
 
-    $response = $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))->assertOk();
+    $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertOk();
 
-    expect($response->headers->get('Content-Disposition'))->toBe("inline; filename={$fallback}; filename*=utf-8''{$encoded}");
+    expect($response->headers->get('Content-Disposition'))->toBe("inline; filename={$fallback}".($encoded === null ? '' : "; filename*=utf-8''{$encoded}"));
 })->with([
     ["é \"x\"\n.jpg", '"e \"x\".jpg"', '%C3%A9%20%22x%22.jpg'],
     ['50%/a\\b.jpg', '50--a-b.jpg', '50%25-a-b.jpg'],
     ['½', 'file', '%C2%BD'],
+    'text direction' => ["a\u{202E}gpj\u{2066}.exe\u{2069}", 'agpj.exe', null],
 ]);
 
 it('serves a run staged on 0.5, with the contents in its config', function () {
@@ -295,15 +339,58 @@ it('serves a run staged on 0.5, with the contents in its config', function () {
 
     expect($run->meta)->not->toHaveKey(ReviewFiles::META);
 
-    $response = $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))->assertOk();
+    $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertOk();
 
     expect($response->getContent())->toBe(REVIEW_FILE_JPEG);
+});
+
+it('serves audio in the ranges a player asks for', function (string $range, int $status, ?string $contentRange, string $contents) {
+    $run = reviewFileRunHolding([reviewFileUpload('audio/mpeg', 'a.mp3', '0123456789')]);
+
+    $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'), ['Range' => $range])
+        ->assertStatus($status)
+        ->assertHeader('Accept-Ranges', 'bytes')
+        ->assertHeader('Content-Length', (string) strlen($contents));
+
+    expect($response->getContent())->toBe($contents)
+        ->and($response->headers->get('Content-Range'))->toBe($contentRange);
+})->with([
+    ['bytes=0-1', 206, 'bytes 0-1/10', '01'],
+    ['bytes=4-', 206, 'bytes 4-9/10', '456789'],
+    ['bytes=-3', 206, 'bytes 7-9/10', '789'],
+    'last byte only' => ['bytes=9-9', 206, 'bytes 9-9/10', '9'],
+    'end past the file' => ['bytes=8-99', 206, 'bytes 8-9/10', '89'],
+    'suffix longer than the file' => ['bytes=-99', 206, 'bytes 0-9/10', '0123456789'],
+    'start past the file' => ['bytes=10-', 416, 'bytes */10', ''],
+    'number too large for PHP' => ['bytes=99999999999999999999-', 416, 'bytes */10', ''],
+    'empty suffix' => ['bytes=-0', 416, 'bytes */10', ''],
+    'none' => ['', 200, null, '0123456789'],
+    'no numbers' => ['bytes=-', 200, null, '0123456789'],
+    'backwards' => ['bytes=5-2', 200, null, '0123456789'],
+    'several' => ['bytes=0-1,4-5', 200, null, '0123456789'],
+    'other unit' => ['items=0-1', 200, null, '0123456789'],
+]);
+
+it('sends the whole file when a range depends on a version, which it does not give', function () {
+    $run = reviewFileRunHolding([reviewFileUpload('audio/mpeg', 'a.mp3', '0123456789')]);
+
+    $this->actingAs(reviewFileUser())
+        ->get(reviewFileUrl($run, 0, 'web'), ['Range' => 'bytes=0-1', 'If-Range' => '"abc"'])
+        ->assertOk()
+        ->assertContent('0123456789');
+});
+
+it('sends other files whole', function () {
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl(reviewFileRun(), 0, 'web'), ['Range' => 'bytes=0-1'])
+        ->assertOk()
+        ->assertHeaderMissing('Accept-Ranges')
+        ->assertContent(REVIEW_FILE_JPEG);
 });
 
 // ── Refusing ─────────────────────────────────────────────────
 
 it('is not found for anyone but a reviewer', function (Closure $signIn) {
-    $url = ReviewFile::url(reviewFileRun(), 0, 'web');
+    $url = reviewFileUrl(reviewFileRun(), 0, 'web');
     $signIn();
 
     $this->get($url)->assertNotFound();
@@ -314,7 +401,10 @@ it('is not found for anyone but a reviewer', function (Closure $signIn) {
 ]);
 
 it('is not found with a guard that does not exist', function () {
-    $url = ReviewFile::url(reviewFileRun(), 0, 'gone');
+    config()->set('auth.guards.gone', ['driver' => 'session', 'provider' => 'users']);
+    $url = reviewFileUrl(reviewFileRun(), 0, 'gone');
+    config()->set('auth.guards.gone', null);
+    auth()->forgetGuards();
 
     $this->actingAs(reviewFileUser())->get($url)->assertNotFound();
 });
@@ -323,18 +413,25 @@ it('keeps a run without a user from signed-out visitors', function () {
     $run = reviewFileRun();
     $run->update(['user_id' => null]);
 
-    $this->get(ReviewFile::url($run, 0, 'web'))->assertNotFound();
+    $this->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
+});
+
+it('keeps a run without a user or configurator from signed-in users, as the review does', function () {
+    $run = reviewFileRun();
+    $run->update(['user_id' => null]);
+
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
 });
 
 it('is not found once the run is no longer in review', function (BatchRunStatus $status) {
     $run = reviewFileRun();
     $run->update(['status' => $status]);
 
-    $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))->assertNotFound();
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
 })->with(array_filter(BatchRunStatus::cases(), fn (BatchRunStatus $status): bool => $status !== BatchRunStatus::Staged));
 
 it('is not found for an index the run does not have', function (int $index) {
-    $url = ReviewFile::url(reviewFileRun(), $index, 'web');
+    $url = reviewFileUrl(reviewFileRun(), $index, 'web');
 
     $this->actingAs(reviewFileUser())->get($url)->assertNotFound();
 })->with([1, -1]);
@@ -342,8 +439,8 @@ it('is not found for an index the run does not have', function (int $index) {
 it('is not found for a file it cannot serve', function (array $data) {
     $run = reviewFileRunHolding([reviewFileOf($data)]);
 
-    $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))->assertNotFound();
-    $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web', download: true))->assertNotFound();
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web', download: true))->assertNotFound();
 })->with([
     'link' => [['type' => 'remote-image', 'url' => 'https://x.test/a.jpg']],
     'name' => [['type' => 'provider-image', 'id' => 'file_1']],
@@ -351,34 +448,99 @@ it('is not found for a file it cannot serve', function (array $data) {
 ]);
 
 it('refuses a changed link', function (Closure $change) {
-    $url = $change(ReviewFile::url(reviewFileRun(), 0, 'web'));
+    $url = $change(reviewFileUrl(reviewFileRun(), 0, 'web'));
 
     $this->actingAs(reviewFileUser())->actingAs(reviewFileUser(), 'other')->get($url)->assertForbidden();
 })->with([
     'signature' => [fn (string $url): string => preg_replace('/signature=\w{4}/', 'signature=0000', $url)],
     'guard' => [fn (string $url): string => str_replace('guard=web', 'guard=other', $url)],
     'index' => [fn (string $url): string => str_replace('/0?', '/1?', $url)],
+    'viewer' => [fn (string $url): string => preg_replace('/viewer=\d+/', 'viewer=999', $url)],
     'download added' => [fn (string $url): string => $url.'&download=1'],
 ]);
 
 it('refuses an expired link', function () {
-    $url = ReviewFile::url(reviewFileRun(), 0, 'web');
+    $url = reviewFileUrl(reviewFileRun(), 0, 'web');
 
     $this->travel(61)->minutes();
 
     $this->actingAs(reviewFileUser())->get($url)->assertForbidden();
 });
 
-it('serves a colleague the configurator allows', function () {
+it('serves a colleague the configurator allows, with a link of their own', function () {
     $colleague = reviewFileUser('colleague');
-    $url = ReviewFile::url(reviewFileRun(configurator: AllowListStagedRunConfigurator::class), 0, 'web');
+    $run = reviewFileRun(configurator: AllowListStagedRunConfigurator::class);
+    $own = reviewFileUrl($run, 0, 'web', viewer: $colleague);
 
-    $this->actingAs($colleague)->get($url)->assertNotFound();
+    $this->actingAs($colleague)->get($own)->assertNotFound();
 
-    AllowListStagedRunConfigurator::$allowed = [(string) $colleague->id];
+    AllowListStagedRunConfigurator::$allowed = [(string) reviewFileUser()->id, (string) $colleague->id];
 
-    $this->actingAs($colleague)->get($url)->assertOk();
+    $this->actingAs($colleague)->get($own)->assertOk();
+    $this->actingAs($colleague)->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
 });
+
+it('makes no link when nobody is signed in', function () {
+    $run = reviewFileRun();
+
+    expect(fn () => ReviewFile::url($run, 0, 'web'))->toThrow(LogicException::class);
+});
+
+it('makes the signed guard the default for the access check', function () {
+    $url = reviewFileUrl(reviewFileRun(configurator: SignedInStagedRunConfigurator::class), 0, 'other');
+
+    // Not actingAs(), which makes the guard the default itself.
+    auth()->guard('other')->setUser(reviewFileUser());
+    expect(auth()->getDefaultDriver())->toBe('web');
+
+    $this->get($url)->assertOk();
+});
+
+it('serves a file of a tenant run', function () {
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl(reviewFileTenantRun(), 0, 'web'))->assertOk();
+});
+
+it('is not found when the tenant hint was tampered with', function () {
+    $run = reviewFileTenantRun();
+    $meta = $run->meta;
+    $meta['review']['tenant']['key'] = (string) ReviewTeam::create(['name' => 'B'])->id;
+    $run->update(['meta' => $meta]);
+
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
+});
+
+it('is not found when the tenant no longer exists', function () {
+    $run = reviewFileTenantRun();
+    ReviewTeam::query()->delete();
+
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
+});
+
+it('asks a user with tenants whether they may access the run\'s', function () {
+    $run = reviewFileTenantRun();
+    $user = TenantUser::query()->findOrFail(reviewFileUser()->id);
+    $url = reviewFileUrl($run, 0, 'web');
+
+    $this->actingAs($user)->get($url)->assertNotFound();
+
+    TenantUser::$tenants = [ReviewTeam::sole()->id];
+
+    $this->actingAs($user)->get($url)->assertOk();
+});
+
+it('checks the signature before anything else', function (Closure $id) {
+    $id = $id();
+    $this->actingAs(reviewFileUser());
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+
+    $this->get("/filament-solaris/review-files/{$id}/0?guard=web")->assertForbidden();
+
+    expect(DB::getQueryLog())->toBe([]);
+})->with([
+    'known run' => [fn (): string => reviewFileRun()->id],
+    'unknown run' => [fn (): string => '00000000-0000-0000-0000-000000000000'],
+]);
 
 it('is not found when the configurator was tampered with', function () {
     $run = reviewFileRun(configurator: AllowListStagedRunConfigurator::class);
@@ -387,7 +549,7 @@ it('is not found when the configurator was tampered with', function () {
     $meta['review']['configurator'] = ThrowingStagedRunConfigurator::class;
     $run->update(['meta' => $meta]);
 
-    $this->actingAs(reviewFileUser())->get(ReviewFile::url($run, 0, 'web'))->assertNotFound();
+    $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertNotFound();
 });
 
 it('keeps the same link within a half hour', function () {
@@ -395,7 +557,7 @@ it('keeps the same link within a half hour', function () {
     $at = function (string $time) use ($run): string {
         $this->travelTo("2027-01-05 {$time}:00");
 
-        return ReviewFile::url($run, 0, 'web');
+        return reviewFileUrl($run, 0, 'web');
     };
 
     $first = $at('10:01');

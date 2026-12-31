@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Laravel\Ai\Files\File;
 use League\Flysystem\UnableToRetrieveMetadata;
+use LogicException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Http\Controllers\ReviewFileController;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
@@ -97,26 +98,31 @@ final readonly class ReviewFile
 
     /**
      * The file's name as text that can be shown: names come from uploads, so
-     * control characters and broken UTF-8 (which JSON refuses) are taken out.
+     * control characters, broken UTF-8 (which JSON refuses) and characters that
+     * turn the text direction around (which can disguise an extension) are taken out.
      */
     public static function nameOf(File $file, int $index): string
     {
-        $name = trim((string) preg_replace('/\p{Cc}+/u', '', mb_scrub((string) $file->name(), 'UTF-8')));
+        $name = trim((string) preg_replace('/[\p{Cc}\x{202A}-\x{202E}\x{2066}-\x{2069}]+/u', '', mb_scrub((string) $file->name(), 'UTF-8')));
 
         return $name === '' ? 'file-'.($index + 1) : $name;
     }
 
     /**
-     * A signed link to one of the run's files, for a user signed in on `$guard`.
-     * Only make it for someone who may review the run; the controller checks
-     * that again.
+     * A signed link to one of the run's files, for the user signed in on `$guard`
+     * and nobody else. The controller checks that this user may review the run.
      *
      * Valid from the start of the current half hour for an hour, so at least 30
      * minutes. That keeps the link the same within the half hour, and the browser
      * doesn't load the file again each time the review renders.
+     *
+     * @throws LogicException when nobody is signed in on `$guard`
      */
     public static function url(SolarisBatchRun $run, int $index, string $guard, bool $download = false): string
     {
+        $viewer = auth()->guard($guard)->user()
+            ?? throw new LogicException("Links to review files are made for the user who reviews the run, but nobody is signed in on guard [{$guard}].");
+
         $halfHour = 30 * 60;
         $start = intdiv(now()->getTimestamp(), $halfHour) * $halfHour;
 
@@ -124,6 +130,7 @@ final readonly class ReviewFile
             'run' => $run->id,
             'index' => $index,
             'guard' => $guard,
+            'viewer' => (string) $viewer->getAuthIdentifier(),
             ...($download ? ['download' => 1] : []),
         ]);
     }
