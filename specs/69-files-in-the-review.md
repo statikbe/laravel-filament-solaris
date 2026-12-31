@@ -37,7 +37,7 @@ Checked on 0.5.2:
   dropped: a queued approve rebuilds the generator from it, and `canReview()` reads it on a closed run.
 - A comment sent from the review page sends the file again. laravel/ai stores it with the message:
   the full contents, unencrypted, once per call. Its column is a `TEXT`, 64 KB on MySQL, so a normal
-  photo should fail there (not tested).
+  photo fails there: error 1406, "Data too long", confirmed with 132 KB in the column.
 - A comment sent from the overlay does not send the file, so the AI corrects without seeing it.
 - laravel/ai stores a file on a disk as its path and reads it when needed.
 
@@ -155,7 +155,10 @@ Dutch and French; icons through `SolarisIcon`.
   the run is still `Staged`, and the review's own check (`ensureReviewer()`: `canReview()` and the
   tenant). The route belongs to no panel, so it sets the default guard and the run's tenant first,
   after `canAccessTenant()`. A copied link is useless to anyone else.
-- A request from Livewire's `wire:navigate` gets a 404, as it would show the file as a page.
+- A request from Livewire's `wire:navigate` gets a 404, as it would show the file as a page. The
+  review's links, downloads included, never go through it.
+- The row window limits the files' height and scrolls them, so the comment box and row buttons stay
+  in view.
 - `{index}` points into the encrypted config. A path never comes from the request or from plain `meta`.
 - Only the types in the table above are sent inline. The rest is sent as a download, since an SVG or
   HTML file could run scripts. Headers: `nosniff`, `Cache-Control: private, no-store`, and a sandboxing
@@ -208,3 +211,13 @@ same way, so it has the same unencrypted copies and probably the same MySQL limi
 2. **Place:** beside the table and in the row window.
 3. **The app's own files:** files from the app's disks are shown too, to anyone who may review the run.
 4. **Comments from the overlay:** the files are sent, as from the page, at the cost of extra tokens.
+
+## 10. Found while building
+
+Uploads that aren't stored (`->storeFiles(false)`, Livewire uploads) in an action's user input:
+
+| Problem | Solved by |
+|---|---|
+| The upload objects can't be serialised, which broke the stored config (since 0.5). | What is stored has an empty array for each, at any depth. Closures in the same request get the objects. |
+| A single upload (not `->multiple()`) was silently dropped as an attachment. | `FileUploadFactory` takes a lone `UploadedFile`. |
+| Form prompts printed the upload's temporary path. | The prompts leave uploads out of the user input. They reach the AI as attachments. |

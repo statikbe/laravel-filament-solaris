@@ -661,7 +661,7 @@ AiGenerateAction::make('importCompanies')
 
 ### Files in the review
 
-A run with attachments shows them in a **Files** panel. On a wide screen it sits beside the table and stays in view while you scroll; on a narrow one it is above the table, collapsed. A button shows or hides it. The row window shows the same files under **Source**, in place of the source row of a run generated from scratch, or below its values.
+A run with attachments shows them in a **Files** panel. On a wide screen it sits beside the table and stays in view while you scroll; on a narrow one it is above the table, collapsed. A button shows or hides it. The row window shows the same files under **Source**, in place of the source row of a run generated from scratch, or below its values; there they scroll in their own area, so the comment box and buttons stay in view.
 
 | File | Shown as |
 |---|---|
@@ -870,7 +870,7 @@ Closing the step closes the action. For a record action, the step lists only the
 ### Storage and pruning
 
 - A `->withPreview()` run is always tracked, whatever `->trackBatchRuns()` says: the staged rows belong to the run. Run the package migrations, including `create_solaris_staged_records_table` (see [Configuration](configuration.md#staged-rows)).
-- The run keeps the action's user-input form values (`meta.userInput`) for its later refine and approve steps, until the run is pruned.
+- The run keeps the action's user-input form values (`meta.userInput`) for its later refine and approve steps, until the run is pruned. [Uploads that aren't stored](#user-input) are kept as empty arrays.
 - The run's uploads are stored once on the [review disk](configuration.md#review-files) and deleted when the review is approved or discarded.
 - An abandoned `Staged` run (kept for later, never approved or discarded) stays, with its files, until it is pruned, and is offered for resuming until then. Prune them by last activity with `batch_tracking.database.pruning.staged_after_days` or `solaris:prune-batches --staged-days=N`; we recommend setting a window. See [Pruning old runs](#pruning-old-runs).
 
@@ -959,6 +959,8 @@ Open a Filament modal before the action runs to collect runtime values (steering
 
 1. Auto-injected into the prompt as a `## User context` JSON block (top-level and per-batch in the records loop, alongside the `## Records` and `## Instructions` blocks).
 2. Available as a `$userInput` named-arg in `->prompt()`, `->handleUsing()`, `->sourceRecords()`, `->count()`, and `->batchSize()` closures (Filament-style DI — declare the arg to receive it; omit it if you don't need it).
+
+**Uploads that aren't stored** (`FileUpload` with `->storeFiles(false)`, a Livewire upload) are left out of the `## User context` block and the prompt's user input. Send them to the AI with [`->attachmentFromUserInput()`](#attachments). Closures in the same request get the upload objects. What is stored with a run (its config, `meta.userInput`, the `BatchSummary`), and so what a worker, a refine turn and an approve get, has an empty array in place of each upload. A `->multiple()` field keeps its count; a single upload is just `[]`. Don't read the file there.
 
 ### Free-text steering for single-call generation
 

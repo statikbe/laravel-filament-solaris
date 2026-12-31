@@ -121,6 +121,8 @@ AiFormAction::make('generate')
 )
 ```
 
+An upload that isn't stored (`->storeFiles(false)`) is left out of the prompt's `$userInput`; send it to the AI with [`attachmentFromUserInput()`](#attachments).
+
 Some presets define their own default user input (e.g., `GenerationPreset` adds a "What should the AI write?" textarea, `TranslationPreset` adds a language selector). Use `withDefaultUserInput()` to enable it:
 
 ```php

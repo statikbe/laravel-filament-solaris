@@ -15,6 +15,12 @@ There is no new migration.
 4. **Comments in the overlay now send the files**, as on the review page. This costs more tokens.
 5. **Tests of staged runs:** `assertCalledWithAttachments()` now gets `Stored*` files instead of
    `Base64*` files. See [Testing](documentation/testing.md#reviewing-staged-rows).
+6. **Uploads in the user input** that aren't stored (`->storeFiles(false)`) are no longer part of
+   the prompt. Send them with `attachmentFromUserInput()`. A run keeps an empty array in place of
+   each, so a refine turn, an approve or a queue worker can't read the file. See
+   [AiGenerateAction › User Input](documentation/ai-generate-action.md#user-input).
+7. **A single `FileUpload` with `->storeFiles(false)`** bound with `attachmentFromUserInput()` is now
+   sent to the AI. Before, it was silently dropped.
 
 Reviews opened on 0.5.x keep working, and their files are cleaned from the run when they close.
 A comment on such a review still stores the file's contents in laravel/ai's conversation table.
