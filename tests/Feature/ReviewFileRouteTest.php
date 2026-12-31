@@ -2,7 +2,6 @@
 
 use Filament\Facades\Filament;
 use Illuminate\Contracts\Filesystem\Filesystem;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -80,9 +79,6 @@ afterEach(function () {
     }
 });
 
-/** A JPEG header, so a disk that looks at the contents also says image/jpeg. */
-const REVIEW_FILE_JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9";
-
 function reviewFileUser(string $name = 'owner'): NotifiableUser
 {
     return NotifiableUser::query()->firstOrCreate(['email' => "{$name}@x.test"], ['name' => $name, 'password' => 'x']);
@@ -94,7 +90,7 @@ function reviewFileOf(array $data): File
     return File::fromArray($data) ?? throw new RuntimeException('Unknown file type.');
 }
 
-function reviewFileUpload(string $mime = 'image/jpeg', string $name = 'page.jpg', string $contents = REVIEW_FILE_JPEG, string $type = 'base64-document'): File
+function reviewFileUpload(string $mime = 'image/jpeg', string $name = 'page.jpg', string $contents = JPEG_CONTENTS, string $type = 'base64-document'): File
 {
     return reviewFileOf(['type' => $type, 'base64' => base64_encode($contents), 'mime' => $mime, 'name' => $name]);
 }
@@ -140,11 +136,7 @@ function reviewFileRun(?array $files = null, ?string $configurator = null): Sola
 function reviewFileRunHolding(array $files): SolarisBatchRun
 {
     $run = reviewFileRun([]);
-    $meta = $run->meta;
-    $config = Crypt::decrypt($meta['review']['config']);
-    $properties = [...get_object_vars($config), 'attachments' => array_map(fn (File $file): array => $file->toArray(), $files)];
-    $meta['review']['config'] = Crypt::encrypt(new ($config::class)(...$properties));
-    $run->update(['meta' => $meta]);
+    putFilesInRunConfig($run, $files);
 
     return $run;
 }
@@ -209,7 +201,7 @@ it('decides how a file is shown from its type', function (string $mime, string $
 it('looks at the contents of a stored file', function (string $path, string $contents, string $kind) {
     expect(ReviewFile::kindOf(reviewFileOnDisk($path, $contents)))->toBe($kind);
 })->with([
-    ['a.jpg', REVIEW_FILE_JPEG, 'image'],
+    ['a.jpg', JPEG_CONTENTS, 'image'],
     ['a.pdf', "%PDF-1.4\n%%EOF", 'pdf'],
     'html named as an image' => ['a.jpg', '<!DOCTYPE html><html><script>alert(1)</script></html>', 'download'],
     'no recognisable type' => ['a', '', 'download'],
@@ -239,7 +231,7 @@ it('says when a file is gone or its disk fails', function (Closure $file) {
     'gone' => [fn (): File => reviewFileOnDisk('gone.jpg', null)],
     'unknown disk' => [fn (): File => reviewFileOf(['type' => 'stored-image', 'path' => 'a.jpg', 'disk' => 'no-such-disk'])],
     'throwing disk' => [function (): File {
-        $file = reviewFileOnDisk('a.jpg', REVIEW_FILE_JPEG);
+        $file = reviewFileOnDisk('a.jpg', JPEG_CONTENTS);
         breakReviewFileDisk('app-files');
 
         return $file;
@@ -280,7 +272,7 @@ it('serves the file to a reviewer', function () {
         ->assertHeader('Content-Type', 'image/jpeg')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
 
-    expect($response->getContent())->toBe(REVIEW_FILE_JPEG)
+    expect($response->getContent())->toBe(JPEG_CONTENTS)
         ->and($response->headers->get('Content-Disposition'))->toStartWith('inline;')->toContain('page.jpg')
         ->and($response->headers->get('Cache-Control'))->toContain('private')->toContain('no-store')
         ->and($response->headers->get('Content-Security-Policy'))->toContain('sandbox');
@@ -349,7 +341,7 @@ it('serves a run staged on 0.5, with the contents in its config', function () {
 
     $response = $this->actingAs(reviewFileUser())->get(reviewFileUrl($run, 0, 'web'))->assertOk();
 
-    expect($response->getContent())->toBe(REVIEW_FILE_JPEG);
+    expect($response->getContent())->toBe(JPEG_CONTENTS);
 });
 
 it('serves audio in the ranges a player asks for', function (string $range, int $status, ?string $contentRange, string $contents) {
@@ -392,7 +384,7 @@ it('sends other files whole', function () {
     $this->actingAs(reviewFileUser())->get(reviewFileUrl(reviewFileRun(), 0, 'web'), ['Range' => 'bytes=0-1'])
         ->assertOk()
         ->assertHeaderMissing('Accept-Ranges')
-        ->assertContent(REVIEW_FILE_JPEG);
+        ->assertContent(JPEG_CONTENTS);
 });
 
 // ── Refusing ─────────────────────────────────────────────────

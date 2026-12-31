@@ -139,11 +139,15 @@ class ReviewFileController
             $start = $from === null ? max(0, $size - (int) $last) : (int) $from;
             $end = in_array($to, [null, ''], true) ? PHP_INT_MAX : (int) $to;
 
-            if ($start <= $end) {
+            if ($start <= $end && $start < $size) {
                 $end = min($end, $size - 1);
-                $status = $start < $size ? 206 : 416;
-                $headers['Content-Range'] = $status === 206 ? "bytes {$start}-{$end}/{$size}" : "bytes */{$size}";
-                $contents = $status === 206 ? substr($contents, $start, $end - $start + 1) : '';
+                $status = 206;
+                $headers['Content-Range'] = "bytes {$start}-{$end}/{$size}";
+                $contents = substr($contents, $start, $end - $start + 1);
+            } elseif ($start <= $end) {
+                $status = 416;
+                $headers['Content-Range'] = "bytes */{$size}";
+                $contents = '';
             }
         }
 

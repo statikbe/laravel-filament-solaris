@@ -1584,9 +1584,9 @@ class AiGenerator
     }
 
     /**
-     * Discard a staged run (spec 59): nothing is written, the staged rows are
-     * and the run's review files are deleted, and the run ends `Discarded` with
-     * `finished_at` set (so it is pruned with the other finished runs).
+     * Discard a staged run (spec 59): nothing is written, its review files and
+     * staged rows are deleted, and it ends `Discarded` with `finished_at` set (so
+     * it is pruned with the other finished runs).
      *
      * @throws StagedRunException when the acting user is not the run's user, or the run is not (or no longer) Staged
      */
@@ -2248,7 +2248,7 @@ class AiGenerator
      * never from plain `meta`, as they are shown to the reviewer. Empty when it
      * had none or the config cannot be read.
      *
-     * @return array<int, File>
+     * @return list<File>
      */
     public static function stagedFiles(SolarisBatchRun $run): array
     {
@@ -2285,7 +2285,7 @@ class AiGenerator
     }
 
     /**
-     * @return array<int, File>
+     * @return list<File>
      */
     protected static function configFiles(StagedRunConfig $config): array
     {

@@ -974,8 +974,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
 
     /**
      * The row modal: the row's status and reason, its source (with the run's
-     * files) next to the AI's proposed values (their inputs in edit mode, in the same place),
-     * its draft, the comment box and the history.
+     * files) next to the AI's proposed values (their inputs in edit mode, in the
+     * same place), its draft, the comment box and the history.
      *
      * @return array<int, \Filament\Schemas\Components\Component>
      */

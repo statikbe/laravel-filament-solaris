@@ -2,6 +2,7 @@
 
 use Illuminate\Bus\PendingBatch;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -90,12 +91,9 @@ afterEach(function () {
     }
 });
 
-/** A JPEG header, so a disk that looks at the contents also says image/jpeg. */
-const REVIEW_STAGING_JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9";
-
 function reviewStagingPhoto(): Base64Image
 {
-    return (new Base64Image(base64_encode(REVIEW_STAGING_JPEG), 'image/jpeg'))->as('page.jpg');
+    return (new Base64Image(base64_encode(JPEG_CONTENTS), 'image/jpeg'))->as('page.jpg');
 }
 
 /** @param  array<int, mixed>|null  $files */
@@ -133,7 +131,7 @@ dataset('review staging rows', [
 it('keeps one copy', function (string $method, Closure $rows) {
     $run = reviewStagingGenerator($rows())->{$method}()->refresh();
 
-    $base64 = base64_encode(REVIEW_STAGING_JPEG);
+    $base64 = base64_encode(JPEG_CONTENTS);
     [$file] = AiGenerator::stagedFiles($run);
 
     expect($run->status)->toBe(BatchRunStatus::Staged)
@@ -141,7 +139,7 @@ it('keeps one copy', function (string $method, Closure $rows) {
         ->and($run->meta)->toHaveKey(ReviewFiles::META)
         ->and(serialize(Crypt::decrypt($run->meta['review']['config'])))->not->toContain($base64)
         ->and($file)->toBeInstanceOf(StoredImage::class)
-        ->and($file->content())->toBe(REVIEW_STAGING_JPEG);
+        ->and($file->content())->toBe(JPEG_CONTENTS);
 
     AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->attachments->count() === 1
         && $prompt->attachments->first() instanceof StoredImage
@@ -157,7 +155,7 @@ it('puts no file contents in the queued jobs', function (Closure $rows) {
         $jobs = serialize($batch->jobs->all());
 
         expect($jobs)->toContain('stored-image')
-            ->not->toContain(base64_encode(REVIEW_STAGING_JPEG));
+            ->not->toContain(base64_encode(JPEG_CONTENTS));
 
         return true;
     });
@@ -173,7 +171,7 @@ it('stages twice with the same generator', function (string $method) {
 
     Storage::disk(reviewStagingDisk())->deleteDirectory("solaris-reviews/{$first->id}");
 
-    expect(AiGenerator::stagedFiles($second->refresh())[0]->content())->toBe(REVIEW_STAGING_JPEG);
+    expect(AiGenerator::stagedFiles($second->refresh())[0]->content())->toBe(JPEG_CONTENTS);
 })->with('staging');
 
 it('leaves a run without files alone', function (string $method) {
@@ -206,7 +204,7 @@ it('still sends the contents from runQueued() without a review', function () {
 
     reviewStagingGenerator()->runQueued();
 
-    Bus::assertBatched(fn (PendingBatch $batch): bool => str_contains(serialize($batch->jobs->all()), base64_encode(REVIEW_STAGING_JPEG)));
+    Bus::assertBatched(fn (PendingBatch $batch): bool => str_contains(serialize($batch->jobs->all()), base64_encode(JPEG_CONTENTS)));
     expect(reviewStagingFiles())->toBe([]);
 });
 
@@ -331,7 +329,7 @@ it('keeps them while Staging and Staged', function () {
     $staging = reviewStagingGenerator()->stageQueued();
 
     expect($staging->fresh()->status)->toBe(BatchRunStatus::Staging)
-        ->and(AiGenerator::stagedFiles($staging->fresh())[0]->content())->toBe(REVIEW_STAGING_JPEG);
+        ->and(AiGenerator::stagedFiles($staging->fresh())[0]->content())->toBe(JPEG_CONTENTS);
 
     $generator = reviewStagingGenerator();
     $run = $generator->stageInline();
@@ -343,11 +341,11 @@ it('keeps them while Staging and Staged', function () {
     expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
         ->and($row->fresh()->proposed)->toBe(['name' => 'b'])
         ->and($run->fresh()->meta)->toHaveKey(ReviewFiles::META)
-        ->and(AiGenerator::stagedFiles($run->fresh())[0]->content())->toBe(REVIEW_STAGING_JPEG);
+        ->and(AiGenerator::stagedFiles($run->fresh())[0]->content())->toBe(JPEG_CONTENTS);
 });
 
 it("never deletes the app's own file", function (string $close) {
-    Storage::fake('app')->put('photos/a.jpg', REVIEW_STAGING_JPEG);
+    Storage::fake('app')->put('photos/a.jpg', JPEG_CONTENTS);
     $generator = reviewStagingGenerator(files: [new StoredImage('photos/a.jpg', 'app'), reviewStagingPhoto()]);
     $run = $generator->stageInline();
 
@@ -518,12 +516,8 @@ it('cleans a 0.5 run', function () {
     $run = $generator->stageInline();
 
     // As 0.5 stored it: the contents in the config, nothing on a disk.
-    $meta = $run->meta;
-    $config = Crypt::decrypt($meta['review']['config']);
-    $properties = [...get_object_vars($config), 'attachments' => [reviewStagingPhoto()->toArray()]];
-    $meta['review']['config'] = Crypt::encrypt(new ($config::class)(...$properties));
-    unset($meta[ReviewFiles::META]);
-    $run->update(['meta' => $meta]);
+    putFilesInRunConfig($run, [reviewStagingPhoto()]);
+    $run->update(['meta' => Arr::except($run->meta, ReviewFiles::META)]);
 
     expect(AiGenerator::stagedFiles($run)[0])->toBeInstanceOf(Base64Image::class);
 
@@ -542,7 +536,7 @@ it('keeps the files until an outer transaction commits', function (string $close
 
     expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
         ->and($run->fresh()->meta)->toHaveKey(ReviewFiles::META)
-        ->and(AiGenerator::stagedFiles($run->fresh())[0]->content())->toBe(REVIEW_STAGING_JPEG);
+        ->and(AiGenerator::stagedFiles($run->fresh())[0]->content())->toBe(JPEG_CONTENTS);
 
     DB::transaction(function () use ($generator, $close, $run) {
         $generator->{$close}($run->fresh());

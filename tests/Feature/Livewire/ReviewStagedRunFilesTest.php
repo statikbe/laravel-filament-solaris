@@ -2,7 +2,6 @@
 
 use Filament\Facades\Filament;
 use Filament\Support\Facades\FilamentView;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
@@ -80,7 +79,7 @@ function shownUpload(string $name, string $mime, string $contents = 'x'): array
 
 function shownPhoto(string $name = 'page.jpg'): array
 {
-    return shownUpload($name, 'image/jpeg', "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9");
+    return shownUpload($name, 'image/jpeg', JPEG_CONTENTS);
 }
 
 /**
@@ -105,11 +104,7 @@ function runShowing(array $files, bool $withSource = false): SolarisBatchRun
 
     AiGeneratorFake::reset();
 
-    $meta = $run->meta;
-    $config = Crypt::decrypt($meta['review']['config']);
-    $attachments = array_map(fn (array $file): array => File::fromArray($file)->toArray(), $files);
-    $meta['review']['config'] = Crypt::encrypt(new ($config::class)(...[...get_object_vars($config), 'attachments' => $attachments]));
-    $run->update(['meta' => $meta]);
+    putFilesInRunConfig($run, array_map(File::fromArray(...), $files));
 
     return $run;
 }

@@ -1,16 +1,23 @@
 <?php
 
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Laravel\Ai\Files\File;
 use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\StagedRunConfig;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\TestCase;
 
 uses(TestCase::class)->in(__DIR__);
+
+/** A JPEG header, so a disk that looks at the contents also says image/jpeg. */
+const JPEG_CONTENTS = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9";
 
 /**
  * The package migration files in the order an app runs them: the `create_*`
@@ -64,6 +71,21 @@ function runMeta(array $overrides = []): array
         'completionMessage' => null,
         ...$overrides,
     ];
+}
+
+/**
+ * Put files in a staged run's encrypted config as they are, contents included,
+ * like 0.5 did with uploads.
+ *
+ * @param  array<int, File>  $files
+ */
+function putFilesInRunConfig(SolarisBatchRun $run, array $files): void
+{
+    $meta = $run->meta;
+    $config = Crypt::decrypt($meta['review']['config']);
+    $attachments = array_map(fn (File $file): array => $file->toArray(), $files);
+    $meta['review']['config'] = Crypt::encrypt(new StagedRunConfig(...[...get_object_vars($config), 'attachments' => $attachments]));
+    $run->update(['meta' => $meta]);
 }
 
 function createTempUploadedFile(string $originalName, string $mimeType, string $contents): TemporaryUploadedFile

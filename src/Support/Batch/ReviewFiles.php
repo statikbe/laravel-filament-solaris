@@ -93,8 +93,7 @@ class ReviewFiles
             }
 
             $folder = $this->folder($run, $stored['directory'] ?? null);
-            $name = $this->diskName($stored['disk'] ?? null);
-            $disk = Storage::disk($name);
+            $disk = Storage::disk($this->diskName($stored['disk'] ?? null));
 
             // Some disks answer false for a folder that is not there.
             if (! $disk->deleteDirectory($folder) && $disk->allFiles($folder) !== []) {
@@ -104,10 +103,9 @@ class ReviewFiles
             return true;
         } catch (Throwable $e) {
             // As noted on the run, which may be what was refused.
-            [$disk, $directory] = array_map(
-                static fn (mixed $value): string => is_string($value) ? $value : get_debug_type($value),
-                [$stored['disk'] ?? null, $stored['directory'] ?? null],
-            );
+            $noted = static fn (mixed $value): string => is_string($value) ? $value : get_debug_type($value);
+            $disk = $noted($stored['disk'] ?? null);
+            $directory = $noted($stored['directory'] ?? null);
 
             report(new RuntimeException(
                 "Could not delete the review files of run [{$run->id}] (disk [{$disk}], folder [{$directory}/{$run->id}]): {$e->getMessage()}",
@@ -157,7 +155,8 @@ class ReviewFiles
     {
         $contents = base64_decode($data['base64']);
         $mimeType = $data['mime'] ?? ((new finfo(FILEINFO_MIME_TYPE))->buffer($contents) ?: null);
-        $extension = ($mimeType === null ? null : MimeTypes::getDefault()->getExtensions($mimeType)[0] ?? null) ?? 'bin';
+        $extensions = $mimeType === null ? [] : MimeTypes::getDefault()->getExtensions($mimeType);
+        $extension = $extensions[0] ?? 'bin';
         $path = "{$folder}/{$number}-".Str::random(16).".{$extension}";
 
         $written = Storage::disk($disk)->put(

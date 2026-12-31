@@ -51,7 +51,7 @@ final readonly class ReviewFile
     {
         $files = [];
 
-        foreach (array_values(AiGenerator::stagedFiles($run)) as $index => $file) {
+        foreach (AiGenerator::stagedFiles($run) as $index => $file) {
             $kind = self::kindOf($file);
 
             $files[] = [
