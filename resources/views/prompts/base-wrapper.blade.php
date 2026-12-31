@@ -9,7 +9,7 @@ You are an AI assistant integrated into a form interface.
 
 @foreach($userInput as $key => $value)
 @if(filled($value))
-- {{ str($key)->headline() }}: {{ $value }}
+- {{ str($key)->headline() }}: {{ is_array($value) ? str(json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))->toHtmlString() : $value }}
 @endif
 @endforeach
 @endif

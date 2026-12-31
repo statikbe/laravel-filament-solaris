@@ -186,6 +186,17 @@ it('still sends a real upload from a form and an image action', function () {
     });
 });
 
+it('sends the stored uploads of a multiple field from a form action', function () {
+    Livewire::test(TamperedUploadComponent::class)
+        ->callAction('fill', ['many' => [
+            UploadedFile::fake()->createWithContent('a.pdf', '%PDF-1.4 one'),
+            UploadedFile::fake()->createWithContent('b.pdf', '%PDF-1.4 two'),
+        ]])
+        ->assertHasNoErrors();
+
+    expect(filesSentToAi(AiFormAction::class))->toBe(['%PDF-1.4 one', '%PDF-1.4 two']);
+});
+
 it('sends a path the field allows', function () {
     submitTampered('generate', 'preset', ['x' => 'templates/preset.pdf'])->assertHasNoErrors();
 

@@ -3,9 +3,13 @@
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
+use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
 use Statikbe\FilamentSolaris\Factories\TextFactory;
 use Statikbe\FilamentSolaris\Prompts\InlinePromptBuilder;
+use Statikbe\FilamentSolaris\Prompts\Presets\ClassificationPreset;
 use Statikbe\FilamentSolaris\Prompts\Presets\GenerationPreset;
+use Statikbe\FilamentSolaris\Prompts\Presets\SummaryPreset;
+use Statikbe\FilamentSolaris\Prompts\Presets\TranslationPreset;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 it('includes user input data in the built prompt', function () {
@@ -55,6 +59,27 @@ it('handles multiple user input fields', function () {
         ->toContain('developers')
         ->toContain('Additional User Instructions');
 });
+
+it('prints an array in the user input as JSON in every prompt', function (PromptBuilder $builder) {
+    $prompt = $builder->build(
+        instruction: 'Summarize.',
+        sourceData: ['body' => 'Content'],
+        factories: ['summary' => TextFactory::make(Textarea::make('summary'))],
+        userInput: ['scans' => ['inbox/été.pdf', 'inbox/b.pdf'], 'none' => [], 'tone' => 'warm & "formal"', 'pages' => 3],
+    );
+
+    expect($prompt)
+        ->toContain('- Scans: ["inbox/été.pdf","inbox/b.pdf"]')
+        ->not->toContain('- None:')
+        ->toContain('- Tone: warm &amp; &quot;formal&quot;')
+        ->toContain('- Pages: 3');
+})->with([
+    'inline' => fn () => new InlinePromptBuilder,
+    'generate' => fn () => new GenerationPreset,
+    'summarize' => fn () => new SummaryPreset,
+    'translate' => fn () => TranslationPreset::make()->language('nl'),
+    'classify' => fn () => new ClassificationPreset,
+]);
 
 it('builds user input form schema from prompt-based UserInput', function () {
     $userInput = UserInput::make()
