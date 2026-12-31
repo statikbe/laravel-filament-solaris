@@ -1,9 +1,12 @@
 <?php
 
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Storage;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 
 beforeEach(function () {
     foreach (solarisMigrationFiles() as $file) {
@@ -143,4 +146,59 @@ it('never prunes a run that is still staging on the queue', function () {
     $this->artisan('solaris:prune-batches', ['--days' => 30, '--staged-days' => 7, '--force' => true])->assertSuccessful();
 
     expect(SolarisBatchRun::whereKey($staging->id)->exists())->toBeTrue();
+});
+
+/** Give the run a review file on the `reviews` disk; returns its folder. */
+function giveReviewFile(SolarisBatchRun $run): string
+{
+    SolarisBatchRun::whereKey($run->id)->toBase()->update(['meta' => json_encode([ReviewFiles::META => ['disk' => 'reviews', 'directory' => 'solaris-reviews']])]);
+    Storage::disk('reviews')->put("solaris-reviews/{$run->id}/1-a.jpg", 'x');
+
+    return "solaris-reviews/{$run->id}";
+}
+
+it('deletes the review files of the runs it prunes and no others', function () {
+    $disk = Storage::fake('reviews');
+    config()->set('filament-solaris.batch_tracking.database.pruning.chunk', 2);
+
+    $pruned = $kept = [];
+    foreach (range(1, 3) as $i) {
+        $pruned[] = giveReviewFile(makeRun(BatchRunStatus::Failed, now()->subDays(40)->toDateTimeString()));
+        $pruned[] = giveReviewFile(makeStagedRun(10));
+    }
+    makeRun(BatchRunStatus::Completed, now()->subDays(40)->toDateTimeString());
+    $kept[] = giveReviewFile(makeRun(BatchRunStatus::Failed, now()->subDays(5)->toDateTimeString()));
+    $kept[] = giveReviewFile(makeStagedRun(2));
+    $kept[] = giveReviewFile(makeRun(BatchRunStatus::Staging, null));
+
+    $this->artisan('solaris:prune-batches', ['--days' => 30, '--staged-days' => 7, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::count())->toBe(3)
+        ->and($disk->directories('solaris-reviews'))->toEqualCanonicalizing($kept);
+});
+
+it('prunes on when review files cannot be deleted', function () {
+    Exceptions::fake();
+    Storage::fake('reviews');
+    $broken = makeRun(BatchRunStatus::Failed, now()->subDays(40)->toDateTimeString());
+    giveReviewFile($broken);
+    SolarisBatchRun::whereKey($broken->id)->update(['meta->review_files->disk' => 'no-such-disk']);
+    $folder = giveReviewFile(makeRun(BatchRunStatus::Failed, now()->subDays(40)->toDateTimeString()));
+
+    $this->artisan('solaris:prune-batches', ['--days' => 30, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::count())->toBe(0)
+        ->and(Storage::disk('reviews')->directoryExists($folder))->toBeFalse();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains($e->getMessage(), $broken->id));
+});
+
+it('deletes the review files of a run deleted on its own', function () {
+    $disk = Storage::fake('reviews');
+    $run = makeStagedRun(1);
+    giveReviewFile($run);
+    $other = giveReviewFile(makeStagedRun(1));
+
+    expect($run->fresh()->delete())->toBeTrue()
+        ->and(SolarisBatchRun::whereKey($run->id)->exists())->toBeFalse()
+        ->and($disk->directories('solaris-reviews'))->toBe([$other]);
 });

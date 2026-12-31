@@ -14,6 +14,7 @@ use Statikbe\FilamentSolaris\Events\SolarisBatchStarted;
 use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 
 /**
@@ -51,6 +52,14 @@ class SolarisBatchRun extends Model
         'started_at' => 'datetime',
         'finished_at' => 'datetime',
     ];
+
+    /** A run deleted on its own takes its review files along; pruning deletes in bulk and does it itself. */
+    protected static function booted(): void
+    {
+        static::deleting(function (self $run): void {
+            (new ReviewFiles)->delete($run);
+        });
+    }
 
     public function getTable(): string
     {
@@ -221,9 +230,48 @@ class SolarisBatchRun extends Model
         return $this->problems()->where('type', 'discard');
     }
 
+    /** Close the run; a reviewed one no longer needs its files ({@see releaseReviewFiles()}). */
     public function markCompleted(BatchRunStatus $status = BatchRunStatus::Completed): void
     {
         $this->update(['status' => $status, 'finished_at' => now()]);
+        $this->releaseReviewFiles();
+    }
+
+    /**
+     * Delete the uploads kept for the review (spec 69): the run's folder on the
+     * review disk, and the files in its encrypted config. Never throws: a failure
+     * is reported, and a folder that could not be deleted stays noted in `meta`
+     * for pruning to try again. Does nothing for a run without a review.
+     *
+     * Works on the `meta` in the database rather than this instance's copy, so
+     * it keeps what another process wrote there since this one was loaded.
+     */
+    public function releaseReviewFiles(): void
+    {
+        if (! isset($this->meta[ReviewFiles::META]) && ! isset($this->meta['review']['config'])) {
+            return;
+        }
+
+        $deleted = (new ReviewFiles)->delete($this);
+
+        rescue(fn () => $this->getConnection()->transaction(function () use ($deleted): void {
+            $stored = static::query()->lockForUpdate()->find($this->getKey(), [$this->getKeyName(), 'meta']);
+
+            if ($stored === null) {
+                return;
+            }
+
+            $meta = $stored->meta ?? [];
+
+            if ($deleted) {
+                unset($meta[ReviewFiles::META]);
+            }
+
+            $this->meta = $meta;
+            // A config that breaks in an unforeseen way must not keep the marker of a deleted folder.
+            rescue(fn () => AiGenerator::dropStagedFiles($this));
+            $this->save();
+        }));
     }
 
     /**

@@ -1525,8 +1525,8 @@ class AiGenerator
 
     /**
      * Discard a staged run (spec 59): nothing is written, the staged rows are
-     * deleted and the run ends `Discarded` with `finished_at` set (so it is
-     * pruned with the other finished runs).
+     * and the run's review files are deleted, and the run ends `Discarded` with
+     * `finished_at` set (so it is pruned with the other finished runs).
      *
      * @throws StagedRunException when the acting user is not the run's user, or the run is not (or no longer) Staged
      */
@@ -1535,6 +1535,7 @@ class AiGenerator
         $this->ensureStagedFor($run);
 
         $this->claimStagedRun($run, ['status' => BatchRunStatus::Discarded, 'finished_at' => now()]);
+        $run->releaseReviewFiles();
 
         $run->stagedRecords()->delete();
     }
@@ -2196,6 +2197,31 @@ class AiGenerator
         } catch (InvalidArgumentException|UnexpectedValueException) {
             return [];
         }
+    }
+
+    /**
+     * Take the run-level files out of a staged run's encrypted config, which
+     * stays readable for the access policy and the review pages. This also drops
+     * the contents a run staged on 0.5 still holds. Does nothing when it has no
+     * files or cannot be read. Only changes `$run`; the caller saves it.
+     *
+     * @internal for {@see SolarisBatchRun::releaseReviewFiles()}
+     */
+    public static function dropStagedFiles(SolarisBatchRun $run): void
+    {
+        try {
+            $config = self::decryptStagedConfig($run);
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return;
+        }
+
+        if ($config->attachments === []) {
+            return;
+        }
+
+        $meta = $run->meta ?? [];
+        $meta['review']['config'] = Crypt::encrypt($config->withoutAttachments());
+        $run->meta = $meta;
     }
 
     /**

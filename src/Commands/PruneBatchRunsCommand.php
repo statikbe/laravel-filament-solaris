@@ -8,10 +8,12 @@ use Illuminate\Database\Eloquent\Builder;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 
 /**
  * Prune old AiGenerateAction batch runs from the tracking tables, in chunks; their
- * problems, results and staged records cascade via the FK. Two opt-in windows —
+ * problems, results and staged records cascade via the FK, and their review files
+ * (spec 69) are deleted from the disk. Two opt-in windows —
  * the command never deletes without one:
  *  - --days / batch_tracking.database.pruning.after_days: terminal runs
  *    (Completed/Failed/Discarded) finished before the cutoff;
@@ -88,11 +90,29 @@ class PruneBatchRunsCommand extends Command
 
         do {
             $ids = $query()->limit($chunk)->pluck('id');
+            $this->deleteReviewFiles($ids->all());
 
             $deleted = $ids->isEmpty() ? 0 : SolarisBatchRun::whereKey($ids->all())->delete();
             $pruned += $deleted;
         } while ($deleted > 0);
 
         return $pruned;
+    }
+
+    /**
+     * The bulk delete fires no model events, so the review files of its runs go
+     * first. A folder that cannot be deleted is reported and does not stop the pruning.
+     *
+     * @param  array<int, string>  $ids
+     */
+    private function deleteReviewFiles(array $ids): void
+    {
+        SolarisBatchRun::query()
+            ->whereKey($ids)
+            ->whereNotNull('meta->'.ReviewFiles::META)
+            ->get(['id', 'meta'])
+            ->each(function (SolarisBatchRun $run): void {
+                (new ReviewFiles)->delete($run);
+            });
     }
 }

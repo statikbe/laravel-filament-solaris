@@ -1,8 +1,10 @@
 <?php
 
 use Illuminate\Bus\PendingBatch;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
@@ -14,13 +16,16 @@ use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingStagedRunConfigurator;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ThrowingRowHandler;
 
 /*
  * Spec 69: a staged run keeps one copy of its uploads on the review disk, and
@@ -61,6 +66,10 @@ beforeEach(function () {
         }
     }
 
+    if (! Schema::hasTable('agent_conversations')) {
+        (require dirname(__DIR__, 3).'/vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
+    }
+
     config()->set('queue.default', 'sync');
     config()->set('queue.batching.database', config('database.default'));
     config()->set('auth.providers.users.model', NotifiableUser::class);
@@ -70,6 +79,8 @@ beforeEach(function () {
 
 afterEach(function () {
     AiGeneratorFake::reset();
+    Schema::dropIfExists('agent_conversation_messages');
+    Schema::dropIfExists('agent_conversations');
     Schema::dropIfExists('notifications');
     Schema::dropIfExists('users');
     Schema::dropIfExists('seed_categories');
@@ -87,7 +98,7 @@ function reviewStagingPhoto(): Base64Image
 }
 
 /** @param  array<int, mixed>|null  $files */
-function reviewStagingGenerator(?Rows $rows = null, ?array $files = null): AiGenerator
+function reviewStagingGenerator(?Rows $rows = null, ?array $files = null, Create|Handle|null $destination = null): AiGenerator
 {
     return AiGenerator::make()
         ->prompt('Read every word.')
@@ -95,7 +106,7 @@ function reviewStagingGenerator(?Rows $rows = null, ?array $files = null): AiGen
         ->forModel(SeedCategory::class)
         ->only(['name'])
         ->inputRows($rows ?? Rows::extract())
-        ->resultsTo(Create::records())
+        ->resultsTo($destination ?? Create::records())
         ->attachments($files ?? [reviewStagingPhoto()]);
 }
 
@@ -204,4 +215,318 @@ it('refuses a local file before stageQueued() creates a run', function () {
     expect(fn () => $generator->stageQueued())->toThrow(RuntimeException::class, 'disk-backed');
 
     expect(SolarisBatchRun::count())->toBe(0);
+});
+
+// ── Deleting when the review closes ──────────────────────────
+
+/** The run's folder on the review disk. */
+function reviewStagingFolder(SolarisBatchRun $run): string
+{
+    return "solaris-reviews/{$run->id}";
+}
+
+/** Nothing of the run's uploads is left: no folder, no marker, no file in its config. */
+function expectReviewFilesGone(SolarisBatchRun $run): void
+{
+    $run = $run->fresh();
+
+    expect(Storage::disk(reviewStagingDisk())->directoryExists(reviewStagingFolder($run)))->toBeFalse()
+        ->and($run->meta)->not->toHaveKey(ReviewFiles::META)
+        ->and(Crypt::decrypt($run->meta['review']['config'])->attachments)->toBe([])
+        ->and(AiGenerator::stagedFiles($run))->toBe([]);
+}
+
+/** Make the review disk refuse to delete; returns the disk that still works. */
+function breakReviewDiskDeletes(): Filesystem
+{
+    $disk = Storage::disk(reviewStagingDisk());
+    $broken = Mockery::mock($disk);
+    $broken->shouldReceive('deleteDirectory')->andThrow(new RuntimeException('disk down'));
+    Storage::set(reviewStagingDisk(), $broken);
+
+    return $disk;
+}
+
+it('deletes the files when the run closes', function (Closure $close, BatchRunStatus $status) {
+    // Another run's files are never touched.
+    Storage::disk(reviewStagingDisk())->put('solaris-reviews/other-run/1-a.jpg', 'keep');
+
+    $run = $close();
+
+    expect($run->fresh()->status)->toBe($status)
+        ->and($run->fresh()->meta)->toHaveKeys(['userInput', 'completionHandlers', 'staging', 'review'])
+        ->and(reviewStagingFiles())->toBe(['solaris-reviews/other-run/1-a.jpg']);
+    expectReviewFilesGone($run);
+})->with([
+    'inline approve' => [function () {
+        $generator = reviewStagingGenerator();
+        $run = $generator->stageInline();
+        $generator->commit($run);
+
+        expect(SeedCategory::pluck('name')->all())->toBe(['a']);
+
+        return $run;
+    }, BatchRunStatus::Completed],
+    'queued approve' => [function () {
+        $generator = reviewStagingGenerator();
+        $run = $generator->stageQueued()->fresh();
+        $generator->commit($run);
+
+        expect(SeedCategory::pluck('name')->all())->toBe(['a']);
+
+        return $run;
+    }, BatchRunStatus::Completed],
+    'approve whose handler throws' => [function () {
+        $generator = reviewStagingGenerator(destination: Handle::using(ThrowingRowHandler::class));
+        $run = $generator->stageInline();
+        $generator->commit($run);
+
+        expect($run->fresh()->failed)->toBe(1);
+
+        return $run;
+    }, BatchRunStatus::Completed],
+    'approve that throws' => [function () {
+        $generator = reviewStagingGenerator();
+        $run = $generator->stageInline();
+        SolarisStagedRecord::retrieved(fn () => throw new RuntimeException('database down'));
+
+        expect(fn () => $generator->commit($run))->toThrow(RuntimeException::class, 'database down');
+
+        return $run;
+    }, BatchRunStatus::Failed],
+    'discard' => [function () {
+        $generator = reviewStagingGenerator();
+        $run = $generator->stageInline();
+        $generator->discard($run);
+
+        return $run;
+    }, BatchRunStatus::Discarded],
+    'inline staging where every row errors' => [function () {
+        AiGenerator::fakeError('no credits');
+
+        expect(fn () => reviewStagingGenerator()->stageInline())->toThrow(Exception::class, 'no credits');
+
+        return SolarisBatchRun::sole();
+    }, BatchRunStatus::Failed],
+    'queued staging where every row errors' => [function () {
+        AiGenerator::fakeError('no credits');
+
+        return reviewStagingGenerator()->stageQueued();
+    }, BatchRunStatus::Failed],
+    'inline staging without records' => [function () {
+        AiGenerator::fake(['records' => [], 'failed' => []]);
+
+        return reviewStagingGenerator()->stageInline();
+    }, BatchRunStatus::Completed],
+    'queued staging without records' => [function () {
+        AiGenerator::fake(['records' => [], 'failed' => []]);
+
+        return reviewStagingGenerator()->stageQueued();
+    }, BatchRunStatus::Completed],
+]);
+
+it('keeps them while Staging and Staged', function () {
+    Bus::fake();
+    $staging = reviewStagingGenerator()->stageQueued();
+
+    expect($staging->fresh()->status)->toBe(BatchRunStatus::Staging)
+        ->and(AiGenerator::stagedFiles($staging->fresh())[0]->content())->toBe(REVIEW_STAGING_JPEG);
+
+    $generator = reviewStagingGenerator();
+    $run = $generator->stageInline();
+    $row = $run->stagedRecords()->sole();
+    $row->addDraftComment('Change it');
+    AiGenerator::fake(['records' => [['_row' => $row->id, 'name' => 'b']], 'failed' => []]);
+    $generator->refine($run);
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and($row->fresh()->proposed)->toBe(['name' => 'b'])
+        ->and($run->fresh()->meta)->toHaveKey(ReviewFiles::META)
+        ->and(AiGenerator::stagedFiles($run->fresh())[0]->content())->toBe(REVIEW_STAGING_JPEG);
+});
+
+it("never deletes the app's own file", function (string $close) {
+    Storage::fake('app')->put('photos/a.jpg', REVIEW_STAGING_JPEG);
+    $generator = reviewStagingGenerator(files: [new StoredImage('photos/a.jpg', 'app'), reviewStagingPhoto()]);
+    $run = $generator->stageInline();
+
+    expect(AiGenerator::stagedFiles($run))->toHaveCount(2);
+
+    $generator->{$close}($run);
+
+    expectReviewFilesGone($run);
+    expect(Storage::disk('app')->exists('photos/a.jpg'))->toBeTrue();
+})->with(['commit', 'discard']);
+
+it('ignores a changed path', function (mixed $directory) {
+    Exceptions::fake();
+    $disk = Storage::disk(reviewStagingDisk());
+    $disk->put('mine.txt', 'keep');
+    $run = reviewStagingGenerator()->stageInline();
+    $run->update(['meta' => [...$run->meta, ReviewFiles::META => ['disk' => reviewStagingDisk(), 'directory' => $directory]]]);
+    $before = $disk->allFiles();
+
+    expect((new ReviewFiles)->delete($run))->toBeFalse()
+        ->and($disk->allFiles())->toBe($before);
+    Exceptions::assertReported(RuntimeException::class);
+})->with(['../', '..', 'solaris-reviews/../..', '', '/', null, [['x']]]);
+
+it('deletes nothing for a run id that is no UUID', function (string $id) {
+    Exceptions::fake();
+    $disk = Storage::disk(reviewStagingDisk());
+    $disk->put('solaris-reviews/other-run/1-a.jpg', 'keep');
+
+    $run = new SolarisBatchRun;
+    $run->id = $id;
+    $run->meta = [ReviewFiles::META => ['disk' => reviewStagingDisk(), 'directory' => 'solaris-reviews']];
+
+    expect((new ReviewFiles)->delete($run))->toBeFalse()
+        ->and($disk->exists('solaris-reviews/other-run/1-a.jpg'))->toBeTrue();
+})->with(['', '.', '..', 'other-run']);
+
+it('stores nothing in a directory it would not delete from', function (string $directory) {
+    config()->set('filament-solaris.batch_tracking.review.files.directory', $directory);
+
+    expect(fn () => reviewStagingGenerator()->stageInline())->toThrow(InvalidArgumentException::class, 'review.files.directory');
+
+    expect(reviewStagingFiles())->toBe([])
+        ->and(SolarisBatchRun::sole()->status)->toBe(BatchRunStatus::Failed);
+})->with(['', '../elsewhere']);
+
+it('stores nothing without a disk name', function () {
+    Storage::fake('default-disk');
+    config()->set('filesystems.default', 'default-disk');
+    config()->set('filament-solaris.batch_tracking.review.files.disk', '');
+
+    expect(fn () => reviewStagingGenerator()->stageInline())->toThrow(InvalidArgumentException::class, 'review.files.disk');
+
+    expect(Storage::disk('default-disk')->allFiles())->toBe([])
+        ->and(SolarisBatchRun::sole()->meta)->not->toHaveKey(ReviewFiles::META);
+});
+
+it('counts a folder that is already gone as deleted', function () {
+    $run = reviewStagingGenerator()->stageInline();
+    $disk = Storage::disk(reviewStagingDisk());
+    $disk->deleteDirectory(reviewStagingFolder($run));
+
+    // Some disks answer false for a folder that is not there.
+    $strict = Mockery::mock($disk);
+    $strict->shouldReceive('deleteDirectory')->andReturnFalse();
+    Storage::set(reviewStagingDisk(), $strict);
+
+    expect((new ReviewFiles)->delete($run))->toBeTrue();
+});
+
+it('uses the disk the files were stored on', function () {
+    $stored = reviewStagingDisk();
+    $generator = reviewStagingGenerator();
+    $run = $generator->stageInline();
+
+    $other = Storage::fake('other-disk');
+    $other->put("elsewhere/{$run->id}/1-a.jpg", 'keep');
+    config()->set('filament-solaris.batch_tracking.review.files', ['disk' => 'other-disk', 'directory' => 'elsewhere']);
+
+    $generator->discard($run);
+
+    expect(Storage::disk($stored)->allFiles())->toBe([])
+        ->and($other->allFiles())->toHaveCount(1);
+});
+
+it('does not break an approve when a delete fails', function () {
+    $generator = reviewStagingGenerator();
+    $run = $generator->stageInline();
+    Exceptions::fake();
+    $disk = breakReviewDiskDeletes();
+
+    $generator->commit($run);
+
+    $run = $run->fresh();
+    expect($run->status)->toBe(BatchRunStatus::Completed)
+        ->and(SeedCategory::pluck('name')->all())->toBe(['a'])
+        ->and($run->meta)->toHaveKey(ReviewFiles::META)
+        ->and(AiGenerator::stagedFiles($run))->toBe([])
+        ->and($disk->directoryExists(reviewStagingFolder($run)))->toBeTrue();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getPrevious()?->getMessage() === 'disk down'
+        && str_contains($e->getMessage(), $run->id));
+
+    Storage::set(reviewStagingDisk(), $disk);
+    $this->travel(10)->days();
+    $this->artisan('solaris:prune-batches', ['--days' => 7, '--force' => true])->assertSuccessful();
+
+    expect($disk->directoryExists(reviewStagingFolder($run)))->toBeFalse()
+        ->and(SolarisBatchRun::count())->toBe(0);
+});
+
+it('does not break a discard when a delete fails', function () {
+    $generator = reviewStagingGenerator();
+    $run = $generator->stageInline();
+    Exceptions::fake();
+    breakReviewDiskDeletes();
+
+    $generator->discard($run);
+
+    expect($run->fresh()->status)->toBe(BatchRunStatus::Discarded)
+        ->and($run->stagedRecords()->count())->toBe(0)
+        ->and($run->fresh()->meta)->toHaveKey(ReviewFiles::META);
+});
+
+it('deletes the folder of a run whose config cannot be read', function () {
+    $run = reviewStagingGenerator()->stageInline();
+    $meta = $run->meta;
+    $meta['review']['config'] = 'garbage';
+    $run->update(['meta' => $meta]);
+
+    $run->markCompleted();
+
+    expect(reviewStagingFiles())->toBe([])
+        ->and($run->fresh()->meta)->not->toHaveKey(ReviewFiles::META)
+        ->and($run->fresh()->meta['review']['config'])->toBe('garbage');
+});
+
+it('keeps what another process wrote to meta meanwhile', function () {
+    $run = reviewStagingGenerator()->stageInline();
+    SolarisBatchRun::query()->whereKey($run->id)->update(['meta->review_record' => 'record:x|1']);
+
+    $run->markCompleted();
+
+    expect($run->meta['review_record'])->toBe('record:x|1')
+        ->and($run->fresh()->meta['review_record'])->toBe('record:x|1');
+    expectReviewFilesGone($run);
+});
+
+it('keeps a closed run readable for its reviewers', function (string $close) {
+    $colleague = NotifiableUser::create(['name' => 'C', 'email' => 'colleague@x.test', 'password' => 'x']);
+    $stranger = NotifiableUser::create(['name' => 'S', 'email' => 'stranger@x.test', 'password' => 'x']);
+    $generator = reviewStagingGenerator()->reviewUsing(RecordingStagedRunConfigurator::class);
+    $run = $generator->stageInline();
+    RecordingStagedRunConfigurator::$reviewers = [$run->user_id, (string) $colleague->id];
+
+    $generator->{$close}($run);
+
+    // The instance that closed it (with a cached config) and a new one.
+    foreach ([$run, $run->fresh()] as $closed) {
+        expect($closed->canReview($closed->getUser()))->toBeTrue()
+            ->and($closed->canReview($colleague))->toBeTrue()
+            ->and($closed->canReview($stranger))->toBeFalse()
+            ->and(AiGenerator::stagedFiles($closed))->toBe([]);
+    }
+})->with(['commit', 'discard']);
+
+it('cleans a 0.5 run', function () {
+    $generator = reviewStagingGenerator();
+    $run = $generator->stageInline();
+
+    // As 0.5 stored it: the contents in the config, nothing on a disk.
+    $meta = $run->meta;
+    $config = Crypt::decrypt($meta['review']['config']);
+    $properties = [...get_object_vars($config), 'attachments' => [reviewStagingPhoto()->toArray()]];
+    $meta['review']['config'] = Crypt::encrypt(new ($config::class)(...$properties));
+    unset($meta[ReviewFiles::META]);
+    $run->update(['meta' => $meta]);
+
+    expect(AiGenerator::stagedFiles($run)[0])->toBeInstanceOf(Base64Image::class);
+
+    $generator->discard($run);
+
+    expect(Crypt::decrypt($run->fresh()->meta['review']['config'])->attachments)->toBe([]);
 });

@@ -95,4 +95,10 @@ final readonly class StagedRunConfig
         public ?array $tenant = null,
         public ?string $fieldMetadataInstructions = null,
     ) {}
+
+    /** The same config without the run-level files, for a run that is closed (spec 69). */
+    public function withoutAttachments(): self
+    {
+        return new self(...[...get_object_vars($this), 'attachments' => []]);
+    }
 }

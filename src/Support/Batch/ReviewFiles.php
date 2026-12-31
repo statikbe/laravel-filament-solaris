@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Laravel\Ai\Files\File;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -32,6 +33,8 @@ class ReviewFiles
      *
      * @param  array<int, File>  $files
      * @return array<int, File> same order and count
+     *
+     * @throws InvalidArgumentException when the configured disk or directory is one {@see delete()} would refuse
      */
     public function store(SolarisBatchRun $run, array $files): array
     {
@@ -50,25 +53,85 @@ class ReviewFiles
             return $files;
         }
 
-        $disk = FilamentSolaris::config()->getReviewFilesDisk();
+        $disk = $this->diskName(FilamentSolaris::config()->getReviewFilesDisk());
         $directory = FilamentSolaris::config()->getReviewFilesDirectory();
+        $folder = $this->folder($run, $directory);
 
         $run->meta = [...($run->meta ?? []), self::META => ['disk' => $disk, 'directory' => $directory]];
         $run->save();
-
-        $folder = ltrim("{$directory}/{$run->id}", '/');
 
         try {
             foreach ($contents as $key => $data) {
                 $files[$key] = $this->write($disk, $folder, $key + 1, $data);
             }
         } catch (Throwable $e) {
-            rescue(fn () => Storage::disk($disk)->deleteDirectory($folder));
+            $this->delete($run);
 
             throw $e;
         }
 
         return $files;
+    }
+
+    /**
+     * Delete the run's folder from the disk it was stored on, which the settings
+     * may no longer name. Only ever `{directory}/{run id}`, built from the run's
+     * id. Never throws, as it must not break an approve or discard: a failure is
+     * reported and the run keeps its marker, so pruning tries again.
+     *
+     * @return bool whether nothing is left (also when nothing was stored)
+     */
+    public function delete(SolarisBatchRun $run): bool
+    {
+        try {
+            $stored = $run->meta[self::META] ?? null;
+
+            if ($stored === null) {
+                return true;
+            }
+
+            $folder = $this->folder($run, $stored['directory'] ?? null);
+            $name = $this->diskName($stored['disk'] ?? null);
+            $disk = Storage::disk($name);
+
+            // Some disks answer false for a folder that is not there.
+            if (! $disk->deleteDirectory($folder) && $disk->allFiles($folder) !== []) {
+                throw new RuntimeException("Disk [{$name}] did not delete [{$folder}].");
+            }
+
+            return true;
+        } catch (Throwable $e) {
+            report(new RuntimeException("Could not delete the review files of run [{$run->id}]: {$e->getMessage()}", previous: $e));
+
+            return false;
+        }
+    }
+
+    /**
+     * The run's own folder. Refuses a directory or run id that could make it
+     * anything else, as the whole folder is deleted later.
+     */
+    private function folder(SolarisBatchRun $run, mixed $directory): string
+    {
+        if (! is_string($directory) || trim($directory, '/ ') === '' || str_contains($directory, '..')) {
+            throw new InvalidArgumentException('The directory for review files (batch_tracking.review.files.directory) must be a folder name without "..".');
+        }
+
+        if (! Str::isUuid($run->id)) {
+            throw new InvalidArgumentException('Review files need a run with a UUID.');
+        }
+
+        return trim($directory, '/')."/{$run->id}";
+    }
+
+    /** Refuses a blank name, for which Storage would take the app's default disk. */
+    private function diskName(mixed $disk): string
+    {
+        if (! is_string($disk) || $disk === '') {
+            throw new InvalidArgumentException('The disk for review files (batch_tracking.review.files.disk) must have a name.');
+        }
+
+        return $disk;
     }
 
     /**
