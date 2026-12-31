@@ -25,7 +25,8 @@
             wire:key="solaris-review-file-{{ $keyPrefix }}-{{ $file['index'] }}"
         >
             @if ($file['kind'] === ReviewFile::IMAGE)
-                <a href="{{ $file['open'] }}" target="_blank" rel="noopener" class="block">
+                {{-- Skipped by the keyboard: "Open full size" below is the same link. --}}
+                <a href="{{ $file['open'] }}" target="_blank" rel="noopener" tabindex="-1" class="block">
                     <img
                         src="{{ $file['open'] }}"
                         alt="{{ $file['name'] }}"

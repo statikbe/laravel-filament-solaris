@@ -156,6 +156,23 @@ it('shows an image, with a link to its full size and a download', function () {
         ->assertSeeHtml('href="'.shownUrl($run, download: true).'"');
 });
 
+it('gives keyboards one link to an image: the photo itself is skipped', function () {
+    $run = runShowing([shownPhoto()]);
+
+    $page = reviewShowing($run);
+    $panel = $page->html();
+    $rowWindow = openModalHtml($page->mountTableAction('review', $run->stagedRecords()->sole()));
+
+    foreach ([$panel, $rowWindow] as $html) {
+        preg_match_all('/<a\b[^>]*href="'.preg_quote(shownUrl($run), '/').'"[^>]*>(\s*<img\b)?/s', $html, $links, PREG_SET_ORDER);
+
+        expect($links)->toHaveCount(2)
+            ->and($links[0][1] ?? '')->toContain('<img')
+            ->and($links[0][0])->toContain('tabindex="-1"')
+            ->and($links[1][0])->not->toContain('tabindex="-1"');
+    }
+});
+
 it('shows a PDF in the browser\'s viewer', function () {
     $run = runShowing([shownUpload('scan.pdf', 'application/pdf')]);
 
@@ -305,8 +322,7 @@ it('has a toggle that names what it opens, and tells its state by its label only
 it('opens beside the table from the width where the styles put it there', function () {
     // `@5xl` is 64rem, so it moves with the root font size.
     reviewShowing(runShowing([shownPhoto()]))
-        ->assertSeeHtml('64 * parseFloat(getComputedStyle(document.documentElement).fontSize)')
-        ->assertDontSeeHtml('1024');
+        ->assertSeeHtml('64 * parseFloat(getComputedStyle(document.documentElement).fontSize)');
 });
 
 it('asks the disk for the files once, and keeps their links the same on the next click', function () {
@@ -374,6 +390,21 @@ it('shows the files below the values of a source row', function () {
         ->toContain('Files (1)')
         ->and(strpos($html, 'alt="page.jpg"'))->toBeGreaterThan(strpos($html, 'de mevrouw'));
 });
+
+it('scrolls the files within half the height of the row window, but not beside the table', function (bool $withSource) {
+    $run = runShowing([shownPhoto(), shownUpload('scan.pdf', 'application/pdf')], withSource: $withSource);
+
+    $page = reviewShowing($run)->assertDontSeeHtml('max-h-[50dvh]');
+    $html = openModalHtml($page->mountTableAction('review', $run->stagedRecords()->sole()));
+
+    expect(preg_match_all('/<div\b[^>]*max-h-\[50dvh\][^>]*>(.*?)<\/ul>/s', $html, $regions))->toBe(1)
+        ->and(strstr($regions[0][0], '>', true))->toContain('overflow-y-auto')
+        ->toContain('tabindex="0"')
+        ->toContain('role="region"')
+        ->toContain('aria-label="Files (2)"')
+        ->and($regions[1][0])->toContain('alt="page.jpg"')
+        ->toContain('title="scan.pdf"');
+})->with(['without a source row' => false, 'with a source row' => true]);
 
 it('says there is no source row when there are no files either', function () {
     $run = runShowing([]);

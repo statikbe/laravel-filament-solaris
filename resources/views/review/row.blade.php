@@ -49,11 +49,16 @@
 
             {{-- What the row was read from (spec 69): in place of a source row, or below its values. --}}
             @if ($files !== [])
+                @php($filesHeading = filament_solaris_trans('review.files.heading', ['count' => count($files)]))
+
                 @if ($source !== [])
-                    <h4 class="mb-2 mt-4 text-sm font-semibold">{{ filament_solaris_trans('review.files.heading', ['count' => count($files)]) }}</h4>
+                    <h4 class="mb-2 mt-4 text-sm font-semibold">{{ $filesHeading }}</h4>
                 @endif
 
-                @include('filament-solaris::review.files', ['files' => $files, 'keyPrefix' => 'row'])
+                {{-- Scrolls by itself, so a tall file leaves the comment box and the row buttons in view. --}}
+                <div class="max-h-[50dvh] overflow-y-auto" tabindex="0" role="region" aria-label="{{ $filesHeading }}">
+                    @include('filament-solaris::review.files', ['files' => $files, 'keyPrefix' => 'row'])
+                </div>
             @endif
         </section>
 @elseif ($part === 'proposed')

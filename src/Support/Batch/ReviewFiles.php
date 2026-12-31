@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
+use finfo;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -147,19 +148,21 @@ class ReviewFiles
     /**
      * Write one file and describe it as laravel/ai's stored file. The MIME type
      * goes along for disks that answer with what they were given (S3); the
-     * extension carries it for those that look at the file.
+     * extension carries it for those that look at the file. A file without one
+     * gets the type its contents show.
      *
      * @param  array<string, mixed>  $data  the `base64-*` file as an array
      */
     private function write(string $disk, string $folder, int $number, array $data): File
     {
-        $mimeType = $data['mime'] ?? null;
+        $contents = base64_decode($data['base64']);
+        $mimeType = $data['mime'] ?? ((new finfo(FILEINFO_MIME_TYPE))->buffer($contents) ?: null);
         $extension = ($mimeType === null ? null : MimeTypes::getDefault()->getExtensions($mimeType)[0] ?? null) ?? 'bin';
         $path = "{$folder}/{$number}-".Str::random(16).".{$extension}";
 
         $written = Storage::disk($disk)->put(
             $path,
-            base64_decode($data['base64']),
+            $contents,
             array_filter(['visibility' => 'private', 'ContentType' => $mimeType]),
         );
 

@@ -1,12 +1,17 @@
 <?php
 
 use Illuminate\Support\Facades\Storage;
+use Laravel\Ai\Files\Base64Audio;
 use Laravel\Ai\Files\Base64Document;
 use Laravel\Ai\Files\Base64Image;
+use Laravel\Ai\Files\Base64Video;
+use Laravel\Ai\Files\File;
 use Laravel\Ai\Files\ProviderDocument;
 use Laravel\Ai\Files\RemoteImage;
+use Laravel\Ai\Files\StoredAudio;
 use Laravel\Ai\Files\StoredDocument;
 use Laravel\Ai\Files\StoredImage;
+use Laravel\Ai\Files\StoredVideo;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -59,6 +64,39 @@ it('stores files with contents and leaves the others alone', function () {
         ->and(array_slice($files, 1))->toBe($others);
 });
 
+it('swaps each kind of file for its stored counterpart', function (File $file, string $stored) {
+    Storage::fake('local');
+
+    [$swapped] = app(ReviewFiles::class)->store(reviewRun(), [$file]);
+
+    expect($swapped)->toBeInstanceOf($stored)
+        ->and(Storage::disk('local')->get($swapped->path))->toBe('contents');
+})->with([
+    'image' => [fn () => new Base64Image(base64_encode('contents'), 'image/png'), StoredImage::class],
+    'document' => [fn () => new Base64Document(base64_encode('contents'), 'application/pdf'), StoredDocument::class],
+    'audio' => [fn () => new Base64Audio(base64_encode('contents'), 'audio/mpeg'), StoredAudio::class],
+    'video' => [fn () => new Base64Video(base64_encode('contents'), 'video/mp4'), StoredVideo::class],
+]);
+
+it('reads the type of a file without one from its contents', function () {
+    $disk = Storage::fake('local');
+    $options = null;
+
+    $spy = Mockery::mock($disk);
+    $spy->shouldReceive('put')->andReturnUsing(function (string $path, string $contents, array $given) use ($disk, &$options) {
+        $options = $given;
+
+        return $disk->put($path, $contents, $given);
+    });
+    Storage::set('local', $spy);
+
+    [$file] = app(ReviewFiles::class)->store(reviewRun(), [new Base64Document(base64_encode("%PDF-1.4\n"))]);
+
+    expect($file->name())->toBe('file-1.pdf')
+        ->and($file->path)->toEndWith('.pdf')
+        ->and($options['ContentType'])->toBe('application/pdf');
+});
+
 it('keeps two files with the same name', function () {
     Storage::fake('local');
     $run = reviewRun();
@@ -77,7 +115,7 @@ it('names an unnamed file', function () {
     [$image, $unknown, $untyped] = app(ReviewFiles::class)->store(reviewRun(), [
         jpegFile(name: null),
         new Base64Document(base64_encode('x'), 'application/x-nothing-known'),
-        new Base64Document(base64_encode('y')),
+        new Base64Document(base64_encode("\x00\x01\x02\x03")),
     ]);
 
     expect($image->name())->toBe('file-1.jpg')

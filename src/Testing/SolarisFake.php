@@ -202,7 +202,8 @@ abstract class SolarisFake
 
     /**
      * The real code stores files on a disk: fake that disk first unless the
-     * test already did, so a faked call never writes to a real disk (or S3). A disk the test faked is left alone, with its files.
+     * test already did, so a faked call never writes to a real disk (or S3). A
+     * disk the test faked is left alone, with its files.
      */
     protected function ensureFakedDisk(?string $disk): void
     {
