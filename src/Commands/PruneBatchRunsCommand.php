@@ -19,11 +19,13 @@ use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
  *  - --days / batch_tracking.database.pruning.after_days: terminal runs
  *    (Completed/Failed/Discarded) finished before the cutoff;
  *  - --staged-days / batch_tracking.database.pruning.staged_after_days: abandoned
- *    Staged runs whose last activity (updated_at) is before the cutoff. Without
- *    this window Staged runs are never pruned.
+ *    Staged runs whose last activity (updated_at) is before the cutoff, and
+ *    Processing runs with review files that are idle just as long: their
+ *    process was killed, and nothing else would ever delete those files.
+ *    Without this window neither is ever pruned.
  *
- * Runs still in progress — Processing, or Staging (a queued staging run, spec
- * 60) — are never pruned by either window.
+ * Other runs still in progress — Processing without review files, or Staging (a
+ * queued staging run, spec 60) — are never pruned by either window.
  */
 class PruneBatchRunsCommand extends Command
 {
@@ -31,7 +33,7 @@ class PruneBatchRunsCommand extends Command
 
     protected $signature = 'solaris:prune-batches
         {--days= : Delete runs finished more than this many days ago (overrides config).}
-        {--staged-days= : Delete staged runs idle for more than this many days (overrides config).}
+        {--staged-days= : Delete staged runs, and interrupted runs with review files, idle for more than this many days (overrides config).}
         {--force : Run without the production confirmation prompt.}';
 
     protected $description = 'Prune old AiGenerateAction batch runs (and their problems, results and staged rows) from the tracking tables.';
@@ -65,10 +67,14 @@ class PruneBatchRunsCommand extends Command
 
         if ($stagedDays !== null) {
             $cutoff = now()->subDays($stagedDays);
-            $this->comment("Pruning staged runs idle since before {$cutoff->toDateTimeString()}…");
+            $this->comment("Pruning staged and interrupted runs idle since before {$cutoff->toDateTimeString()}…");
 
             $pruned += $this->pruneChunked(fn (): Builder => SolarisBatchRun::query()
-                ->where('status', BatchRunStatus::Staged)
+                ->where(fn (Builder $runs): Builder => $runs
+                    ->where('status', BatchRunStatus::Staged)
+                    ->orWhere(fn (Builder $interrupted): Builder => $interrupted
+                        ->where('status', BatchRunStatus::Processing)
+                        ->whereNotNull('meta->'.ReviewFiles::META)))
                 ->where('updated_at', '<', $cutoff), $kept);
         }
 

@@ -227,7 +227,7 @@ return [
             ],
             'pruning' => [
                 'after_days' => null, // solaris:prune-batches retention; null = must pass --days
-                'staged_after_days' => null, // prune Staged runs idle this long; null = never (or pass --staged-days)
+                'staged_after_days' => null, // prune Staged runs, and interrupted ones with review files, idle this long; null = never (or pass --staged-days)
                 'chunk' => 500,
             ],
         ],

@@ -11,6 +11,7 @@ There is no new migration.
    `batch_tracking.review.files` block: without it the variable is ignored. See
    [Configuration › Review files](documentation/configuration.md#review-files).
 2. **Prune abandoned reviews.** They keep their files. Set `staged_after_days` or `--staged-days`.
+   This window now also prunes runs with review files that were interrupted while `Processing`.
 3. **Rebuild your Filament theme** (`npm run build`): the review uses new Tailwind classes.
 4. **Comments in the overlay now send the files**, as on the review page. This costs more tokens.
 5. **Tests of staged runs:** `assertCalledWithAttachments()` now gets `Stored*` files instead of
@@ -22,8 +23,11 @@ There is no new migration.
 7. **A single `FileUpload` with `->storeFiles(false)`** bound with `attachmentFromUserInput()` is now
    sent to the AI. Before, it was silently dropped.
 
-Reviews opened on 0.5.x keep working, and their files are cleaned from the run when they close.
-A comment on such a review still stores the file's contents in laravel/ai's conversation table.
+Reviews opened on 0.5.x keep working. Their files move to the review disk with the next comment, and
+are deleted when the review closes. If they can't be stored, the comment fails and nothing is sent.
+
+Reviews already closed on 0.5.x keep their files inside the run's encrypted config until
+`solaris:prune-batches --days=N` prunes the run.
 
 ## From 0.4.x to 0.5.0
 

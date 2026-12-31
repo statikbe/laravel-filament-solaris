@@ -937,9 +937,9 @@ Toggle the actions globally with `batch_tracking.completion.failure_report` (def
 php artisan solaris:prune-batches --days=30 --force
 ```
 
-Retention is **opt-in** — pass `--days=N` or set `batch_tracking.database.pruning.after_days` (default `null`); with no window at all (this one or the staged one below), the command refuses and deletes nothing. It removes only **terminal** runs (`Completed`/`Failed`/`Discarded`) finished before the cutoff, in chunks (`batch_tracking.database.pruning.chunk`, default 500); in-flight runs are never touched.
+Retention is **opt-in** — pass `--days=N` or set `batch_tracking.database.pruning.after_days` (default `null`); with no window at all (this one or the staged one below), the command refuses and deletes nothing. It removes only **terminal** runs (`Completed`/`Failed`/`Discarded`) finished before the cutoff, in chunks (`batch_tracking.database.pruning.chunk`, default 500); in-flight runs are never touched by this window.
 
-Abandoned review runs (`Staged`, see [Review before writing](#review-before-writing)) have their own opt-in window, measured from their last activity (a comment, an exclusion, a refine turn): `--staged-days=N` or `batch_tracking.database.pruning.staged_after_days` (default `null`: never pruned). The two windows are independent; the command needs at least one of them.
+Abandoned review runs (`Staged`, see [Review before writing](#review-before-writing)) have their own opt-in window, measured from their last activity (a comment, an exclusion, a refine turn): `--staged-days=N` or `batch_tracking.database.pruning.staged_after_days` (default `null`: never pruned). This window also takes `Processing` runs with [review files](configuration.md#review-files) that were idle as long: their process was killed. The two windows are independent; the command needs at least one of them.
 
 ```bash
 php artisan solaris:prune-batches --days=30 --staged-days=7 --force

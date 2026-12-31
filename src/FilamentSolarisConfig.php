@@ -292,7 +292,7 @@ class FilamentSolarisConfig
         return $days === null ? null : (int) $days;
     }
 
-    /** Idle days after which an abandoned Staged run is pruned; null = never. */
+    /** Idle days after which an abandoned Staged run, or an interrupted one with review files, is pruned; null = never. */
     public function getBatchPruneStagedAfterDays(): ?int
     {
         $days = $this->resolveConfig('batch_tracking.database.pruning.staged_after_days');

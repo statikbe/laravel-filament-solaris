@@ -262,7 +262,9 @@ class SolarisBatchRun extends Model
      */
     private function releaseReviewFilesNow(): void
     {
-        $deleted = (new ReviewFiles)->delete($this);
+        // A comment may have moved a 0.5 review's files to the disk since this instance was loaded.
+        $current = rescue(fn () => static::query()->find($this->getKey(), [$this->getKeyName(), 'meta']));
+        $deleted = (new ReviewFiles)->delete($current ?? $this);
 
         rescue(fn () => $this->getConnection()->transaction(function () use ($deleted): void {
             $stored = static::query()->lockForUpdate()->find($this->getKey(), [$this->getKeyName(), 'meta']);

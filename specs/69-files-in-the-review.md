@@ -38,6 +38,8 @@ Checked on 0.5.2:
 - A comment sent from the review page sends the file again. laravel/ai stores it with the message:
   the full contents, unencrypted, once per call. Its column is a `TEXT`, 64 KB on MySQL, so a normal
   photo fails there: error 1406, "Data too long", confirmed with 132 KB in the column.
+  A review opened on 0.5.x moves its files to the disk before its next comment (section 7), so it
+  doesn't fail there after the update either.
 - A comment sent from the overlay does not send the file, so the AI corrects without seeing it.
 - laravel/ai stores a file on a disk as its path and reads it when needed.
 
@@ -92,18 +94,25 @@ The folder is deleted as soon as the run no longer needs it:
 | Approved, once writing ended (also when it failed: a failed approve can't be retried) | `commit()`, `FinalizeRun` |
 | Discarded | `discard()` |
 | Preparing failed, or nothing was found | `stageInline()`, `stageQueued()`, `FinalizeRun` |
+| The transaction around the staging rolled back | a rollback callback, set in `ReviewFiles::store()` |
 | Pruned | `solaris:prune-batches` |
 
 - One method on `SolarisBatchRun` does it. It deletes `{directory}/{run id}`, built from the run's id
   and never from a stored path, so changed data can't make it delete anything else. The disk and
   directory used are kept in the run's `meta`, as the settings may change in between.
 - The files are then also taken out of the encrypted config, which stays readable. This cleans
-  reviews that were opened on 0.5.x too, with the file still inside.
+  reviews that were opened on 0.5.x too, with the file still inside. Reviews already closed on 0.5.x
+  keep it until the run is pruned.
 - The files are deleted after a surrounding database transaction commits: rolled back, the run is in
   review again and still needs them. `$run->delete()` deletes them too.
 - A failed delete is `report()`ed and never fails the approve or discard. Pruning tries again.
 - The prune command deletes rows in bulk, so it deletes the folders of each chunk first. A run whose
   folder can't be deleted is kept, as only its `meta` says where the files are; the command warns.
+- A rolled back staging leaves no run, so nothing would know of its folder. The callback deletes it
+  only when the run, or its note of the folder, is really gone from the database.
+- A killed process leaves its run `Processing`. `--staged-days` also prunes those that have review
+  files and were idle that long. Runs stuck in `Staging` are not pruned: queued staging doesn't
+  touch `updated_at` while it works, so an idle one can't be told from a busy one.
 - An abandoned review keeps its files until `--staged-days` prunes it, like its rows. The docs should
   say that this now matters more.
 
@@ -169,6 +178,9 @@ Dutch and French; icons through `SolarisIcon`.
 - The files are sent with the first comment turn, also files a configurator restores (those the
   config could not store). Later turns continue the conversation, and
   laravel/ai adds the files again from its history, so sending them each time would only repeat them.
+- A review opened on 0.5.x holds the contents in its config. Before the first call of a turn they are
+  moved to the review disk and the config is saved with the paths, only while the run is still
+  `Staged`. If storing fails, the turn fails before any AI call and the config stays as it was.
 - Without a signed-in user there is no conversation, so every turn sends them.
 - The overlay does the same as the page: `refine()` takes the files from the run's config, not from
   the generator it is called on. This changes spec 59's rule that an action's attachments aren't

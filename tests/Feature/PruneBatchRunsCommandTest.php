@@ -7,7 +7,9 @@ use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
+use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 
 beforeEach(function () {
     foreach (solarisMigrationFiles() as $file) {
@@ -273,4 +275,38 @@ it('keeps the review files of a run whose delete is rolled back', function () {
     DB::transaction(fn () => $run->fresh()->delete());
 
     expect($disk->directoryExists($folder))->toBeFalse();
+});
+
+it('prunes a run with review files that stopped while it was processed', function () {
+    $disk = Storage::fake('reviews');
+    $idle = function (BatchRunStatus $status, int $days): SolarisBatchRun {
+        $run = makeRun($status, null);
+        SolarisBatchRun::whereKey($run->id)->toBase()->update(['updated_at' => now()->subDays($days)]);
+
+        return $run;
+    };
+
+    $crashed = $idle(BatchRunStatus::Processing, 10);
+    giveReviewFile($crashed);
+    $working = $idle(BatchRunStatus::Processing, 2);
+    giveReviewFile($working);
+    $withoutFiles = $idle(BatchRunStatus::Processing, 10);
+
+    // The other window never takes them.
+    $this->artisan('solaris:prune-batches', ['--days' => 1, '--force' => true])->assertSuccessful();
+    expect(SolarisBatchRun::count())->toBe(3);
+
+    $this->artisan('solaris:prune-batches', ['--staged-days' => 7, '--force' => true])->assertSuccessful();
+
+    expect(SolarisBatchRun::pluck('id')->all())->toEqualCanonicalizing([$working->id, $withoutFiles->id])
+        ->and($disk->directories('solaris-reviews'))->toBe(["solaris-reviews/{$working->id}"]);
+});
+
+it('counts a written chunk of a queued approve as activity', function () {
+    $run = makeRun(BatchRunStatus::Processing, null);
+    SolarisBatchRun::whereKey($run->id)->toBase()->update(['updated_at' => now()->subDays(10)]);
+
+    (new DatabaseBatchSink($run->id))->record(new BatchOutcome(1, []));
+
+    expect($run->fresh()->updated_at->isToday())->toBeTrue();
 });

@@ -99,6 +99,12 @@ final readonly class StagedRunConfig
     /** The same config without the run-level files, for a run that is closed (spec 69). */
     public function withoutAttachments(): self
     {
-        return new self(...[...get_object_vars($this), 'attachments' => []]);
+        return $this->withAttachments([]);
+    }
+
+    /** @param  array<int, array<string, mixed>>  $attachments  File::toArray() payloads */
+    public function withAttachments(array $attachments): self
+    {
+        return new self(...[...get_object_vars($this), 'attachments' => $attachments]);
     }
 }

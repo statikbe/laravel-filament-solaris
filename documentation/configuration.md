@@ -410,6 +410,8 @@ Without it, saving a hand edit fails on the unknown column.
 
 An abandoned review also keeps its [files](#review-files) until it is pruned.
 
+The same window prunes a `Processing` run that has review files and no activity for N days: its process was killed while it staged or approved. Other `Processing` runs are never pruned.
+
 A run still being staged on the queue (`Staging`) is never pruned by either window. A run that gets stuck there (a worker killed hard before the batch finished, a queue nobody works) stays `Staging` for good, and the Reviews index and its review page keep polling while it is listed: delete such runs yourself with `$run->delete()` (their staged rows cascade), or end them with `$run->markCompleted(BatchRunStatus::Failed)` so `--days` prunes them. Don't delete them with a bulk query: that leaves their [files](#review-files) on the disk. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
 
 ## Review files
