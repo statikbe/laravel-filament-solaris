@@ -6,6 +6,7 @@ use Illuminate\JsonSchema\Types\IntegerType;
 use Illuminate\JsonSchema\Types\StringType;
 use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
+use Statikbe\FilamentSolaris\Tests\Fixtures\OtherConnectionTask;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategoryPriority;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategoryStatus;
@@ -114,4 +115,10 @@ it('silently ignores columnHint/columnEnum for unknown columns', function () {
     );
 
     expect($props)->not->toHaveKey('nope');
+});
+
+it('reads the table on the connection of the model', function () {
+    OtherConnectionTask::createTable();
+
+    expect(array_keys((new ModelSchemaResolver)->resolve(new JsonSchemaTypeFactory, OtherConnectionTask::class)))->toBe(['title']);
 });

@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
-use Illuminate\Support\Facades\Schema;
 use Statikbe\FilamentSolaris\Contracts\ComponentFactory;
 use Statikbe\FilamentSolaris\Support\Schema\BackedEnumType;
 
@@ -38,7 +37,7 @@ class ModelSchemaResolver
         array $enums = [],
     ): array {
         $model = new $modelClass;
-        $columns = Schema::getColumns($model->getTable());
+        $columns = $model->getConnection()->getSchemaBuilder()->getColumns($model->getTable());
 
         $fillable = $model->getFillable();
         $guarded = $model->getGuarded();
