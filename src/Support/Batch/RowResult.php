@@ -3,6 +3,8 @@
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Laravel\Ai\Files\File;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Support\Concerns\UnserializesWithDefaults;
 
 /**
  * One generated row handed to a Handle destination.
@@ -15,15 +17,18 @@ use Laravel\Ai\Files\File;
  *
  * `output` holds plain values; with `->fieldMetadata()` on (spec 61) `metadata`
  * holds each field's metadata (field => keys, e.g. `['evidence' => 'derived']`),
- * and is [] without it.
+ * and is [] without it. `runData` is the run's private data ({@see AiGenerator::runData()}).
  */
 final readonly class RowResult
 {
+    use UnserializesWithDefaults;
+
     /**
      * @param  array<string, mixed>  $output
      * @param  array<int, File>  $attachments
      * @param  array<string, mixed>  $userInput
      * @param  array<string, array<string, mixed>>  $metadata
+     * @param  array<string, mixed>  $runData
      */
     public function __construct(
         public array $output,
@@ -34,5 +39,6 @@ final readonly class RowResult
         public ?string $runId,
         public array $userInput,
         public array $metadata = [],
+        public array $runData = [],
     ) {}
 }

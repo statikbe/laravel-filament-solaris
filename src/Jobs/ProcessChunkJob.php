@@ -629,6 +629,7 @@ class ProcessChunkJob implements ShouldQueue
             $this->config->runId,
             $this->config->userInput,
             $this->config->sanitizers,
+            $this->config->runData,
         );
     }
 
@@ -649,6 +650,7 @@ class ProcessChunkJob implements ShouldQueue
             $this->config->afterChunkWritten,
             $this->config->collectResults,
             $this->config->runId,
+            $this->config->runData,
         );
     }
 

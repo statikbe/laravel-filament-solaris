@@ -95,6 +95,7 @@ class FinalizeRun implements ShouldQueue
             // No total: a run without source rows (an approved one got it from its staged rows), or
             // an uncountable source, whose rows always count as succeeded or failed.
             nothingFound: $status === BatchRunStatus::Completed && $run->total === null && $run->succeeded + $run->failed === 0,
+            runData: $run->meta['runData'] ?? [],
         );
 
         $message = $run->meta['completionMessage'];

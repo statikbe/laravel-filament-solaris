@@ -80,6 +80,7 @@ class SolarisBatchRun extends Model
      * @param  array<string, mixed>  $userInput
      * @param  array<int, class-string>  $completionHandlers
      * @param  class-string|null  $completionMessage  the CompletionMessage class the worker resolves (spec 56)
+     * @param  array<string, mixed>  $runData  the app's own data (spec 70); only in meta when there is any
      */
     public static function start(
         string $actionName,
@@ -91,6 +92,7 @@ class SolarisBatchRun extends Model
         bool $attachFailureReport,
         bool $collectResults,
         ?string $completionMessage,
+        array $runData = [],
     ): self {
         $run = self::create([
             'action_name' => $actionName,
@@ -104,6 +106,7 @@ class SolarisBatchRun extends Model
                 'attach_failure_report' => $attachFailureReport,
                 'collect_results' => $collectResults,
                 'completionMessage' => $completionMessage,
+                ...($runData === [] ? [] : ['runData' => $runData]),
             ],
             'started_at' => now(),
         ]);

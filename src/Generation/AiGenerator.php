@@ -55,6 +55,7 @@ use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\InlineRunner;
 use Statikbe\FilamentSolaris\Support\Batch\Runners\QueuedRunner;
@@ -63,11 +64,13 @@ use Statikbe\FilamentSolaris\Support\Batch\StagedRowRefinement;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunTenant;
 use Statikbe\FilamentSolaris\Support\Batch\StagingWriter;
+use Statikbe\FilamentSolaris\Support\Batch\WrittenRecord;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
+use Statikbe\FilamentSolaris\Support\PlainValues;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 use Statikbe\FilamentSolaris\Support\UploadedAttachment;
@@ -180,6 +183,9 @@ class AiGenerator
 
     /** @var class-string<StagedRunConfigurator>|null set by {@see reviewUsing()} */
     protected ?string $reviewConfigurator = null;
+
+    /** @var array<string, mixed> set by {@see runData()} */
+    protected array $runData = [];
 
     /** Per-field metadata asked beside every value of a generated row (spec 61); null = off. */
     protected ?FieldMetadata $fieldMetadata = null;
@@ -386,6 +392,35 @@ class AiGenerator
         $this->callSourceData = $sourceData;
 
         return $this;
+    }
+
+    /**
+     * Data for the app's own code, e.g. `['word_list_id' => 5]` (spec 70): in
+     * handlers, write hooks, completion handlers and the completion message, as
+     * {@see RowResult::$runData}, {@see WrittenRecord::$runData} and
+     * {@see BatchSummary::$runData}. The AI never sees it, and neither does a
+     * prompt closure. A review is approved with the data the run started with.
+     *
+     * Plain values only (pass a model's key). Stored readable with the run: ids,
+     * no secrets.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws InvalidArgumentException when a value is not a string, number, boolean, null or an array of these
+     */
+    public function runData(array $data): static
+    {
+        PlainValues::assert($data, 'AiGenerator: ->runData()');
+
+        $this->runData = $data;
+
+        return $this;
+    }
+
+    /** @return array<string, mixed> */
+    public function getRunData(): array
+    {
+        return $this->runData;
     }
 
     public function forLivewire(?object $livewire): static
@@ -1370,7 +1405,8 @@ class AiGenerator
      * position as its run-wide index (a handler's RowResult index / key, a
      * collected result's index). `$options` brings the completion handlers,
      * failure report and completion message; without it the run's stored
-     * completion handlers apply.
+     * completion handlers apply. The run data is the run's own; this generator's
+     * {@see runData()} counts only when the stored config cannot be read.
      *
      * A run staged on the queue ({@see stageQueued()}) is approved on the queue
      * (spec 60): the same claim, then chunked commit jobs write the staged rows
@@ -1442,6 +1478,7 @@ class AiGenerator
                 completionHandlers: $completionHandlers,
                 userInput: $userInput,
                 completionMessage: $options?->getCompletionMessage(),
+                runData: $this->runDataOf($run),
             );
         } catch (Throwable $e) {
             $run->markCompleted(BatchRunStatus::Failed);
@@ -2025,6 +2062,9 @@ class AiGenerator
             throw new InvalidArgumentException('AiGenerator: run '.$run->id.' was staged with a destination its stored config cannot carry; '.($configurator ?? 'its configurator').'::configure() must restore it with ->resultsTo().');
         }
 
+        // A configurator may return a generator of its own; the run data is what the run started with.
+        $generator->runData = $config->run->runData;
+
         $generator->assertRestored($config, $run, $configurator, $queued);
 
         return $generator;
@@ -2302,11 +2342,7 @@ class AiGenerator
      */
     public static function stagedFieldMetadata(SolarisBatchRun $run): ?FieldMetadata
     {
-        try {
-            return self::decryptStagedConfig($run)->run->fieldMetadata;
-        } catch (InvalidArgumentException|UnexpectedValueException) {
-            return null;
-        }
+        return self::storedConfigOf($run)?->fieldMetadata;
     }
 
     /**
@@ -2637,7 +2673,8 @@ class AiGenerator
             ->timeout($batch->timeout)
             ->options(new GenerationOptions($batch->temperature, $batch->maxTokens, $batch->maxSteps, $batch->topP))
             ->eventSource($batch->actionName, $batch->actionClass)
-            ->attachments(self::configFiles($config));
+            ->attachments(self::configFiles($config))
+            ->runData($batch->runData);
 
         if ($batch->modelClass !== null) {
             $this->forModel($batch->modelClass)
@@ -2704,6 +2741,33 @@ class AiGenerator
         }
 
         return $destination;
+    }
+
+    /**
+     * The run data that goes with a run: what a review was staged with, whatever
+     * this generator has. This generator's own for a run without a review, or one
+     * whose stored config cannot be read.
+     *
+     * @return array<string, mixed>
+     */
+    protected function runDataOf(?SolarisBatchRun $run): array
+    {
+        $stored = $run === null ? null : self::storedConfigOf($run);
+
+        return $stored->runData ?? $this->runData;
+    }
+
+    /**
+     * What the run was staged with, from its encrypted config. Null when the
+     * config cannot be read, so the caller has only its own generator to go by.
+     */
+    protected static function storedConfigOf(SolarisBatchRun $run): ?BatchRunConfig
+    {
+        try {
+            return self::decryptStagedConfig($run)->run;
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return null;
+        }
     }
 
     protected static function decryptStagedConfig(SolarisBatchRun $run): StagedRunConfig
@@ -3015,6 +3079,7 @@ class AiGenerator
             rebuildConfig: $rebuildConfig,
             fieldMetadata: $this->fieldMetadata instanceof ClosureFieldMetadata ? null : $this->fieldMetadata,
             extract: $this->inputRows instanceof ExtractedRows,
+            runData: $this->runData,
         );
     }
 
@@ -3117,6 +3182,7 @@ class AiGenerator
             completionMessage: $this->runOptions?->getCompletionMessage(),
             envelopes: $this->fieldEnvelopes(),
             precheck: $this->contextGuard(),
+            runData: $this->runData,
         );
     }
 
@@ -3151,6 +3217,7 @@ class AiGenerator
             completionMessage: $this->runOptions?->getCompletionMessage(),
             envelopes: $this->fieldEnvelopes(),
             precheck: $this->contextGuard(),
+            runData: $this->runData,
         );
     }
 
@@ -3230,6 +3297,7 @@ class AiGenerator
             userInput: $this->resolveUserInput(),
             completionMessage: $this->runOptions?->getCompletionMessage(),
             envelopes: $this->fieldEnvelopes(),
+            runData: $this->runData,
         );
     }
 
@@ -3264,6 +3332,7 @@ class AiGenerator
      */
     protected function buildTerminal(?SolarisBatchRun $run, bool $sanitize = true): RowTerminal
     {
+        $runData = $this->runDataOf($run);
         $keyPrefix = $run->id ?? (string) Str::uuid();
         $sanitizers = $sanitize ? $this->resolveSanitizers() : null;
 
@@ -3274,10 +3343,11 @@ class AiGenerator
                 $run?->id,
                 $this->resolveUserInput(),
                 $sanitizers,
+                $runData,
             );
         }
 
-        return $this->buildRecordWriter($keyPrefix, $sanitizers);
+        return $this->buildRecordWriter($keyPrefix, $sanitizers, $runData);
     }
 
     /**
@@ -3285,8 +3355,9 @@ class AiGenerator
      * and result collection (read at run time, like the other destination values).
      *
      * @param  string  $resultKeyPrefix  prefix of a collected result's key: the run id, or a per-run UUID
+     * @param  array<string, mixed>  $runData
      */
-    protected function buildRecordWriter(string $resultKeyPrefix = '', ?SanitizerExecutor $sanitizers = null): RecordWriter
+    protected function buildRecordWriter(string $resultKeyPrefix = '', ?SanitizerExecutor $sanitizers = null, array $runData = []): RecordWriter
     {
         return new RecordWriter(
             $this->modelClass,
@@ -3296,6 +3367,7 @@ class AiGenerator
             $this->writeDestination()?->getAfterChunkWritten(),
             $this->writeDestination()?->collectsResults() ?? false,
             $resultKeyPrefix,
+            $runData,
         );
     }
 
@@ -3415,6 +3487,7 @@ class AiGenerator
             attachFailureReport: $this->attachesFailureReport(),
             collectResults: $this->collectsResults(),
             completionMessage: $this->queuedCompletionMessage(),
+            runData: $this->runData,
         );
     }
 

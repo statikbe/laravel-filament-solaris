@@ -3,8 +3,10 @@
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Support\Concerns\UnserializesWithDefaults;
 
 /**
  * Path-agnostic, serializable snapshot of a finished records-loop run handed to
@@ -23,13 +25,18 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
  *
  * `message` (spec 56) is the custom completion title resolved from the run's
  * CompletionMessage before the handlers run; null = the default title.
+ *
+ * `runData` (spec 70) is the run's private data ({@see AiGenerator::runData()}).
  */
 final readonly class BatchSummary
 {
+    use UnserializesWithDefaults;
+
     /**
      * @param  array<string, mixed>  $userInput
      * @param  array<int, SolarisBatchResult|CollectedResult>  $results  the first `summary_limit` collected results, by index
      * @param  bool  $nothingFound  a run without source rows whose answer held no records (spec 68)
+     * @param  array<string, mixed>  $runData
      */
     public function __construct(
         public string $actionName,
@@ -45,6 +52,7 @@ final readonly class BatchSummary
         public bool $resultsTruncated = false,
         public ?string $message = null,
         public bool $nothingFound = false,
+        public array $runData = [],
     ) {}
 
     /** A copy carrying `$message` (the custom completion title, spec 56). */
@@ -64,6 +72,7 @@ final readonly class BatchSummary
             resultsTruncated: $this->resultsTruncated,
             message: $message,
             nothingFound: $this->nothingFound,
+            runData: $this->runData,
         );
     }
 

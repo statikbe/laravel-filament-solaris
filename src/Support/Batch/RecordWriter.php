@@ -34,6 +34,7 @@ class RecordWriter implements CollectingTerminal, RowTerminal
      * @param  class-string<AfterChunkWritten>|Closure(array<int, WrittenRecord>): void|null  $afterChunkWritten
      * @param  bool  $collectResults  collect one result per written row, its subject the written model (spec 56)
      * @param  string  $resultKeyPrefix  a collected result's key is "{prefix}:{index}": the run id, or a per-run UUID when untracked
+     * @param  array<string, mixed>  $runData  handed on to the write hooks, never written
      */
     public function __construct(
         private string $modelClass,
@@ -43,6 +44,7 @@ class RecordWriter implements CollectingTerminal, RowTerminal
         private string|Closure|null $afterChunkWritten = null,
         private bool $collectResults = false,
         private string $resultKeyPrefix = '',
+        private array $runData = [],
     ) {}
 
     /**
@@ -54,7 +56,7 @@ class RecordWriter implements CollectingTerminal, RowTerminal
     public function writeRow(mixed $identifier, array|Model|null $input, array $attrs, array $attachments = [], array $metadata = []): WrittenRecord
     {
         // The create terminal ignores the row, so the from-scratch path's null input is safe.
-        return new WrittenRecord($identifier, $this->write($input ?? [], $attrs), $input, $metadata);
+        return new WrittenRecord($identifier, $this->write($input ?? [], $attrs), $input, $metadata, $this->runData);
     }
 
     /** @param  WrittenRecord  $produced */

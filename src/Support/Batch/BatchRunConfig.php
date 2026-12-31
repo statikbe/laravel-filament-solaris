@@ -68,6 +68,9 @@ use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
  * by the configurator of a worker that rebuilds the generator).
  *
  * `extract` (spec 68) marks a Rows::extract() run, whose schema differs slightly.
+ *
+ * `runData` (spec 70) is the app's own data for its handlers and hooks; it never
+ * goes into a prompt.
  */
 final readonly class BatchRunConfig
 {
@@ -88,6 +91,7 @@ final readonly class BatchRunConfig
      * @param  int|array<int, int>  $aiBackoff
      * @param  int|array<int, int>  $handlerBackoff
      * @param  class-string<RetryDecider>|null  $handlerRetryWhen
+     * @param  array<string, mixed>  $runData
      */
     public function __construct(
         public string $actionName,
@@ -130,5 +134,6 @@ final readonly class BatchRunConfig
         public ?string $rebuildConfig = null,
         public ?FieldMetadata $fieldMetadata = null,
         public bool $extract = false,
+        public array $runData = [],
     ) {}
 }

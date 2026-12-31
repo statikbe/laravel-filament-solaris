@@ -40,6 +40,7 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
     /**
      * @param  string  $keyPrefix  the run id, or a per-run UUID when the run is untracked
      * @param  array<string, mixed>  $userInput
+     * @param  array<string, mixed>  $runData
      */
     public function __construct(
         private Handle $handle,
@@ -47,6 +48,7 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
         private ?string $runId,
         private array $userInput,
         private ?SanitizerExecutor $sanitizers = null,
+        private array $runData = [],
     ) {}
 
     /**
@@ -66,6 +68,7 @@ class HandlerTerminal implements CollectingTerminal, RowTerminal
             runId: $this->runId,
             userInput: $this->userInput,
             metadata: $metadata,
+            runData: $this->runData,
         );
 
         if (! $this->handle->isPerChunk()) {
