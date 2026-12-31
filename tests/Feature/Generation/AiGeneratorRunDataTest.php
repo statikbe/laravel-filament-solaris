@@ -9,6 +9,7 @@ use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
@@ -19,8 +20,10 @@ use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
+use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunConfig;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
@@ -43,6 +46,15 @@ class RunDataCompletionMessage implements CompletionMessage
     public function message(BatchSummary $summary, array $results): ?string
     {
         return 'Added to list '.($summary->runData['list_id'] ?? 'none');
+    }
+}
+
+/** Overrides the writer with its 0.6 signature, as an app may. */
+class RunDataOwnWriterGenerator extends AiGenerator
+{
+    protected function buildRecordWriter(string $resultKeyPrefix = '', ?SanitizerExecutor $sanitizers = null): RecordWriter
+    {
+        return parent::buildRecordWriter($resultKeyPrefix, $sanitizers);
     }
 }
 
@@ -147,6 +159,29 @@ function replaceRunDataConfig(SolarisBatchRun $run, string $stored): SolarisBatc
     return $run->fresh();
 }
 
+/** Record what the prompt log and the usage events hold, as text. */
+function recordRunDataTraces(): stdClass
+{
+    config()->set('filament-solaris.prompt_logging.enabled', true);
+    $recorded = (object) ['logged' => [], 'events' => []];
+
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use ($recorded): void {
+        $recorded->logged[] = $event->message.json_encode($event->context);
+    });
+    Event::listen([SolarisResponseReceived::class, SolarisResponseFailed::class], function (object $event) use ($recorded): void {
+        $properties = get_object_vars($event);
+
+        // Its message only: a stack trace holds the generator itself.
+        if (isset($properties['exception'])) {
+            $properties['exception'] = $properties['exception']->getMessage();
+        }
+
+        $recorded->events[] = $event::class.print_r($properties, true);
+    });
+
+    return $recorded;
+}
+
 dataset('run data paths', ['runInline', 'runQueued', 'stageInline', 'stageQueued']);
 
 it('hands run data to the handler, the completion handlers and the message', function (string $method, Closure $destination, bool $perRow) {
@@ -193,15 +228,8 @@ it('keeps run data away from the AI', function () {
     $marker = 'private-marker-7f3a';
     $user = NotifiableUser::query()->firstOrCreate(['email' => 'r@example.test'], ['name' => 'R', 'password' => 'x']);
     $this->actingAs($user);
-    config()->set('filament-solaris.prompt_logging.enabled', true);
-
-    $logged = $events = $promptArguments = $prompts = [];
-    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged): void {
-        $logged[] = $event->message.json_encode($event->context);
-    });
-    Event::listen(SolarisResponseReceived::class, function (SolarisResponseReceived $event) use (&$events): void {
-        $events[] = print_r($event, true);
-    });
+    $recorded = recordRunDataTraces();
+    $promptArguments = $prompts = [];
 
     AiGenerator::fakeEach([
         ['records' => [['name' => 'a']], 'failed' => []],
@@ -233,13 +261,40 @@ it('keeps run data away from the AI', function () {
 
     expect($run->meta['runData'])->toBe(['secret' => $marker])
         ->and(implode($prompts))->not->toContain($marker)
-        ->and($logged)->not->toBeEmpty()
-        ->and(implode($logged))->not->toContain($marker)
-        ->and($events)->toHaveCount(2)
-        ->and(implode($events))->not->toContain($marker)
+        ->and($recorded->logged)->not->toBeEmpty()
+        ->and(implode($recorded->logged))->not->toContain($marker)
+        ->and($recorded->events)->toHaveCount(2)
+        ->and(implode($recorded->events))->not->toContain($marker)
         ->and($html)->toContain('wire:id')->not->toContain($marker)
         ->and($promptArguments)->not->toBeEmpty()->each->toBe([['lang' => 'nl']]);
 });
+
+it('keeps run data away from the AI inline and queued, also when the call fails', function (string $method, bool $perRow, bool $fails) {
+    $marker = 'private-marker-7f3a';
+    $recorded = recordRunDataTraces();
+    $prompts = [];
+
+    $fails
+        ? AiGenerator::fakeError('provider down')
+        : AiGenerator::fake($perRow ? ['name' => 'a'] : ['records' => [['_index' => 0, 'name' => 'a']], 'failed' => []]);
+
+    $rows = Rows::from([['name' => 'x']]);
+    runDataGenerator(Handle::using(RecordingRowHandler::class), ['secret' => $marker], $perRow ? $rows->onePerCall() : $rows)->{$method}();
+
+    AiGenerator::assertPrompted(function (AgentPrompt $prompt) use (&$prompts): bool {
+        $prompts[] = $prompt->prompt.$prompt->agent->instructions();
+
+        return true;
+    });
+
+    expect(implode($prompts))->toContain('Name it.')->not->toContain($marker)
+        ->and(implode($recorded->logged))->not->toContain($marker)
+        ->and($recorded->events)->toHaveCount(1)
+        ->and($recorded->events[0])->toStartWith($fails ? SolarisResponseFailed::class : SolarisResponseReceived::class)
+        ->not->toContain($marker);
+})->with(['runInline', 'runQueued'])
+    ->with(['batched' => false, 'one call per row' => true])
+    ->with(['answered' => false, 'failed' => true]);
 
 it('approves with the run data of the start', function (string $method) {
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'a']], 'failed' => []]);
@@ -252,16 +307,19 @@ it('approves with the run data of the start', function (string $method) {
         ->and(RecordingHandler::$received[0]->runData)->toBe(['list_id' => 1]);
 })->with(['stageInline', 'stageQueued']);
 
-it('approves with its own run data when the stored config cannot be read', function () {
+it('approves with the run data in meta when the stored config cannot be read', function (array $started) {
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'a']], 'failed' => []]);
     $destination = fn (): Handle => Handle::using(RecordingRowHandler::class);
 
-    $run = replaceRunDataConfig(runDataGenerator($destination(), ['list_id' => 1])->stageInline(), 'unreadable');
+    $run = replaceRunDataConfig(runDataGenerator($destination(), $started)->stageInline(), 'unreadable');
     $summary = runDataGenerator($destination(), ['list_id' => 2])->commit($run);
 
-    expect(RecordingRowHandler::$received[0]->runData)->toBe(['list_id' => 2])
-        ->and($summary->runData)->toBe(['list_id' => 2]);
-});
+    expect(RecordingRowHandler::$received[0]->runData)->toBe($started)
+        ->and($summary->runData)->toBe($started);
+})->with([
+    'started with run data' => [['list_id' => 1]],
+    'started without' => [[]],
+]);
 
 it('keeps the stored run data when a configurator returns another generator', function (string $method) {
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'a']], 'failed' => []]);
@@ -288,6 +346,31 @@ it('refuses a closure, model or object', function (Closure $value, string $messa
     'model' => [fn (): SeedCategory => new SeedCategory, 'Pass its key.'],
     'object' => [fn (): stdClass => new stdClass, 'list is a stdClass.'],
 ]);
+
+it('refuses run data on a single call', function () {
+    AiGenerator::fake(['name' => 'a']);
+    $generator = fn (array $runData): AiGenerator => AiGenerator::make()
+        ->prompt('Name it.')->forModel(SeedCategory::class)->only(['name'])->runData($runData);
+
+    expect(fn () => $generator(['list_id' => 5])->runInline())
+        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->runData() needs ->resultsTo(); a single call hands its result back to you.');
+    AiGenerator::assertNotCalled();
+
+    expect($generator([])->runInline()->data)->toBe(['name' => 'a']);
+});
+
+it('hands run data to the hooks of a generator with its own record writer', function () {
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'a']], 'failed' => []]);
+
+    RunDataOwnWriterGenerator::make()
+        ->prompt('Name it.')->forModel(SeedCategory::class)->only(['name'])
+        ->inputRows(Rows::from([['name' => 'x']]))
+        ->resultsTo(Create::records()->afterWritten(RecordingAfterWritten::class))
+        ->runData(['list_id' => 5])
+        ->runInline();
+
+    expect(RecordingAfterWritten::$received[0]->runData)->toBe(['list_id' => 5]);
+});
 
 it('stores a run without run data as before', function () {
     AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'a']], 'failed' => []]);

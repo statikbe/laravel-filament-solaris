@@ -1405,8 +1405,8 @@ class AiGenerator
      * position as its run-wide index (a handler's RowResult index / key, a
      * collected result's index). `$options` brings the completion handlers,
      * failure report and completion message; without it the run's stored
-     * completion handlers apply. The run data is the run's own; this generator's
-     * {@see runData()} counts only when the stored config cannot be read.
+     * completion handlers apply. The run data is what the run started with,
+     * never this generator's {@see runData()}.
      *
      * A run staged on the queue ({@see stageQueued()}) is approved on the queue
      * (spec 60): the same claim, then chunked commit jobs write the staged rows
@@ -2744,22 +2744,25 @@ class AiGenerator
     }
 
     /**
-     * The run data that goes with a run: what a review was staged with, whatever
-     * this generator has. This generator's own for a run without a review, or one
-     * whose stored config cannot be read.
+     * The run data that goes with a run. A staged run always has its own: from
+     * its encrypted config, or from its meta when that cannot be read. Never this
+     * generator's: worked out again at the approve, it could link the rows to
+     * another parent. This generator's own applies to any other run.
      *
      * @return array<string, mixed>
      */
     protected function runDataOf(?SolarisBatchRun $run): array
     {
-        $stored = $run === null ? null : self::storedConfigOf($run);
+        if (! isset($run->meta['staging'])) {
+            return $this->runData;
+        }
 
-        return $stored->runData ?? $this->runData;
+        return self::storedConfigOf($run)->runData ?? $run->meta['runData'] ?? [];
     }
 
     /**
      * What the run was staged with, from its encrypted config. Null when the
-     * config cannot be read, so the caller has only its own generator to go by.
+     * config cannot be read.
      */
     protected static function storedConfigOf(SolarisBatchRun $run): ?BatchRunConfig
     {
@@ -3347,7 +3350,7 @@ class AiGenerator
             );
         }
 
-        return $this->buildRecordWriter($keyPrefix, $sanitizers, $runData);
+        return $this->buildRecordWriter($keyPrefix, $sanitizers)->withRunData($runData);
     }
 
     /**
@@ -3355,9 +3358,8 @@ class AiGenerator
      * and result collection (read at run time, like the other destination values).
      *
      * @param  string  $resultKeyPrefix  prefix of a collected result's key: the run id, or a per-run UUID
-     * @param  array<string, mixed>  $runData
      */
-    protected function buildRecordWriter(string $resultKeyPrefix = '', ?SanitizerExecutor $sanitizers = null, array $runData = []): RecordWriter
+    protected function buildRecordWriter(string $resultKeyPrefix = '', ?SanitizerExecutor $sanitizers = null): RecordWriter
     {
         return new RecordWriter(
             $this->modelClass,
@@ -3367,7 +3369,6 @@ class AiGenerator
             $this->writeDestination()?->getAfterChunkWritten(),
             $this->writeDestination()?->collectsResults() ?? false,
             $resultKeyPrefix,
-            $runData,
         );
     }
 
@@ -3516,7 +3517,8 @@ class AiGenerator
      * 8 conversational batch, 7 both schemas, 3 rows without destination,
      * 4 Create/Update without forModel() (spec 52: Handle without any schema),
      * 5 update without source rows,
-     * 10 Inline options on a single call, 9 queued without a destination.
+     * 10 Inline options on a single call, 9 queued without a destination,
+     * then run data on a single call (spec 70).
      * Rules 1–2 (a second resultsTo()/inputRows()) throw at the setter.
      */
     protected function validateRun(bool $queued, Inline|Queued|null $options): void
@@ -3553,6 +3555,10 @@ class AiGenerator
 
         if ($queued && ! $hasDestination) {
             throw new InvalidArgumentException('AiGenerator: ->runQueued() needs ->resultsTo(Create::records() | Update::records() | Handle::…); a single call cannot be queued.');
+        }
+
+        if ($this->runData !== [] && ! $hasDestination) {
+            throw new InvalidArgumentException('AiGenerator: ->runData() needs ->resultsTo(); a single call hands its result back to you.');
         }
     }
 

@@ -8,6 +8,8 @@ use InvalidArgumentException;
 /**
  * Checks values an app hands over to be stored with a run: they have to come
  * back the same from the queue and the database, so only plain ones will do.
+ * One difference is left: a float without decimals, such as `1.0`, comes back as
+ * `1` from JSON.
  *
  * @internal
  */

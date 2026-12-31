@@ -48,6 +48,19 @@ class RecordWriter implements CollectingTerminal, RowTerminal
     ) {}
 
     /**
+     * A copy that hands `$runData` on to the write hooks.
+     *
+     * @param  array<string, mixed>  $runData
+     */
+    public function withRunData(array $runData): static
+    {
+        $writer = clone $this;
+        $writer->runData = $runData;
+
+        return $writer;
+    }
+
+    /**
      * @param  array<string, mixed>|Model|null  $input
      * @param  array<string, mixed>  $attrs
      * @param  array<int, File>  $attachments  ignored: write-back has nowhere to put files
