@@ -211,11 +211,15 @@ trait HasAttachments
 
         $fields = collect($this->getLivewire()->getCachedSchemas())
             ->filter()
-            ->flatMap(fn (Schema $schema): array => $this->fieldsIn($schema))
-            ->sortBy(fn (Field $component): bool => $component->isHidden());
+            ->flatMap(fn (Schema $schema): array => $this->fieldsIn($schema));
 
         foreach (array_unique([$rawPath, $relativePath]) as $statePath) {
-            $holders = $fields->filter(fn (Field $component): bool => $component->getStatePath() === $statePath)->values()->all();
+            // Sorted after the filter: visibility closures of other fields are not ours to run.
+            $holders = $fields
+                ->filter(fn (Field $component): bool => $component->getStatePath() === $statePath)
+                ->sortBy(fn (Field $component): bool => $component->isHidden())
+                ->values()
+                ->all();
 
             if ($holders === []) {
                 continue;
