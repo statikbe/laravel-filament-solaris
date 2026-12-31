@@ -41,7 +41,11 @@ abstract class SolarisAction extends Action
      */
     protected Lab|array|string|Closure|null $provider = null;
 
-    protected string|Closure|null $model = null;
+    /**
+     * The AI model. Not `$model`: that is Filament's Eloquent class of the
+     * action's record, and `getRecord()` drops any record of another class.
+     */
+    protected string|Closure|null $aiModel = null;
 
     protected int|Closure|null $timeout = null;
 
@@ -99,7 +103,7 @@ abstract class SolarisAction extends Action
         $this->provider = $provider;
 
         if ($model !== null) {
-            $this->model = $model;
+            $this->aiModel = $model;
         }
 
         return $this;
@@ -211,7 +215,7 @@ abstract class SolarisAction extends Action
 
         return [
             'provider' => $provider,
-            'model' => $this->evaluate($this->model),
+            'model' => $this->evaluate($this->aiModel),
         ];
     }
 
