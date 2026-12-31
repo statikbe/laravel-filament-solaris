@@ -1,6 +1,6 @@
 # 68 — Extract records, uploads in `AiGenerator`, publish tag (0.5.2)
 
-> **Status:** Implemented (2026-12-31). Decisions in §6.
+> **Status:** Released in 0.5.2 (2026-12-31). Decisions in §6.
 > **Context:** findings 2, 3 and 11 of [67](67-findings-from-manabi.md). Additive, no breaking
 > changes, meant for 0.5.2.
 
@@ -154,6 +154,9 @@ AiGenerateAction::make('importPriceList')
 **By hand, before the release:** the six Manabi photos with Haiku 5.5 and Sonnet 5.6, with the
 "ignore the number" line removed from the app's prompt. All 60 words should come back with Sonnet;
 Haiku shows whether the new instructions helped.
+
+**Result (2026-12-31):** Haiku 5.5 and Sonnet 5.6 both read all 60 words, in order (one run each,
+through Manabi's import service).
 
 ## 6. Decisions (Sten, 2026-12-30)
 

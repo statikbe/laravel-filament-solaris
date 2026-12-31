@@ -11,9 +11,9 @@
 
 | | |
 |---|---|
-| Suite | 2284 Pest tests (observed 2026-12-30 on `main`, `--parallel`), PHPStan level 5 |
+| Suite | 2344 Pest tests (2026-12-31, CI), PHPStan level 5 |
 | Numbered specs | 68 in `specs/` |
-| Release | 0.5.1 (2026-12-30), on GitHub and Packagist |
+| Release | 0.5.2 (2026-12-31), on GitHub and Packagist |
 | In use | Manabi (photo import with review, since 0.5.1) |
 
 ---
@@ -63,7 +63,7 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 
 | Release | Topic | Spec |
 |---|---|---|
-| **0.5.2** | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), implemented, not released |
+| **0.5.2** ✅ | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), released |
 | **0.6** | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | none yet |
 | | Fixed attributes on `Create::records()` (F6; the same as knxcou's `recordAttributes()` in Track B) and run context that stays out of the prompt (F5) | none yet |
 | | Queue a class handler without source rows from `AiGenerateAction` (F4) | none yet |
