@@ -8,6 +8,7 @@ use Statikbe\FilamentSolaris\Contracts\ComponentFactory;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Support\UserInput;
+use Statikbe\FilamentSolaris\Support\UserInputUploads;
 
 abstract class AbstractPromptBuilder implements PromptBuilder
 {
@@ -38,6 +39,7 @@ abstract class AbstractPromptBuilder implements PromptBuilder
 
     /**
      * Build the standard view data array shared across all prompt builders.
+     * Uploads are left out of the user input: they reach the AI as attachments.
      *
      * @param  array<string, mixed>  $sourceData
      * @param  array<string, ComponentFactory>  $factories
@@ -59,7 +61,7 @@ abstract class AbstractPromptBuilder implements PromptBuilder
             'record' => $record,
             'locale' => $locale,
             'localeName' => $this->resolveLocaleName($locale),
-            'userInput' => $userInput,
+            'userInput' => UserInputUploads::without($userInput),
         ];
     }
 }

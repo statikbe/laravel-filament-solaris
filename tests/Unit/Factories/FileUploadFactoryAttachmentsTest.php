@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Http\UploadedFile;
 use Laravel\Ai\Files\Audio;
 use Laravel\Ai\Files\Base64Audio;
 use Laravel\Ai\Files\Base64Document;
@@ -130,4 +131,16 @@ it('builds multiple Base64 attachments from a multi-upload state map', function 
     expect($result)->toHaveCount(2)
         ->and($result[0])->toBeInstanceOf(Base64Image::class)
         ->and($result[1])->toBeInstanceOf(Base64Document::class);
+});
+
+it('attaches a bare upload, as a single FileUpload without storeFiles() gives, like a list of one', function () {
+    $livewire = FileUploadFactory::toAttachments(createTempUploadedFile('spec.pdf', 'application/pdf', '%PDF-1.4 fake'), null);
+    $laravel = FileUploadFactory::toAttachments(UploadedFile::fake()->createWithContent('spec.pdf', '%PDF-1.4 fake'), null);
+
+    foreach ([$livewire, $laravel] as $result) {
+        expect($result)->toHaveCount(1)
+            ->and($result[0])->toBeInstanceOf(Base64Document::class)
+            ->and($result[0]->name())->toBe('spec.pdf')
+            ->and($result[0]->content())->toBe('%PDF-1.4 fake');
+    }
 });

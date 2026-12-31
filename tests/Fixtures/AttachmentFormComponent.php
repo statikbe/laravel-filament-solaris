@@ -57,6 +57,20 @@ class AttachmentFormComponent extends FormsComponent
             ->attachmentFromUserInput('extra_image');
     }
 
+    /** Filament does not store these: the user input holds the upload objects. */
+    public function summarizeUnstoredUploadsAction(): AiFormAction
+    {
+        return $this->aiAction('summarizeUnstoredUploads')
+            ->userInput(
+                UserInput::make()->fields([
+                    FileUpload::make('document')->storeFiles(false),
+                    FileUpload::make('documents')->multiple()->storeFiles(false),
+                    TextInput::make('tone'),
+                ])
+            )
+            ->attachmentFromUserInput(['document', 'documents']);
+    }
+
     public function summarizeWithClosureAction(): AiFormAction
     {
         return $this->aiAction('summarizeWithClosure')

@@ -21,8 +21,9 @@ class FileUploadFactory extends ComponentFactory
     /**
      * Convert FileUpload form-state value(s) into laravel/ai attachment objects.
      *
-     * Handles three state shapes:
-     *   - `[uuid => TemporaryUploadedFile, ...]` — fresh Livewire upload (single or multi)
+     * Handles four shapes:
+     *   - `[uuid => TemporaryUploadedFile, ...]` — fresh Livewire upload in form state (single or multi)
+     *   - `UploadedFile` — a single upload in an action's data, with `->storeFiles(false)`
      *   - `string` — a persisted filesystem path
      *   - `array<string>` — multiple persisted paths
      *
@@ -57,20 +58,12 @@ class FileUploadFactory extends ComponentFactory
 
         $attachments = [];
 
-        if (is_array($value)) {
-            foreach ($value as $entry) {
-                if ($entry instanceof TemporaryUploadedFile) {
-                    $attachments[] = self::attachmentFromUpload($entry);
-                } elseif (is_string($entry) && filled($entry)) {
-                    $attachments[] = self::attachmentFromStorage($entry, $disk);
-                }
+        foreach (is_array($value) ? $value : [$value] as $entry) {
+            if ($entry instanceof UploadedFile) {
+                $attachments[] = self::attachmentFromUpload($entry);
+            } elseif (is_string($entry) && filled($entry)) {
+                $attachments[] = self::attachmentFromStorage($entry, $disk);
             }
-
-            return $attachments;
-        }
-
-        if (is_string($value)) {
-            $attachments[] = self::attachmentFromStorage($value, $disk);
         }
 
         return $attachments;

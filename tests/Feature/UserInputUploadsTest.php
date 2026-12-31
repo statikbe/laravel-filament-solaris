@@ -124,6 +124,18 @@ it('has no user context in the prompt when the user only uploaded files', functi
     AiGenerateAction::assertPrompted(fn ($prompt): bool => ! str_contains($prompt->prompt, '## User context'));
 });
 
+it('sends a single upload to the AI', function () {
+    AiGenerateAction::fakeEach([uploadRunResponse()]);
+
+    Livewire::test(UploadReviewGenerateComponent::class)->callAction('importDocument', [
+        'document' => UploadedFile::fake()->createWithContent('a.pdf', '%PDF-1.4 a'),
+    ]);
+
+    AiGenerateAction::assertPrompted(fn ($prompt): bool => $prompt->attachments->count() === 1
+        && $prompt->attachments->first()->content() === '%PDF-1.4 a'
+        && ! str_contains($prompt->prompt, '## User context'));
+});
+
 it('leaves uploads out of the prompt of a single call', function () {
     AiGenerateAction::fake(['title' => 'x']);
     $received = null;

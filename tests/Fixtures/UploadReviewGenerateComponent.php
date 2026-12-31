@@ -26,6 +26,19 @@ class UploadReviewGenerateComponent extends FormsComponent
         return $this->documentsAction('queuedImportDocuments')->createRecords()->queued();
     }
 
+    /** One upload instead of a list, and no review. */
+    public function importDocumentAction(): AiGenerateAction
+    {
+        return AiGenerateAction::make('importDocument')
+            ->forModel(SeedCategory::class)
+            ->only(['name', 'description'])
+            ->userInput(UserInput::make()->fields([FileUpload::make('document')->storeFiles(false)]))
+            ->attachmentFromUserInput('document')
+            ->extract()
+            ->prompt('Read the categories.')
+            ->createRecords();
+    }
+
     private function documentsAction(string $name): AiGenerateAction
     {
         return AiGenerateAction::make($name)

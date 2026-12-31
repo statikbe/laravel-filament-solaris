@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Files\Base64Audio;
 use Laravel\Ai\Files\Base64Image;
@@ -217,3 +218,24 @@ it('merges form field + closure channels', function () {
         expect($attachments)->toHaveCount(2);
     });
 });
+
+it('sends uploads in the user input as attachments, not in the prompt', function (array $names, bool $multiple) {
+    AiFormAction::fake(['summary' => 'Test']);
+
+    $uploads = array_map(fn (string $name): UploadedFile => UploadedFile::fake()->createWithContent($name, '%PDF-1.4 '.$name), $names);
+
+    Livewire::test(AttachmentFormComponent::class)
+        ->fillForm(['title' => 'Hello'])
+        ->callAction('summarizeUnstoredUploads', [
+            ...($multiple ? ['documents' => $uploads] : ['document' => $uploads[0]]),
+            'tone' => 'formal',
+        ])
+        ->assertHasNoActionErrors();
+
+    AiFormAction::assertPrompted(fn ($prompt): bool => $prompt->attachments->count() === count($names)
+        && str_contains($prompt->prompt, "## Additional User Instructions\n\n- Tone: formal\n")
+        && ! str_contains($prompt->prompt, '- Document'));
+})->with([
+    'single' => [['a.pdf'], false],
+    'multiple' => [['a.pdf', 'b.pdf'], true],
+]);
