@@ -268,6 +268,18 @@ class FilamentSolarisConfig
         return (bool) $this->resolveConfig('batch_tracking.review.notify', true);
     }
 
+    /** The private disk a run's review files are stored on (spec 69). */
+    public function getReviewFilesDisk(): string
+    {
+        return (string) $this->resolveConfig('batch_tracking.review.files.disk', 'local');
+    }
+
+    /** The folder on that disk, without surrounding slashes. */
+    public function getReviewFilesDirectory(): string
+    {
+        return trim((string) $this->resolveConfig('batch_tracking.review.files.directory', 'solaris-reviews'), '/');
+    }
+
     public function shouldAttachBatchFailureReport(): bool
     {
         return (bool) $this->resolveConfig('batch_tracking.completion.failure_report', true);

@@ -238,6 +238,10 @@ return [
         ],
         'review' => [
             'notify' => true, // tell the stager when a queued review is ready (or failed to prepare); independent of completion.notify
+            'files' => [ // the uploads of a reviewed run, one copy per run
+                'disk' => env('FILAMENT_SOLARIS_REVIEW_DISK', 'local'), // private, shared by web servers and workers
+                'directory' => 'solaris-reviews',
+            ],
         ],
         'queue' => [
             'name' => null, // queue for the batch, its jobs and the finalizer; null = app default

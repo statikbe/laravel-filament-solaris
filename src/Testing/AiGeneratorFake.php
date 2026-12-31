@@ -30,6 +30,11 @@ class AiGeneratorFake extends SolarisFake
         return AiGenerator::class;
     }
 
+    protected function activated(): void
+    {
+        $this->fakeReviewFilesDisk();
+    }
+
     public function reply(string $prompt, Collection $attachments, TextProvider $provider, string $model): mixed
     {
         $response = $this->nextResponseOrFailure();

@@ -3,14 +3,19 @@
 namespace Statikbe\FilamentSolaris\Testing;
 
 use Closure;
+use Illuminate\Filesystem\LocalFilesystemAdapter;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Prompts\ImagePrompt;
 use Laravel\Ai\Prompts\TranscriptionPrompt;
 use LogicException;
 use PHPUnit\Framework\Assert;
+use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\FilamentSolarisServiceProvider;
 use Statikbe\FilamentSolaris\Support\HandlerInvocations;
+use Throwable;
 
 /**
  * Shared base of the Solaris fakes: activation, reset, call recording and the
@@ -46,9 +51,16 @@ abstract class SolarisFake
         $fake = new static;
 
         FakeRouter::register(static::callerClass(), $fake);
+        $fake->activated();
 
         return $fake;
     }
+
+    /**
+     * Setup a fake needs however it was activated (activate(), fakeEach(),
+     * activateError()).
+     */
+    protected function activated(): void {}
 
     /**
      * Stop answering the caller's AI calls.
@@ -186,6 +198,52 @@ abstract class SolarisFake
     protected function record(array $call): void
     {
         $this->calls[] = $call;
+    }
+
+    /**
+     * The real code stores files on a disk: fake that disk first unless the
+     * test already did, so a faked call never writes to a real disk (or S3). A disk the test faked is left alone, with its files.
+     */
+    protected function ensureFakedDisk(?string $disk): void
+    {
+        $disk ??= config('filesystems.default');
+
+        if (is_string($disk) && ! self::isFakedDisk($disk)) {
+            Storage::fake($disk);
+        }
+    }
+
+    /**
+     * Whether the disk is one of Laravel's testing disks: Storage::fake() and
+     * Storage::persistentFake() both install a local disk rooted under
+     * storage/framework/testing/disks (also with a parallel-testing suffix).
+     */
+    protected static function isFakedDisk(string $disk): bool
+    {
+        try {
+            $filesystem = Storage::disk($disk);
+        } catch (Throwable) {
+            return false; // e.g. an S3 disk without its SDK: replace it with a fake
+        }
+
+        return $filesystem instanceof LocalFilesystemAdapter
+            && str_starts_with($filesystem->path(''), storage_path('framework/testing/disks/'));
+    }
+
+    /**
+     * Point the review files (spec 69) at a fake disk of their own, unless the
+     * test faked the configured one: tests then write no real files, and the
+     * app's other disks are left alone.
+     */
+    protected function fakeReviewFilesDisk(): void
+    {
+        if (self::isFakedDisk(FilamentSolaris::config()->getReviewFilesDisk())) {
+            return;
+        }
+
+        Storage::fake('solaris-review-testing');
+
+        config([FilamentSolarisServiceProvider::PACKAGE_NAME.'.batch_tracking.review.files.disk' => 'solaris-review-testing']);
     }
 
     /**
