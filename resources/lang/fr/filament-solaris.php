@@ -75,6 +75,7 @@ return [
         'not_staged' => 'Cette exécution n\'attend pas de revue (statut : :status).',
         'not_owner' => 'Cette revue appartient à un autre utilisateur.',
         'not_reviewable' => 'Cette exécution n\'a pas de propriétaire et ne peut donc pas être revue ici.',
+        'unreadable_config' => 'Les paramètres de cette revue ne peuvent plus être lus. Abandonnez-la et recommencez.',
         'closed' => 'Cette revue est clôturée (statut : :status).',
         'run_status' => [
             'pending' => 'en attente',

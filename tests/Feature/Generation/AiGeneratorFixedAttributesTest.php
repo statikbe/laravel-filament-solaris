@@ -1,13 +1,17 @@
 <?php
 
 use Carbon\CarbonImmutable;
+use Filament\Notifications\Notification;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Auth\User;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\ReviewOperation;
+use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\Inline;
@@ -415,7 +419,7 @@ it('refuses to stage when they cannot be stored with the run', function () {
     Crypt::clearResolvedInstances();
 
     expect(fn () => fixedAttributesGenerator(['project_id' => 5])->stageInline())
-        ->toThrow(InvalidArgumentException::class, 'a config that cannot be stored')
+        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->fixedAttributes() are stored with a run under review, but this run has a config that cannot be stored (')
         ->and(SolarisBatchRun::count())->toBe(0);
     AiGenerator::assertNotCalled();
 });
@@ -478,8 +482,8 @@ it('refuses a refine or approve when the stored values cannot be read', function
     $run->stagedRecords()->sole()->update(['draft_comment' => 'Capitals, please.']);
 
     expect(fn () => fixedAttributesGenerator(['project_id' => 2])->{$step}($run))->toThrow(
-        InvalidArgumentException::class,
-        "AiGenerator: the fixed attributes of run {$run->id} cannot be read; discard the review and start again.",
+        StagedRunException::class,
+        'The settings of this review can no longer be read. Discard it and start again.',
     )
         ->and($run->fresh()->status)->toBe(BatchRunStatus::Staged)
         ->and($run->stagedRecords()->count())->toBe(1)
@@ -489,6 +493,15 @@ it('refuses a refine or approve when the stored values cannot be read', function
     fixedAttributesGenerator()->discard($run);
     expect($run->fresh()->status)->toBe(BatchRunStatus::Discarded);
 })->with(['stageInline', 'stageQueued'])->with(['refine', 'commit']);
+
+it('tells the reviewer to discard when the stored values cannot be read', function () {
+    fakeFixedAttributesAnswer(['title' => 'a']);
+    $this->actingAs($user = (new User)->forceFill(['id' => 7]));
+    $run = breakFixedAttributesConfig(fixedAttributesGenerator(['project_id' => 1])->forUser($user)->stageInline());
+
+    expect(ReviewOperation::Commit->handle($run->id, fn (): AiGenerator => fixedAttributesGenerator()))->toBeFalse();
+    Notification::assertNotified('The settings of this review can no longer be read. Discard it and start again.');
+});
 
 it('never takes those of the approving generator for a run without them', function (bool $readable) {
     fakeFixedAttributesAnswer(['title' => 'a']);

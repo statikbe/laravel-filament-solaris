@@ -909,7 +909,7 @@ $summary = $generator()->commit($run, $options);                 // BatchSummary
 
 Configuration mistakes throw an `InvalidArgumentException` and leave the run as it was: `stageInline()` or `commit()` without `resultsTo()`, and `refine()` without `forModel()` or `->schema()`.
 
-A run with fixed attributes keeps them in its encrypted config only. When that config can't be read any more, `refine()` and `commit()` throw an `InvalidArgumentException` rather than write rows without them: discard the run and start again. Run data is then read from `meta.runData`.
+A run with fixed attributes keeps them in its encrypted config only. When that config can't be read any more, `refine()` and `commit()` throw a `StagedRunException` rather than write rows without them: discard the run and start again. Run data is then read from `meta.runData`.
 
 ### Run and staged rows
 

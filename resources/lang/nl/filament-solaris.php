@@ -75,6 +75,7 @@ return [
         'not_staged' => 'Deze run wacht niet op een review (status: :status).',
         'not_owner' => 'Deze review is van een andere gebruiker.',
         'not_reviewable' => 'Deze run heeft geen eigenaar en kan hier dus niet nagekeken worden.',
+        'unreadable_config' => 'De instellingen van deze review kunnen niet meer gelezen worden. Verwerp de review en begin opnieuw.',
         'closed' => 'Deze review is afgesloten (status: :status).',
         'run_status' => [
             'pending' => 'in wachtrij',

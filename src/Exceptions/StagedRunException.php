@@ -37,6 +37,12 @@ class StagedRunException extends RuntimeException
         return new self((string) filament_solaris_trans('review.notifications.not_found'));
     }
 
+    /** The run needs its encrypted config, and that is gone or cannot be decrypted (a rotated app key, say). */
+    public static function unreadableConfig(): self
+    {
+        return new self((string) filament_solaris_trans('review.unreadable_config'));
+    }
+
     /** A refine turn with no commented, non-excluded rows to send. */
     public static function nothingToRefine(): self
     {

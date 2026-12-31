@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| Suite | 2700 Pest tests (2026-12-31), PHPStan level 5 |
+| Suite | 2884 Pest tests (2026-12-31), PHPStan level 5 |
 | Numbered specs | 70 in `specs/` |
 | Release | 0.6.0 (2026-12-31), on GitHub and Packagist |
 | In use | Manabi (photo import with review, since 0.5.1) |

@@ -79,6 +79,7 @@ return [
         'not_staged' => 'This run is not awaiting review (status: :status).',
         'not_owner' => 'This review belongs to another user.',
         'not_reviewable' => 'This run has no owner, so it cannot be reviewed here.',
+        'unreadable_config' => 'The settings of this review can no longer be read. Discard it and start again.',
         'closed' => 'This review is closed (status: :status).',
         'run_status' => [
             'pending' => 'pending',

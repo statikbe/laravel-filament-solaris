@@ -865,7 +865,7 @@ class AiGenerator
 
         // An approve needs them from the stored config, so a config that cannot be stored fails before the AI call.
         if ($this->fixedAttributes() !== []) {
-            $this->ensureStorableStagedConfig();
+            $this->ensureStorableStagedConfig('->fixedAttributes() are stored with a run under review, but this run has');
         }
 
         // Before the run exists: a schema that fails to resolve leaves no run behind.
@@ -995,9 +995,11 @@ class AiGenerator
      * for a run that is not saved. A sanitizer or schema object that does not
      * serialise, or a missing app key, only shows here.
      *
+     * @param  string  $problem  how the message starts, up to what the run has
+     *
      * @throws InvalidArgumentException
      */
-    protected function ensureStorableStagedConfig(): void
+    protected function ensureStorableStagedConfig(string $problem = 'this run cannot be rebuilt from its stored config (review page, queued staging), not even by a ->reviewUsing() configurator: it has'): void
     {
         $probe = new SolarisBatchRun;
         $probe->id = (string) Str::uuid();
@@ -1005,7 +1007,7 @@ class AiGenerator
         try {
             Crypt::encrypt($this->stagedRunConfig($probe));
         } catch (Throwable $e) {
-            throw new InvalidArgumentException('AiGenerator: this run cannot be rebuilt from its stored config (review page, queued staging), not even by a ->reviewUsing() configurator: it has a config that cannot be stored ('.$e::class.').', 0, $e);
+            throw new InvalidArgumentException("AiGenerator: {$problem} a config that cannot be stored (".$e::class.').', 0, $e);
         }
     }
 
@@ -2803,7 +2805,7 @@ class AiGenerator
      *
      * @return array<string, mixed>
      *
-     * @throws InvalidArgumentException when the run has them but its config cannot be read
+     * @throws StagedRunException when the run has them but its config cannot be read
      */
     protected function fixedAttributesOf(?SolarisBatchRun $run): array
     {
@@ -2814,7 +2816,7 @@ class AiGenerator
         $config = self::storedConfigOf($run);
 
         if ($config === null && ($run->meta['staging']['fixed_attributes'] ?? false)) {
-            throw new InvalidArgumentException("AiGenerator: the fixed attributes of run {$run->id} cannot be read; discard the review and start again.");
+            throw StagedRunException::unreadableConfig();
         }
 
         return $config->fixedAttributes ?? [];
@@ -2829,7 +2831,7 @@ class AiGenerator
      * @param  Closure(): T  $callback
      * @return T
      *
-     * @throws InvalidArgumentException when the run has them but its config cannot be read
+     * @throws StagedRunException when the run has them but its config cannot be read
      */
     protected function withFixedAttributesOf(SolarisBatchRun $run, Closure $callback): mixed
     {

@@ -20,6 +20,8 @@ records, and queued class handlers without source rows. There is no new migratio
 4. **`$record` is no longer empty in the closures of an action that sets an AI model** with
    `->provider('anthropic', 'claude-…')`. A subclass that read or set `$this->model` for the AI model now
    uses `$this->aiModel`; `->model()` is only Filament's own.
+   **Approve or discard open reviews of such an action before you upgrade**, if it sits on a page with a
+   record. 0.6 didn't store which record the review belonged to, so the action no longer finds it.
 
 ## From 0.5.x to 0.6.0
 
