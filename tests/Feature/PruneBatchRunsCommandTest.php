@@ -277,7 +277,7 @@ it('keeps the review files of a run whose delete is rolled back', function () {
     expect($disk->directoryExists($folder))->toBeFalse();
 });
 
-it('prunes a run with review files that stopped while it was processed', function () {
+it('prunes a run with review files that stopped while it was worked on', function (BatchRunStatus $status) {
     $disk = Storage::fake('reviews');
     $idle = function (BatchRunStatus $status, int $days): SolarisBatchRun {
         $run = makeRun($status, null);
@@ -286,11 +286,11 @@ it('prunes a run with review files that stopped while it was processed', functio
         return $run;
     };
 
-    $crashed = $idle(BatchRunStatus::Processing, 10);
+    $crashed = $idle($status, 10);
     giveReviewFile($crashed);
-    $working = $idle(BatchRunStatus::Processing, 2);
+    $working = $idle($status, 2);
     giveReviewFile($working);
-    $withoutFiles = $idle(BatchRunStatus::Processing, 10);
+    $withoutFiles = $idle($status, 10);
 
     // The other window never takes them.
     $this->artisan('solaris:prune-batches', ['--days' => 1, '--force' => true])->assertSuccessful();
@@ -300,7 +300,7 @@ it('prunes a run with review files that stopped while it was processed', functio
 
     expect(SolarisBatchRun::pluck('id')->all())->toEqualCanonicalizing([$working->id, $withoutFiles->id])
         ->and($disk->directories('solaris-reviews'))->toBe(["solaris-reviews/{$working->id}"]);
-});
+})->with([BatchRunStatus::Processing, BatchRunStatus::Staging]);
 
 it('counts a written chunk of a queued approve as activity', function () {
     $run = makeRun(BatchRunStatus::Processing, null);

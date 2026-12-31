@@ -11,7 +11,7 @@ There is no new migration.
    `batch_tracking.review.files` block: without it the variable is ignored. See
    [Configuration › Review files](documentation/configuration.md#review-files).
 2. **Prune abandoned reviews.** They keep their files. Set `staged_after_days` or `--staged-days`.
-   This window now also prunes runs with review files that were interrupted while `Processing`.
+   This window now also prunes runs with review files that were interrupted while `Processing` or `Staging`.
 3. **Rebuild your Filament theme** (`npm run build`): the review uses new Tailwind classes.
 4. **Comments in the overlay now send the files**, as on the review page. This costs more tokens.
 5. **Tests of staged runs:** `assertCalledWithAttachments()` now gets `Stored*` files instead of

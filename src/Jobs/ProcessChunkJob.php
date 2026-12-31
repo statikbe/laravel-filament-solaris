@@ -278,19 +278,36 @@ class ProcessChunkJob implements ShouldQueue
      * configurator restores tools and closure sanitizers) and stage the rows
      * through its StagingWriter, which is both terminal and sink — nothing is
      * written and the run's counts and problems are left alone (a commit
-     * records them). Staged rows do not touch the run.
+     * records them). Staged rows do not touch the run one by one; the job does
+     * once, at its end.
      */
     private function processStaging(InMemoryBatchSink $collector): void
     {
         $run = SolarisBatchRun::find($this->config->runId)
             ?? throw new \RuntimeException("ProcessChunkJob: staging run {$this->config->runId} no longer exists.");
 
-        $generator = AiGenerator::fromStagedRun($run);
-        $this->tools = $generator->getTools();
-        $this->rebuiltFieldMetadata = $generator->getFieldMetadata();
-        $writer = $generator->queuedStagingWriter($run, $this->rowDescriptors, $this->chunkOffset);
+        try {
+            $generator = AiGenerator::fromStagedRun($run);
+            $this->tools = $generator->getTools();
+            $this->rebuiltFieldMetadata = $generator->getFieldMetadata();
+            $writer = $generator->queuedStagingWriter($run, $this->rowDescriptors, $this->chunkOffset);
 
-        Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->processWith($writer, new CompositeBatchSink([$collector, $writer])));
+            Model::withoutTouchingOn([SolarisBatchRun::class], fn () => $this->processWith($writer, new CompositeBatchSink([$collector, $writer])));
+        } finally {
+            $this->keepStagingRunActive();
+        }
+    }
+
+    /**
+     * Bump the run's `updated_at` alone, so pruning can tell a staging that still
+     * works from one that died. Never throws: the rows are already staged.
+     */
+    private function keepStagingRunActive(): void
+    {
+        rescue(fn () => SolarisBatchRun::query()
+            ->whereKey($this->config->runId)
+            ->where('status', BatchRunStatus::Staging)
+            ->touch());
     }
 
     private function processWith(RowTerminal $terminal, BatchSink $sink): void

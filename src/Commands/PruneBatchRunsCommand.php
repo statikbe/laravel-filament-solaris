@@ -20,12 +20,12 @@ use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
  *    (Completed/Failed/Discarded) finished before the cutoff;
  *  - --staged-days / batch_tracking.database.pruning.staged_after_days: abandoned
  *    Staged runs whose last activity (updated_at) is before the cutoff, and
- *    Processing runs with review files that are idle just as long: their
- *    process was killed, and nothing else would ever delete those files.
+ *    Processing or Staging runs with review files that are idle just as long:
+ *    their process was killed, and nothing else would ever delete those files.
  *    Without this window neither is ever pruned.
  *
- * Other runs still in progress — Processing without review files, or Staging (a
- * queued staging run, spec 60) — are never pruned by either window.
+ * Runs in progress without review files are never pruned by either window. Those
+ * with files stay active while they work: every queued job touches its run.
  */
 class PruneBatchRunsCommand extends Command
 {
@@ -73,7 +73,7 @@ class PruneBatchRunsCommand extends Command
                 ->where(fn (Builder $runs): Builder => $runs
                     ->where('status', BatchRunStatus::Staged)
                     ->orWhere(fn (Builder $interrupted): Builder => $interrupted
-                        ->where('status', BatchRunStatus::Processing)
+                        ->whereIn('status', [BatchRunStatus::Processing, BatchRunStatus::Staging])
                         ->whereNotNull('meta->'.ReviewFiles::META)))
                 ->where('updated_at', '<', $cutoff), $kept);
         }

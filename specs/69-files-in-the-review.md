@@ -110,9 +110,9 @@ The folder is deleted as soon as the run no longer needs it:
   folder can't be deleted is kept, as only its `meta` says where the files are; the command warns.
 - A rolled back staging leaves no run, so nothing would know of its folder. The callback deletes it
   only when the run, or its note of the folder, is really gone from the database.
-- A killed process leaves its run `Processing`. `--staged-days` also prunes those that have review
-  files and were idle that long. Runs stuck in `Staging` are not pruned: queued staging doesn't
-  touch `updated_at` while it works, so an idle one can't be told from a busy one.
+- A killed process leaves its run `Processing` or `Staging`. `--staged-days` also prunes those that
+  have review files and were idle that long. Each queued staging job touches `updated_at` once at its
+  end, so a busy run isn't taken for a dead one.
 - An abandoned review keeps its files until `--staged-days` prunes it, like its rows. The docs should
   say that this now matters more.
 

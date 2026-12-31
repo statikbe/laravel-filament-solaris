@@ -21,6 +21,9 @@ use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
+use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
+use Statikbe\FilamentSolaris\Models\SolarisBatchProblem;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
 use Statikbe\FilamentSolaris\Support\Batch\ReviewFile;
@@ -715,4 +718,90 @@ it('deletes the moved files when an instance loaded before closes the run', func
     reviewStagingGenerator()->discard($stale);
 
     expectReviewFilesGone($run);
+});
+
+// ── A queued staging that died ───────────────────────────────
+
+/** A run in `Staging` whose jobs were dispatched but not run, last active 10 days ago; and its first job. */
+function reviewStagingIdleRun(?AiGenerator $generator = null): array
+{
+    Bus::fake();
+    $run = ($generator ?? reviewStagingGenerator())->stageQueued()->fresh();
+    SolarisBatchRun::query()->whereKey($run->id)->toBase()->update(['updated_at' => now()->subDays(10)]);
+
+    return [$run, Bus::dispatchedBatches()[0]->jobs->first()];
+}
+
+function pruneIdleReviews(): void
+{
+    test()->artisan('solaris:prune-batches', ['--staged-days' => 7, '--force' => true])->assertSuccessful();
+}
+
+it('counts a finished staging job as activity, whatever its outcome', function (Closure $prepare, bool $throws) {
+    $generator = $prepare();
+    [$run, $job] = reviewStagingIdleRun($generator);
+    // Written by another process since the job loaded the run.
+    SolarisStagedRecord::creating(fn () => SolarisBatchRun::query()->whereKey($run->id)->toBase()->update(['meta->review_record' => 'record:x|1']));
+
+    $throws
+        ? expect(fn () => $job->handle())->toThrow(RuntimeException::class, 'configurator broke')
+        : $job->handle();
+
+    pruneIdleReviews();
+
+    $after = $run->fresh();
+    expect($after->status)->toBe(BatchRunStatus::Staging)
+        ->and($after->updated_at->isToday())->toBeTrue()
+        ->and($after->meta['review_record'] ?? null)->toBe($after->stagedRecords()->exists() ? 'record:x|1' : null)
+        ->and(AiGenerator::stagedFiles($after)[0]->content())->toBe(JPEG_CONTENTS);
+})->with([
+    'rows staged' => [fn () => reviewStagingGenerator(), false],
+    'rows failed' => [function () {
+        AiGenerator::fakeError('no credits');
+
+        return reviewStagingGenerator();
+    }, false],
+    'no records' => [function () {
+        AiGenerator::fake(['records' => [], 'failed' => []]);
+
+        return reviewStagingGenerator();
+    }, false],
+    'the job throws' => [function () {
+        RecordingStagedRunConfigurator::$configure = fn () => throw new RuntimeException('configurator broke');
+
+        return reviewStagingGenerator()->reviewUsing(RecordingStagedRunConfigurator::class);
+    }, true],
+]);
+
+it('does not touch a run that was closed while its staging job worked', function () {
+    [$run, $job] = reviewStagingIdleRun();
+    SolarisStagedRecord::creating(fn () => SolarisBatchRun::query()->whereKey($run->id)->toBase()->update(['status' => BatchRunStatus::Failed->value]));
+
+    $job->handle();
+
+    expect($run->fresh()->updated_at->isToday())->toBeFalse();
+});
+
+it('leaves nothing behind when a staging job starts after its run was pruned', function () {
+    [$run, $job] = reviewStagingIdleRun();
+
+    pruneIdleReviews();
+    expect(SolarisBatchRun::count())->toBe(0)
+        ->and(reviewStagingFiles())->toBe([]);
+
+    expect($job)->toBeInstanceOf(ProcessChunkJob::class);
+    $job->handle();
+    (new FinalizeRun($run->id, $run->action_name))->handle();
+
+    AiGenerator::assertNotCalled();
+    expect(SolarisBatchRun::count())->toBe(0)
+        ->and(SolarisStagedRecord::count())->toBe(0)
+        ->and(SolarisBatchProblem::count())->toBe(0)
+        ->and(DB::table('notifications')->count())->toBe(0)
+        ->and(reviewStagingFiles())->toBe([]);
+
+    // As the queue does when the job itself failed, such as on a passed throttle window.
+    $job->failed(new RuntimeException('too late'));
+
+    expect(SolarisBatchProblem::count())->toBe(0);
 });
