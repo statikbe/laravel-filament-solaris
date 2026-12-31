@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
+use Laravel\Ai\Files\LocalImage;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
@@ -27,6 +28,7 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\NotifiableUser;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingAfterWritten;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingChunkHandler;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingStagedRunConfigurator;
+use Statikbe\FilamentSolaris\Tests\Fixtures\RecordPageGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RunDataGenerateComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
@@ -94,6 +96,7 @@ afterEach(function () {
     RecordingStagedRunConfigurator::reset();
     StagedRunReviewUrl::resolveUsing(null);
     RunDataGenerateComponent::$makeAction = null;
+    RecordPageGenerateComponent::$makeAction = null;
     Schema::dropIfExists('notifications');
     Schema::dropIfExists('users');
     Schema::dropIfExists('seed_categories');
@@ -427,7 +430,7 @@ it('ignores a closure flag on a closure handler: it stages inline', function () 
     Bus::assertNothingBatched();
 });
 
-it('queues a closure handler that a configurator restores', function (bool $preview, bool $closure) {
+it('queues a closure handler that a configurator restores, when asked with queued()', function (bool $preview) {
     rdUseReviewsPanel();
     AiGenerateAction::fakeEach([rdResponse()]);
     $received = [];
@@ -440,7 +443,7 @@ it('queues a closure handler that a configurator restores', function (bool $prev
         fn () => rdImport()->handleUsing(fn () => throw new LogicException('Not on the worker.'))
             ->reviewUsing(RecordingStagedRunConfigurator::class)
             ->withPreview($preview)
-            ->queued(rdQueuedFlag($closure))
+            ->queued()
             ->runData(['list_id' => 5]),
         rdList(),
     );
@@ -455,7 +458,76 @@ it('queues a closure handler that a configurator restores', function (bool $prev
     expect($run->refresh()->status)->toBe(BatchRunStatus::Completed)
         ->and($received)->toHaveCount(1)
         ->and($received[0][0]->runData)->toBe(['list_id' => 5]);
-})->with(['run' => false, 'review' => true])->with('queued flags');
+})->with(['run' => false, 'review' => true]);
+
+it('ignores a closure flag on a closure handler with a configurator, which may only be there for canReview()', function (bool $preview) {
+    Bus::fake();
+    AiGenerateAction::fakeEach([rdResponse()]);
+    $received = new ArrayObject;
+
+    rdCallOnRow(
+        fn () => rdImport()->handleUsing(function (array $rows) use ($received): void {
+            $received[] = $rows;
+        })
+            ->reviewUsing(RecordingStagedRunConfigurator::class)
+            ->withPreview($preview)
+            ->queued(fn (): bool => true),
+        rdList(),
+    );
+
+    Bus::assertNothingBatched();
+    AiGenerateAction::assertCalled();
+    expect($received)->toHaveCount($preview ? 0 : 1)
+        ->and(SolarisBatchRun::query()->first()?->meta['staging']['mode'] ?? null)->toBeNull();
+})->with(['run' => false, 'review' => true]);
+
+it('says a run is processing in the background only while it is', function () {
+    AiGenerateAction::fakeEach([rdResponse()]);
+
+    // The sync queue: the run is done, and its completion notification sent, before the request is.
+    rdCallOnRow(fn () => rdImport()->handleUsing(RecordingChunkHandler::class)->queued(), rdList())
+        ->assertNotNotified((string) filament_solaris_trans('notifications.batch_queued'));
+
+    expect(SolarisBatchRun::sole()->status)->toBe(BatchRunStatus::Completed);
+});
+
+it('leaves no run behind when a file cannot go to the worker', function (bool $source) {
+    Bus::fake();
+    $action = AiGenerateAction::make('x')
+        ->forModel(SeedCategory::class)
+        ->only(['name'])
+        ->prompt('x')
+        ->attachments(new LocalImage(__FILE__, 'image/png'))
+        ->createRecords()
+        ->queued();
+
+    if ($source) {
+        $action->sourceRecords([['name' => 'Acme']]);
+    }
+
+    expect(fn () => $action->execute())->toThrow(RuntimeException::class, 'not reachable from a worker')
+        ->and(SolarisBatchRun::count())->toBe(0);
+})->with(['from scratch' => false, 'source rows' => true]);
+
+// ── Rendering ────────────────────────────────────────────────────
+
+it('renders a page whose action would fail when it runs', function (Closure $configure) {
+    $list = rdList();
+    $make = fn (): AiGenerateAction => $configure(rdImport()->label('Import rows'));
+
+    RunDataGenerateComponent::$makeAction = $make;
+    RecordPageGenerateComponent::$makeAction = $make;
+
+    Livewire::test(RunDataGenerateComponent::class)->assertOk()->assertSee('Import rows');
+    Livewire::test(RecordPageGenerateComponent::class, ['record' => $list])->assertOk()->assertSee('Import rows');
+})->with([
+    'throwing closures' => [fn (AiGenerateAction $action) => $action->createRecords()
+        ->runData(fn () => throw new LogicException('Not while rendering.'))
+        ->fixedAttributes(fn () => throw new LogicException('Not while rendering.'))],
+    'fixed attributes with a handler' => [fn (AiGenerateAction $action) => $action->handleUsing(fn () => null)->fixedAttributes(['slug' => 'x'])],
+    'a queued closure handler' => [fn (AiGenerateAction $action) => $action->handleUsing(fn () => null)->queued()->withPreview()],
+    'no destination' => [fn (AiGenerateAction $action) => $action->runData(['list_id' => 5])],
+]);
 
 it('refuses to queue a custom outputSchema() single call, and ignores a closure flag', function () {
     Bus::fake();

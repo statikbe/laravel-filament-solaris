@@ -66,12 +66,13 @@ AiGenerateAction::make('…')->runData(fn ($record): array => […])     // arra
 |---|---|---|
 | class (`ChunkHandler`) | allowed (was refused) | queues (was ignored, ran inline) |
 | closure | refused, and the message says to use a class | ignored, runs inline (as now) |
-| closure on `->forModel()`, with a `->reviewUsing()` configurator | allowed | queues |
+| closure on `->forModel()`, with a `->reviewUsing()` configurator | allowed | ignored, runs inline (as now) |
 | custom `->outputSchema()` single call | refused (as now) | ignored, runs inline (as now) |
 
 The same with `->withPreview()`: the run is then prepared and approved on the queue. The configurator
-row holds with and without a review, as with source rows: the configurator restores the handler on the
-worker.
+row holds with and without a review: the configurator restores the handler on the worker. A closure flag
+doesn't queue it, because the configurator may be there only for `canReview()`, and then the worker
+would fail.
 
 ## 4. Fixed attributes
 

@@ -3015,11 +3015,13 @@ class AiGenerator
      */
     protected function dispatchQueuedRecordsLoop(iterable $rows): SolarisBatchRun
     {
+        // Before the run exists: a file the worker can't reach leaves no run behind.
+        $attachments = $this->serializeAttachments($this->attachments);
+
         $run = $this->createTrackedRun(is_countable($rows) ? count($rows) : null);
         // chunkRows() materialises the rows anyway; the array gives the job count the throttle window needs.
         $chunks = [...BatchProcessor::chunkRows($rows, $this->perCall())];
         $config = $this->buildRunConfig($run, count($chunks));
-        $attachments = $this->serializeAttachments($this->attachments);
         $promptBuilder = new BatchPromptBuilder($this->resolveIdentifierKey(), $this->contextColumns());
         $userInput = $this->resolveUserInput();
 
@@ -3078,10 +3080,11 @@ class AiGenerator
     protected function dispatchQueuedFromScratch(): SolarisBatchRun
     {
         $instruction = $this->promptWithoutSourceRows($this->resolveUserInput());
+        // Before the run exists: a file the worker can't reach leaves no run behind.
+        $attachments = $this->serializeAttachments($this->attachments);
 
         $run = $this->createTrackedRun(null);   // total unknown until the model answers
         $config = $this->buildRunConfig($run);
-        $attachments = $this->serializeAttachments($this->attachments);
 
         (new QueuedRunner)->dispatchSingleCall($run, $config, $instruction, $attachments);
 

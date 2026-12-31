@@ -831,8 +831,12 @@ class AiGenerateAction extends SolarisAction
         $generator = $this->makeFromScratchGenerator($userInput);
 
         if ($this->mayQueueWithoutSource() && $this->isQueued($userInput)) {
-            $generator->runQueued($this->queuedRunOptions($userInput));
-            $this->sendQueuedStartedNotification();
+            $run = $generator->runQueued($this->queuedRunOptions($userInput));
+
+            // On the sync queue the run is already done, and its completion notification sent.
+            if ($run->refresh()->status === BatchRunStatus::Processing) {
+                $this->sendQueuedStartedNotification();
+            }
 
             return;
         }
@@ -846,9 +850,11 @@ class AiGenerateAction extends SolarisAction
 
     /**
      * Whether a run without ->sourceRecords() can go on the queue (spec 70):
-     * records to write, or a ->forModel() handler the worker can have — a class,
-     * or a closure with a {@see reviewUsing()} configurator to restore it. When
-     * it can't, queued(true) is rejected in validateConfiguration() and a
+     * records to write, or a ->forModel() handler the worker can have: a class,
+     * or, with a plain queued(), a closure that the {@see reviewUsing()}
+     * configurator restores. A closure-gated flag never queues a closure handler,
+     * as the configurator may only be there for `canReview()`. When the run can't
+     * queue, queued(true) is rejected in validateConfiguration() and a
      * closure-gated flag is ignored: the run stays inline.
      */
     protected function mayQueueWithoutSource(): bool
@@ -858,7 +864,7 @@ class AiGenerateAction extends SolarisAction
         }
 
         return $this->modelClass !== null
-            && (is_string($this->handler) || $this->reviewConfigurator !== null);
+            && (is_string($this->handler) || ($this->queued === true && $this->reviewConfigurator !== null));
     }
 
     /**

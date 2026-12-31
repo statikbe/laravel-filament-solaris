@@ -7,8 +7,8 @@
 records, and queued class handlers without source rows. There is no new migration.
 
 1. **Check closure `->queued()` calls on `forModel()` handlers without `->sourceRecords()`.** When the
-   closure returns true, the run is now queued if the handler is a class, or if a
-   `->reviewUsing()` configurator restores it. Before, it silently ran inline. So:
+   closure returns true, the run is now queued if the handler is a class. Before, it silently ran
+   inline. A closure handler still runs inline. So, with a class handler:
    - you need a queue worker and Laravel's `job_batches` table;
    - a closure `completionMessage()` is refused there: use a class implementing `CompletionMessage`;
    - the other [limits of queued runs](documentation/ai-generate-action.md#large-imports---queued) apply
