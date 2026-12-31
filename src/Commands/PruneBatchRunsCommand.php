@@ -25,7 +25,8 @@ use Statikbe\FilamentSolaris\Support\Batch\ReviewFiles;
  *    Without this window neither is ever pruned.
  *
  * Runs in progress without review files are never pruned by either window. Those
- * with files stay active while they work: every queued job touches its run.
+ * with files stay active while they work, as every queued job touches its run;
+ * only an inline staging that runs longer than the window does not.
  */
 class PruneBatchRunsCommand extends Command
 {

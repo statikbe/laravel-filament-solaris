@@ -371,7 +371,7 @@ The rows of a run awaiting review ([`AiGenerateAction::withPreview()`](ai-genera
         ],
         'pruning' => [
             'after_days' => null,         // Completed / Failed / Discarded runs, by finished_at
-            'staged_after_days' => null,  // Staged runs, by last activity; null = never pruned
+            'staged_after_days' => null,  // Staged runs, and interrupted ones with review files, by last activity; null = never pruned
         ],
     ],
 ],

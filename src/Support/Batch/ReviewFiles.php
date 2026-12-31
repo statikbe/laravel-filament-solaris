@@ -123,14 +123,15 @@ class ReviewFiles
      * Delete the folder when a surrounding transaction rolls back, as the run
      * that knows of it is then gone, or no longer does. The database decides:
      * Laravel ties the callback to the innermost open transaction, which may be
-     * on another connection and say nothing about this run.
+     * on another connection and say nothing about this run. For the same reason
+     * a rollback is missed when that other transaction ended first.
      */
     private function deleteAfterRollBack(SolarisBatchRun $run): void
     {
         $stored = (new SolarisBatchRun)->forceFill(['id' => $run->id, 'meta' => [self::META => $run->meta[self::META]]]);
 
         $run->getConnection()->afterRollBack(fn () => rescue(function () use ($stored): void {
-            $current = SolarisBatchRun::query()->find($stored->id, ['id', 'meta']);
+            $current = SolarisBatchRun::query()->useWritePdo()->find($stored->id, ['id', 'meta']);
 
             if (! isset($current->meta[self::META])) {
                 $this->delete($stored);

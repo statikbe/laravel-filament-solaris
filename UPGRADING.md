@@ -23,8 +23,9 @@ There is no new migration.
 7. **A single `FileUpload` with `->storeFiles(false)`** bound with `attachmentFromUserInput()` is now
    sent to the AI. Before, it was silently dropped.
 
-Approve or discard open reviews with files before you upgrade. On MySQL a comment on one can fail, as
-their files are not moved to the review disk.
+Approve or discard open reviews with files before you upgrade. Their files are not moved to the review
+disk: a comment on one still stores an unencrypted copy in laravel/ai's conversation table, and on MySQL
+it can fail.
 
 Reviews already closed on 0.5.x keep their files inside the run's encrypted config until
 `solaris:prune-batches --days=N` prunes the run.
