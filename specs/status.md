@@ -11,9 +11,9 @@
 
 | | |
 |---|---|
-| Suite | 2344 Pest tests (2026-12-31, CI), PHPStan level 5 |
+| Suite | 2603 Pest tests (2026-12-31), PHPStan level 5 |
 | Numbered specs | 69 in `specs/` |
-| Release | 0.5.2 (2026-12-31), on GitHub and Packagist |
+| Release | 0.6.0 (2026-12-31), on GitHub and Packagist |
 | In use | Manabi (photo import with review, since 0.5.1) |
 
 ---
@@ -64,11 +64,11 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 | Release | Topic | Spec |
 |---|---|---|
 | **0.5.2** ✅ | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), released |
-| **0.6** | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | [69](69-files-in-the-review.md), implemented, not released |
-| | Fixed attributes on `Create::records()` (F6; the same as knxcou's `recordAttributes()` in Track B) and run context that stays out of the prompt (F5) | none yet |
+| **0.6** ✅ | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | [69](69-files-in-the-review.md), released |
+| **0.7** | Fixed attributes on `Create::records()` (F6; the same as knxcou's `recordAttributes()` in Track B) and run context that stays out of the prompt (F5) | none yet |
 | | Queue a class handler without source rows from `AiGenerateAction` (F4) | none yet |
 | | Labels for schema fields (F8), a reason in the failure notification (F10) | none yet |
-| **0.7** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
+| **0.8** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
 | **Later** | Repeater as a target field | [66](66-repeater-target-fields.md), proposal |
 | | Translatable fields: translate from one locale to another with the Lara Zeus locale switcher; JSON columns in `forModel()` | none yet |
 | | Builder / content blocks; needs spec 66 and updating items in place first | 66 §7 only |
@@ -162,7 +162,7 @@ opposite.
 - `upsertRecords(uniqueBy: […])` — write-back is create *or* update; there is no
   `updateOrCreate` into a different model on a composite business key, so re-running
   duplicates rows.
-- `recordAttributes(array|Closure)` (planned for 0.6, also needed by Manabi) — no way to merge constant or derived attributes (an
+- `recordAttributes(array|Closure)` (planned for 0.7, also needed by Manabi) — no way to merge constant or derived attributes (an
   FK, a context key) into each written record.
 - `identifyBy(string)` — reconciliation keys on the PK or `_index`; a business identifier
   would let synthetic rows round-trip naturally.

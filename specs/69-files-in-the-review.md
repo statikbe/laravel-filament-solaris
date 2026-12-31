@@ -1,6 +1,6 @@
 # 69 — Files in the review (0.6)
 
-> **Status:** Implemented, not released. Decisions in §9.
+> **Status:** Released in 0.6.0 (2026-12-31). Decisions in §9.
 > **Context:** findings 7 and 9 of [67](67-findings-from-manabi.md). Builds on
 > [59](59-review-generated-rows.md) and [60](60-review-page-and-queued-staging.md).
 
