@@ -6,6 +6,9 @@
 
     The links stay the same between requests, and each file has its own key, so
     a re-render leaves a loaded file alone.
+
+    `:spa-mode="false"` on every link: with `->spa()` on the panel, Livewire would
+    fetch the file and show it as the next page, scripts included.
 --}}
 @php
     use Statikbe\FilamentSolaris\Enums\SolarisIcon;
@@ -44,7 +47,7 @@
 
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 @if ($file['kind'] === ReviewFile::LINK)
-                    <x-filament::link :href="$file['open']" target="_blank" rel="noopener noreferrer" size="sm" class="min-w-0 wrap-anywhere">
+                    <x-filament::link :href="$file['open']" :spa-mode="false" target="_blank" rel="noopener noreferrer" size="sm" class="min-w-0 wrap-anywhere">
                         {{ $file['name'] }}
                     </x-filament::link>
                 @else
@@ -58,13 +61,15 @@
                 @if ($file['download'] !== null)
                     <div class="flex flex-wrap items-center gap-3">
                         @if (in_array($file['kind'], [ReviewFile::IMAGE, ReviewFile::PDF], true))
-                            <x-filament::link :href="$file['open']" target="_blank" rel="noopener" size="sm">
+                            <x-filament::link :href="$file['open']" :spa-mode="false" target="_blank" rel="noopener" size="sm">
                                 {{ filament_solaris_trans('review.files.open') }}
+                                <span class="sr-only">{{ $file['name'] }}</span>
                             </x-filament::link>
                         @endif
 
-                        <x-filament::link :href="$file['download']" :icon="SolarisIcon::ReviewFilesDownload->resolve()" size="sm">
+                        <x-filament::link :href="$file['download']" :spa-mode="false" :download="$file['name']" :icon="SolarisIcon::ReviewFilesDownload->resolve()" size="sm">
                             {{ filament_solaris_trans('review.files.download') }}
+                            <span class="sr-only">{{ $file['name'] }}</span>
                         </x-filament::link>
                     </div>
                 @endif

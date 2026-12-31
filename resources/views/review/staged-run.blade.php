@@ -55,7 +55,7 @@
         @else
             {{--
                 The files (spec 69) sit beside the table when this component is wide enough for
-                both (`@5xl`, 1024px), above it otherwise; closed, they leave it the full width.
+                both (`@5xl`, 64rem), above it otherwise; closed, they leave it the full width.
                 They start open only when beside it. The observer measures once there is a width
                 to measure: in an overlay this renders before the modal is shown.
                 Not `@container` on the whole component: that would trap its fixed modals.
@@ -66,7 +66,7 @@
                 x-init="new ResizeObserver(([entry], observer) => {
                     if (entry.contentRect.width > 0) {
                         observer.disconnect()
-                        filesOpen = entry.contentRect.width >= 1024
+                        filesOpen = entry.contentRect.width >= 64 * parseFloat(getComputedStyle(document.documentElement).fontSize)
                     }
                 }).observe($el)"
                 wire:key="solaris-review-layout-{{ $runId }}"
@@ -91,7 +91,6 @@
                                 size="sm"
                                 :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ReviewFilesToggle->resolve()"
                                 aria-controls="solaris-review-files-{{ $runId }}"
-                                x-bind:aria-expanded="filesOpen"
                                 x-on:click="filesOpen = ! filesOpen"
                             >
                                 <span x-show="! filesOpen">{{ filament_solaris_trans('review.files.show') }}</span>

@@ -34,6 +34,9 @@ class ReviewFileController
 
     public function __invoke(Request $request, SolarisBatchRun $run, int $index): Response
     {
+        // Livewire's navigate ignores the headers below and shows whatever it fetches as the next page, scripts included.
+        abort_if($request->hasHeader('X-Livewire-Navigate'), 404);
+
         abort_unless($run->status === BatchRunStatus::Staged && $this->mayReview($request, $run), 404);
 
         $file = AiGenerator::stagedFiles($run)[$index] ?? null;

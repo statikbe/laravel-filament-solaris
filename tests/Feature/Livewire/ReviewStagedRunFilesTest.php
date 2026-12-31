@@ -1,6 +1,7 @@
 <?php
 
 use Filament\Facades\Filament;
+use Filament\Support\Facades\FilamentView;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -64,6 +65,7 @@ beforeEach(function () {
 afterEach(function () {
     AiGeneratorFake::reset();
     AiGenerateActionFake::reset();
+    FilamentView::spa(false);
     Schema::dropIfExists('users');
     Schema::dropIfExists('seed_categories');
     foreach (solarisMigrationFiles() as $file) {
@@ -239,6 +241,43 @@ it('escapes file names', function () {
         ->assertDontSeeHtml('<script>alert(1)');
 });
 
+it('names the file in each link, for a screen reader', function () {
+    $run = runShowing([shownPhoto(), shownUpload('scan.pdf', 'application/pdf')]);
+
+    $text = preg_replace('/\s+/', ' ', strip_tags(reviewShowing($run)->html()));
+
+    expect($text)->toContain('Open full size page.jpg')
+        ->toContain('Download page.jpg')
+        ->toContain('Open full size scan.pdf')
+        ->toContain('Download scan.pdf');
+});
+
+it('never lets Livewire navigate to a file on a panel with ->spa()', function (bool $prefetching) {
+    FilamentView::spa(hasPrefetching: $prefetching);
+
+    $run = runShowing([
+        shownPhoto(),
+        shownUpload('scan.pdf', 'application/pdf'),
+        shownUpload('lesson.mp3', 'audio/mpeg'),
+        shownUpload('page.html', 'text/html'),
+        // On the app's own domain, where Filament would navigate as well.
+        ['type' => 'remote-document', 'url' => url('/storage/far.html'), 'name' => 'far.html'],
+    ]);
+
+    $page = reviewShowing($run);
+    $panel = $page->html();
+    $rowWindow = openModalHtml($page->mountTableAction('review', $run->stagedRecords()->sole()));
+
+    foreach ([$panel, $rowWindow] as $html) {
+        preg_match_all('/<a\b[^>]*(?:review-files|far\.html)[^>]*>/s', $html, $links);
+
+        // Image: the photo itself, open and download. PDF: open and download. One each for the rest.
+        expect($links[0])->toHaveCount(8)
+            ->and(implode($links[0]))->not->toContain('navigate')
+            ->and(array_filter($links[0], fn (string $link): bool => str_contains($link, ' download="')))->toHaveCount(4);
+    }
+})->with(['spa' => false, 'spa with prefetching' => true]);
+
 // ── The panel ────────────────────────────────────────────────────
 
 it('shows no panel for a run without files', function () {
@@ -250,7 +289,7 @@ it('shows no panel for a run without files', function () {
         ->assertDontSee(['Files (', 'Show files']);
 });
 
-it('has a toggle that names what it opens and says whether it is open', function () {
+it('has a toggle that names what it opens, and tells its state by its label only', function () {
     $run = runShowing([shownPhoto(), shownUpload('scan.pdf', 'application/pdf')]);
     $id = 'solaris-review-files-'.$run->id;
 
@@ -258,9 +297,16 @@ it('has a toggle that names what it opens and says whether it is open', function
     $toggles = array_values(array_filter(shownTags($page, 'button'), fn (string $tag): bool => str_contains($tag, 'aria-controls="'.$id.'"')));
 
     expect($toggles)->toHaveCount(1)
-        ->and($toggles[0])->toContain('x-bind:aria-expanded="filesOpen"');
+        ->and($toggles[0])->not->toContain('aria-expanded');
 
     $page->assertSeeHtml('id="'.$id.'"');
+});
+
+it('opens beside the table from the width where the styles put it there', function () {
+    // `@5xl` is 64rem, so it moves with the root font size.
+    reviewShowing(runShowing([shownPhoto()]))
+        ->assertSeeHtml('64 * parseFloat(getComputedStyle(document.documentElement).fontSize)')
+        ->assertDontSeeHtml('1024');
 });
 
 it('asks the disk for the files once, and keeps their links the same on the next click', function () {

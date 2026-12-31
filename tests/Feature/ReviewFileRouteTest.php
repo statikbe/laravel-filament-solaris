@@ -312,6 +312,14 @@ it('sends files that could run scripts as a download', function (string $mime, s
     ['text/html', 'a.html', '<!DOCTYPE html><html><script>alert(1)</script></html>'],
 ]);
 
+it('refuses Livewire\'s navigate, which would run the file as a page', function (bool $download) {
+    $run = reviewFileRun([reviewFileUpload('text/html', 'a.html', '<script>alert(1)</script>')]);
+    $url = reviewFileUrl($run, 0, 'web', $download);
+
+    $this->actingAs(reviewFileUser())->get($url, ['X-Livewire-Navigate' => '1'])->assertNotFound();
+    $this->get($url)->assertOk();
+})->with(['open' => false, 'download' => true]);
+
 it('downloads every kind it serves', function (string $mime) {
     $run = reviewFileRunHolding([reviewFileUpload($mime, contents: 'contents')]);
 
