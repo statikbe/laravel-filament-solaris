@@ -28,6 +28,7 @@ use Statikbe\FilamentSolaris\Support\Batch\Sinks\CompositeBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\InMemoryBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
+use Statikbe\FilamentSolaris\Support\UserInputUploads;
 
 /**
  * Runs the records loop in-process and returns a {@see BatchSummary}: drive the
@@ -291,7 +292,7 @@ final class InlineRunner
             discarded: $discarded,
             status: $run === null ? BatchRunStatus::Completed : $run->status,
             queued: false,
-            userInput: $userInput,
+            userInput: UserInputUploads::without($userInput), // the summary has to serialise
             hookErrors: count($hookErrors),
             results: $results,
             resultsTruncated: $resultsTruncated,

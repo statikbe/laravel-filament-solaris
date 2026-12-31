@@ -71,6 +71,7 @@ use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 use Statikbe\FilamentSolaris\Support\UploadedAttachment;
+use Statikbe\FilamentSolaris\Support\UserInputUploads;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Throwable;
 use UnexpectedValueException;
@@ -734,6 +735,16 @@ class AiGenerator
     protected function resolveUserInput(): array
     {
         return $this->inputRows?->getUserInput() ?? [];
+    }
+
+    /**
+     * The user input as a run or a queued job stores it ({@see UserInputUploads}).
+     *
+     * @return array<string, mixed>
+     */
+    protected function storableUserInput(): array
+    {
+        return UserInputUploads::without($this->resolveUserInput());
     }
 
     /**
@@ -2986,7 +2997,7 @@ class AiGenerator
             customSchema: $this->resolveCustomSchemaProperties(),
             // Only a Handle run, or a worker that rebuilds the generator (configurator), reads
             // userInput on the worker; write-back payloads without a configurator stay as before.
-            userInput: $handle !== null || $rebuildConfig !== null ? $this->resolveUserInput() : [],
+            userInput: $handle !== null || $rebuildConfig !== null ? $this->storableUserInput() : [],
             onePerCall: $this->inputRows instanceof PerRowSource,
             queue: $queued?->getQueue() ?? FilamentSolaris::config()->getQueueName(),
             connection: $queued?->getConnection() ?? FilamentSolaris::config()->getQueueConnection(),
@@ -3399,7 +3410,7 @@ class AiGenerator
             userId: $userId === null ? null : (string) $userId,
             page: $this->livewire !== null ? $this->livewire::class : null,
             total: $total,
-            userInput: $this->resolveUserInput(),
+            userInput: $this->storableUserInput(),
             completionHandlers: $this->completionHandlers(),
             attachFailureReport: $this->attachesFailureReport(),
             collectResults: $this->collectsResults(),

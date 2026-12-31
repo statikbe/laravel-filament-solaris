@@ -7,6 +7,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
+use Statikbe\FilamentSolaris\Support\UserInputUploads;
 
 /**
  * Filament-free per-batch prompt assembly for the records loop: resolves the
@@ -269,13 +270,14 @@ TXT;
 
     /**
      * Append a `## User context` JSON block when the user-input modal yielded any
-     * filled values. No-op for empty input. Shared with the single-call path.
+     * filled values. No-op for empty input. Uploads are left out: they reach the
+     * AI as attachments. Shared with the single-call path.
      *
      * @param  array<string, mixed>  $userInput
      */
     public static function appendUserContext(string $instruction, array $userInput): string
     {
-        $filtered = array_filter($userInput, static fn ($v): bool => filled($v));
+        $filtered = array_filter(UserInputUploads::without($userInput), static fn ($v): bool => filled($v));
 
         if ($filtered === []) {
             return $instruction;
