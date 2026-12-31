@@ -13,6 +13,7 @@ use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
@@ -22,9 +23,9 @@ use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\UploadReviewGenerateComponent;
 
 /*
- * Uploads in the user input reach the AI as attachments only: what is stored on
- * a run, put on the queue or written in the prompt leaves them out, while code
- * in the same request still gets the upload object.
+ * Uploads in the user input reach the AI as attachments only: the prompt leaves
+ * them out, what is stored on a run or put on the queue has an empty array for
+ * each, and code in the same request still gets the upload object.
  */
 
 beforeEach(function () {
@@ -44,6 +45,10 @@ beforeEach(function () {
         foreach (glob($laravel.'/*_create_jobs_table.php') as $file) {
             (include $file)->up();
         }
+    }
+
+    if (! Schema::hasTable('agent_conversations')) {
+        (require dirname(__DIR__, 2).'/vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
     }
 
     config()->set('queue.default', 'sync');
@@ -107,7 +112,7 @@ it('stages a review its own user can open, with the uploads as files', function 
     expect($run->status)->toBe(BatchRunStatus::Staged)
         ->and($run->meta['review']['config'])->toBeString()
         ->and($run->meta['review']['blockers'])->toBe([])
-        ->and($run->meta['userInput'])->toBe(['tone' => 'formal'])
+        ->and($run->meta['userInput'])->toBe(['documents' => [[], []], 'tone' => 'formal'])
         ->and($run->canReview(auth()->user()))->toBeTrue()
         ->and(Storage::disk('local')->files("solaris-reviews/{$run->id}"))->toHaveCount(2);
 
@@ -116,10 +121,49 @@ it('stages a review its own user can open, with the uploads as files', function 
         && ! str_contains($prompt->prompt, 'documents'));
 })->with(['inline' => 'importDocuments', 'queued' => 'queuedImportDocuments']);
 
+it('refines and approves a run whose closures read the uploads', function (string $action, string $instruction) {
+    RecordingStagedRunConfigurator::$configure = fn (AiGenerator $generator): AiGenerator => str_contains($action, 'escribe')
+        ? $generator->prompt(UploadReviewGenerateComponent::pagesPrompt(...))
+        : $generator;
+    $run = submitUploads($action);
+    expect($run->status)->toBe(BatchRunStatus::Staged);
+    $row = $run->stagedRecords()->sole();
+    $row->addDraftComment('Shorter');
+
+    // The review in the overlay, as opened again on the page the run was staged on.
+    $page = Livewire::test(UploadReviewGenerateComponent::class)
+        ->mountAction($action)
+        ->call('mountAction', AiGenerateAction::RESUME_RUN_ACTION, ['runId' => $run->id]);
+    $review = fn (string $operation) => $page->callMountedAction(['reviewRunId' => $run->id, 'reviewOperation' => $operation, 'reviewMessage' => null])
+        ->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: $operation, ok: true);
+
+    AiGenerateAction::fakeEach([['records' => [['_row' => $row->id, 'name' => 'Acme', 'description' => 'Firm']], 'failed' => []]]);
+    $review('refine');
+
+    AiGenerateAction::assertPrompted(function ($prompt) use ($instruction): bool {
+        $sent = $prompt->agent->instructions()."\n".$prompt->prompt;
+
+        return str_contains($sent, '"_comment": "Shorter"')
+            && str_contains($sent, $instruction)
+            && str_contains($sent, '"tone": "formal"')
+            && ! str_contains($sent, '"documents"');
+    });
+
+    $review('commit');
+
+    expect($run->refresh()->status)->toBe(BatchRunStatus::Completed)
+        ->and(SeedCategory::query()->pluck('description', 'name')->all())->toBe(['Acme' => 'Firm']);
+})->with([
+    'count, inline' => ['countDocuments', 'Invent categories.'],
+    'count, queued' => ['queuedCountDocuments', 'Invent categories.'],
+    'prompt, inline' => ['describeDocuments', 'Read the 2 pages.'],
+    'prompt, queued' => ['queuedDescribeDocuments', 'Read the 2 pages.'],
+]);
+
 it('has no user context in the prompt when the user only uploaded files', function () {
     $run = submitUploads('importDocuments', []);
 
-    expect($run->meta['userInput'])->not->toHaveKey('documents');
+    expect($run->meta['userInput']['documents'])->toBe([[], []]);
 
     AiGenerateAction::assertPrompted(fn ($prompt): bool => ! str_contains($prompt->prompt, '## User context'));
 });
@@ -174,10 +218,10 @@ it('runs a tracked inline run: closures get the upload, the run and the summary 
 
     expect($seenByPrompt)->toBe($input)
         ->and($seenByHandler)->toBe($input)
-        ->and(SolarisBatchRun::sole()->meta['userInput'])->toBe(['tone' => 'formal'])
+        ->and(SolarisBatchRun::sole()->meta['userInput'])->toBe(['documents' => [[]], 'tone' => 'formal'])
         ->and($summary->succeeded)->toBe(1)
         // Completion handlers may put the summary on the queue: it has to serialise.
-        ->and(unserialize(serialize($summary))->userInput)->toBe(['tone' => 'formal']);
+        ->and(unserialize(serialize($summary))->userInput)->toBe(['documents' => [[]], 'tone' => 'formal']);
 
     AiGenerator::assertCalledWithUserInput(fn (array $userInput): bool => $userInput === $input);
 });
@@ -194,7 +238,7 @@ it('runs a plain queued run with an upload in the user input', function (Closure
         ->runQueued();
 
     expect($run->refresh()->status)->toBe(BatchRunStatus::Completed)
-        ->and($run->meta['userInput'])->toBe(['tone' => 'formal']);
+        ->and($run->meta['userInput'])->toBe(['documents' => [[]], 'tone' => 'formal']);
 })->with([
     'write-back' => fn () => Create::records(),
     'handler' => fn () => Handle::using(RecordingRowHandler::class),
@@ -212,10 +256,10 @@ it('stages a queued run whose config carries the user input', function () {
         ->stageQueued();
 
     expect($run->refresh()->status)->toBe(BatchRunStatus::Staged)
-        ->and($run->meta['userInput'])->toBe(['tone' => 'formal']);
+        ->and($run->meta['userInput'])->toBe(['documents' => [[]], 'tone' => 'formal']);
 });
 
-it('gives a handler on a worker the stored input, without the uploads', function () {
+it('gives a handler on a worker the stored input, with an empty array per upload', function () {
     AiGenerator::fake(uploadRunResponse());
 
     AiGenerator::make()
@@ -227,5 +271,5 @@ it('gives a handler on a worker the stored input, without the uploads', function
         ->runQueued();
 
     expect(RecordingRowHandler::$received)->toHaveCount(1)
-        ->and(RecordingRowHandler::$received[0]->userInput)->toBe(['tone' => 'formal']);
+        ->and(RecordingRowHandler::$received[0]->userInput)->toBe(['documents' => [[]], 'tone' => 'formal']);
 });

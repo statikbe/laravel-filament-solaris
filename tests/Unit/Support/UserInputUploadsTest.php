@@ -48,5 +48,33 @@ it('leaves everything else exactly as it was', function () {
     ];
 
     expect(UserInputUploads::without($input))->toBe($input)
-        ->and(UserInputUploads::without([]))->toBe([]);
+        ->and(UserInputUploads::without([]))->toBe([])
+        ->and(UserInputUploads::forStorage($input))->toBe($input);
+});
+
+it('stores an empty array for each upload, so counts stay right', function () {
+    expect(UserInputUploads::forStorage([
+        'cover' => UploadedFile::fake()->create('cover.pdf'),
+        'documents' => ['uuid-1' => UploadedFile::fake()->create('a.pdf'), 'uuid-2' => UploadedFile::fake()->create('b.pdf')],
+        'items' => [['title' => 'First', 'photo' => UploadedFile::fake()->create('a.png')]],
+        'mixed' => [UploadedFile::fake()->create('a.pdf'), 'documents/b.pdf'],
+        'tone' => 'formal',
+    ]))->toBe([
+        'cover' => [],
+        'documents' => ['uuid-1' => [], 'uuid-2' => []],
+        'items' => [['title' => 'First', 'photo' => []]],
+        'mixed' => [[], 'documents/b.pdf'],
+        'tone' => 'formal',
+    ]);
+});
+
+it('leaves out what holds nothing but empty arrays, as stored uploads do', function () {
+    expect(UserInputUploads::without([
+        'documents' => [[], []],
+        'items' => [['scans' => [[], []]], ['title' => 'Second']],
+        'values' => [0, false, ''],
+    ]))->toBe([
+        'items' => [['title' => 'Second']],
+        'values' => [0, false, ''],
+    ]);
 });

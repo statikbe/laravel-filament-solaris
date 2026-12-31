@@ -26,6 +26,40 @@ class UploadReviewGenerateComponent extends FormsComponent
         return $this->documentsAction('queuedImportDocuments')->createRecords()->queued();
     }
 
+    /** Invents one record per upload. Reads the uploads again on every review operation. */
+    public function countDocumentsAction(): AiGenerateAction
+    {
+        return $this->uploadAction('countDocuments')
+            ->count(fn (array $userInput): int => count($userInput['documents']))
+            ->prompt('Invent categories.')
+            ->createRecords();
+    }
+
+    public function queuedCountDocumentsAction(): AiGenerateAction
+    {
+        return $this->countDocumentsAction()->name('queuedCountDocuments')->queued();
+    }
+
+    public function describeDocumentsAction(): AiGenerateAction
+    {
+        return $this->uploadAction('describeDocuments')->extract()->prompt(self::pagesPrompt(...))->createRecords();
+    }
+
+    /** On the queue, a closure prompt needs a configurator that restores it. */
+    public function queuedDescribeDocumentsAction(): AiGenerateAction
+    {
+        return $this->describeDocumentsAction()
+            ->name('queuedDescribeDocuments')
+            ->queued()
+            ->reviewUsing(RecordingStagedRunConfigurator::class);
+    }
+
+    /** @param  array<string, mixed>  $userInput */
+    public static function pagesPrompt(array $userInput): string
+    {
+        return 'Read the '.count($userInput['documents']).' pages.';
+    }
+
     /** One upload instead of a list, and no review. */
     public function importDocumentAction(): AiGenerateAction
     {
@@ -41,6 +75,14 @@ class UploadReviewGenerateComponent extends FormsComponent
 
     private function documentsAction(string $name): AiGenerateAction
     {
+        return $this->uploadAction($name)
+            ->extract()
+            ->prompt('Read the categories.')
+            ->reviewUsing(RecordingStagedRunConfigurator::class);
+    }
+
+    private function uploadAction(string $name): AiGenerateAction
+    {
         return AiGenerateAction::make($name)
             ->forModel(SeedCategory::class)
             ->only(['name', 'description'])
@@ -49,10 +91,7 @@ class UploadReviewGenerateComponent extends FormsComponent
                 TextInput::make('tone'),
             ]))
             ->attachmentFromUserInput('documents')
-            ->extract()
-            ->prompt('Read the categories.')
-            ->withPreview()
-            ->reviewUsing(RecordingStagedRunConfigurator::class);
+            ->withPreview();
     }
 
     public function render(): string

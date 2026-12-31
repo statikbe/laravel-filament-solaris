@@ -182,6 +182,7 @@ it('shows a PDF in the browser\'s viewer', function () {
     expect($frames)->toHaveCount(1)
         ->and($frames[0])->toContain('title="scan.pdf"')
         ->toContain('src="'.shownUrl($run).'"')
+        ->toContain('h-[60dvh]')
         ->toContain('loading="lazy"');
 });
 
@@ -404,6 +405,10 @@ it('scrolls the files within half the height of the row window, but not beside t
         ->toContain('aria-label="Files (2)"')
         ->and($regions[1][0])->toContain('alt="page.jpg"')
         ->toContain('title="scan.pdf"');
+
+    // The viewer is lower than that, so the file's name and links are in view with it.
+    preg_match('/<iframe\b[^>]*>/s', $regions[1][0], $viewer);
+    expect($viewer[0])->toContain('h-[40dvh]')->not->toContain('h-[60dvh]');
 })->with(['without a source row' => false, 'with a source row' => true]);
 
 it('says there is no source row when there are no files either', function () {

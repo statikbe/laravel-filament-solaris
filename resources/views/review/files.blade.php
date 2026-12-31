@@ -40,7 +40,12 @@
                     src="{{ $file['open'] }}"
                     title="{{ $file['name'] }}"
                     loading="lazy"
-                    class="block h-[60dvh] w-full rounded-lg border border-gray-200 dark:border-white/10"
+                    {{-- Lower in the row window, whose files scroll within 50dvh: its name and links stay in view. --}}
+                    @class([
+                        'block w-full rounded-lg border border-gray-200 dark:border-white/10',
+                        'h-[40dvh]' => $keyPrefix === 'row',
+                        'h-[60dvh]' => $keyPrefix !== 'row',
+                    ])
                 ></iframe>
             @elseif ($file['kind'] === ReviewFile::AUDIO)
                 <audio controls preload="none" src="{{ $file['open'] }}" aria-label="{{ $file['name'] }}" class="block w-full"></audio>

@@ -738,13 +738,13 @@ class AiGenerator
     }
 
     /**
-     * The user input as a run or a queued job stores it ({@see UserInputUploads}).
+     * The user input as a run or a queued job stores it ({@see UserInputUploads::forStorage()}).
      *
      * @return array<string, mixed>
      */
     protected function storableUserInput(): array
     {
-        return UserInputUploads::without($this->resolveUserInput());
+        return UserInputUploads::forStorage($this->resolveUserInput());
     }
 
     /**

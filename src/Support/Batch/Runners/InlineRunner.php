@@ -292,7 +292,7 @@ final class InlineRunner
             discarded: $discarded,
             status: $run === null ? BatchRunStatus::Completed : $run->status,
             queued: false,
-            userInput: UserInputUploads::without($userInput), // the summary has to serialise
+            userInput: UserInputUploads::forStorage($userInput), // the summary has to serialise
             hookErrors: count($hookErrors),
             results: $results,
             resultsTruncated: $resultsTruncated,
