@@ -41,9 +41,9 @@ trait HasQueuedExecution
     protected int|array|null $handlerBackoff = null;
 
     /**
-     * Run the records loop on the queue (Bus::batch of per-chunk jobs) instead of
-     * inline in the request. Opt-in; requires ->forModel() + ->createRecords()/
-     * ->updateRecords().
+     * Run on the queue (Bus::batch of per-chunk jobs, or one job without
+     * ->sourceRecords()) instead of inline in the request. Opt-in; a handler must
+     * be a class. A custom ->outputSchema() single call cannot be queued.
      */
     public function queued(bool|Closure $queued = true): static
     {

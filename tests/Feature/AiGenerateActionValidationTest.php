@@ -115,3 +115,34 @@ it('rejects a generator-owned misconfiguration through the action (real path)', 
     Bus::assertNothingBatched();
     Bus::assertNothingDispatched();
 })->with('generator-owned misconfigurations')->with(['inline' => false, 'queued' => true]);
+
+// ── Run data and fixed attributes (spec 70) ──────────────────────
+
+it('needs createRecords() for fixed attributes', function (Closure $destination, bool $closure) {
+    AiGenerateAction::fake(['records' => [], 'failed' => []]);
+    $action = AiGenerateAction::make('x')->prompt('x')->forModel(SeedCategory::class)
+        ->fixedAttributes($closure ? fn (): array => ['slug' => 'x'] : ['slug' => 'x']);
+
+    expect(fn () => $destination($action)->execute())
+        ->toThrow(RuntimeException::class, 'AiGenerateAction ->fixedAttributes() needs ->createRecords().');
+
+    expect(SolarisBatchRun::count())->toBe(0);
+    AiGenerateAction::assertNotCalled();
+})->with([
+    'handler' => [fn (AiGenerateAction $action) => $action->handleUsing(fn () => null)],
+    'chunk handler' => [fn (AiGenerateAction $action) => $action->sourceRecords([['name' => 'a']])->handleChunkUsing(fn () => null)],
+    'updateRecords()' => [fn (AiGenerateAction $action) => $action->sourceRecords([['id' => 1]])->updateRecords()],
+])->with(['array' => false, 'closure' => true]);
+
+it('refuses run data on a custom outputSchema() single call', function (bool $closure) {
+    AiGenerateAction::fake(['a' => 'b']);
+
+    expect(fn () => AiGenerateAction::make('x')->prompt('x')
+        ->outputSchema(fn (JsonSchemaTypeFactory $s) => ['a' => $s->string()])
+        ->handleUsing(fn () => null)
+        ->runData($closure ? fn (): array => ['list_id' => 5] : ['list_id' => 5])
+        ->execute())
+        ->toThrow(RuntimeException::class, 'AiGenerateAction ->runData() needs ->forModel() or ->sourceRecords()');
+
+    AiGenerateAction::assertNotCalled();
+})->with(['array' => false, 'closure' => true]);

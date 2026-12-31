@@ -122,6 +122,12 @@ class AiGenerateAction extends SolarisAction
 
     protected int $writeTerminalCount = 0;
 
+    /** @var array<string, mixed>|Closure */
+    protected array|Closure $runData = [];
+
+    /** @var array<string, mixed>|Closure */
+    protected array|Closure $fixedAttributes = [];
+
     /** @var array<string> */
     protected array $promptContextColumns = [];
 
@@ -330,7 +336,8 @@ class AiGenerateAction extends SolarisAction
      * Without ->sourceRecords(): one call. Custom-schema mode → a Closure receiving
      * the raw `array $data`, `$userInput` and Filament's standard DI. forModel mode →
      * every generated row at once as `array<int, RowResult>` — a Closure gets it as
-     * `$data` (or `$rows`) with `$userInput`; a class implements {@see ChunkHandler}.
+     * `$data` (or `$rows`) with `$userInput`; a class implementing
+     * {@see ChunkHandler} also runs on the queue.
      *
      * With ->sourceRecords(): runs once per generated row. A Closure receives
      * `$result` (the {@see RowResult}), `$output`, `$source`, `$attachments`,
@@ -382,6 +389,37 @@ class AiGenerateAction extends SolarisAction
     {
         $this->writeTerminal = RecordWriter::UPDATE;
         $this->writeTerminalCount++;
+
+        return $this;
+    }
+
+    /**
+     * Your own values for every created record, such as the foreign key of the
+     * record the action is mounted on (spec 70); needs ->createRecords(). The AI
+     * is not asked for these columns, and your value is saved even when it is not
+     * fillable. A closure gets Filament's injection plus `$userInput`; it runs
+     * once, when the run starts, and an approved review writes those values.
+     *
+     * @param  array<string, mixed>|Closure  $attributes  see {@see Create::fixedAttributes()}
+     */
+    public function fixedAttributes(array|Closure $attributes): static
+    {
+        $this->fixedAttributes = $attributes;
+
+        return $this;
+    }
+
+    /**
+     * Data for your own code (spec 70): handlers, write hooks and completion
+     * handlers read it from `runData`; the AI and prompt closures never see it.
+     * A closure gets Filament's injection plus `$userInput`; it runs once, when
+     * the run starts, and is stored with it. Stored readable: ids, no secrets.
+     *
+     * @param  array<string, mixed>|Closure  $data  see {@see AiGenerator::runData()}
+     */
+    public function runData(array|Closure $data): static
+    {
+        $this->runData = $data;
 
         return $this;
     }
@@ -792,9 +830,7 @@ class AiGenerateAction extends SolarisAction
     {
         $generator = $this->makeFromScratchGenerator($userInput);
 
-        // A handler without a source never queues: queued(true) is rejected in
-        // validateConfiguration(), and a closure-gated flag is ignored (runs inline).
-        if ($this->writeTerminal !== null && $this->isQueued($userInput)) {
+        if ($this->mayQueueWithoutSource() && $this->isQueued($userInput)) {
             $generator->runQueued($this->queuedRunOptions($userInput));
             $this->sendQueuedStartedNotification();
 
@@ -806,6 +842,55 @@ class AiGenerateAction extends SolarisAction
         } catch (BatchGenerationException $e) {
             $this->notifyCallFailure($e);
         }
+    }
+
+    /**
+     * Whether a run without ->sourceRecords() can go on the queue (spec 70):
+     * records to write, or a ->forModel() handler the worker can have — a class,
+     * or a closure with a {@see reviewUsing()} configurator to restore it. When
+     * it can't, queued(true) is rejected in validateConfiguration() and a
+     * closure-gated flag is ignored: the run stays inline.
+     */
+    protected function mayQueueWithoutSource(): bool
+    {
+        if ($this->writeTerminal !== null) {
+            return true;
+        }
+
+        return $this->modelClass !== null
+            && (is_string($this->handler) || $this->reviewConfigurator !== null);
+    }
+
+    /**
+     * Set ->runData() and ->fixedAttributes() on a new run. Not for a refine or
+     * commit of a staged run: that uses the values stored with it, and on a
+     * later request the closures could give others.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function applyRunValues(AiGenerator $generator, Create|Update|Handle $destination, array $userInput): void
+    {
+        $generator->runData($this->resolveRunValues('runData', $this->runData, $userInput));
+
+        if ($destination instanceof Create) {
+            $destination->fixedAttributes($this->resolveRunValues('fixedAttributes', $this->fixedAttributes, $userInput));
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|Closure  $values
+     * @param  array<string, mixed>  $userInput
+     * @return array<string, mixed>
+     */
+    protected function resolveRunValues(string $setter, array|Closure $values, array $userInput): array
+    {
+        $resolved = $this->evaluate($values, ['userInput' => $userInput]);
+
+        if (! is_array($resolved)) {
+            throw new RuntimeException("AiGenerateAction ->{$setter}() must be an array or a closure that returns one; got ".get_debug_type($resolved).'.');
+        }
+
+        return $resolved;
     }
 
     /**
@@ -834,14 +919,19 @@ class AiGenerateAction extends SolarisAction
         // A refine / commit of a staged run sends no files: the staged rows carry the run.
         $attachments = $forStagedRun ? [] : $this->resolveAttachments($userInput);
         $rows = $this->resolveExtract($userInput) ? Rows::extract() : Rows::generate($this->resolveRecordCount($userInput));
+        $destination = $this->withResultCollection($this->resolveFromScratchDestination($userInput));
 
         $generator = $this->baseGenerator($provider, $model, $attachments)
             ->inputRows($rows->userInput($userInput))
-            ->resultsTo($this->withResultCollection($this->resolveFromScratchDestination($userInput)))
+            ->resultsTo($destination)
             ->prompt($this->wrapInstruction(withRows: false));
 
         $this->applySanitizersTo($generator);
         $this->applyFieldMetadataTo($generator, $userInput);
+
+        if (! $forStagedRun) {
+            $this->applyRunValues($generator, $destination, $userInput);
+        }
 
         return $generator;
     }
@@ -1195,15 +1285,23 @@ class AiGenerateAction extends SolarisAction
             throw new RuntimeException('AiGenerateAction ->afterWritten()/->afterChunkWritten() require ->createRecords() or ->updateRecords().');
         }
 
+        if ($this->fixedAttributes !== [] && $this->writeTerminal !== RecordWriter::CREATE) {
+            throw new RuntimeException('AiGenerateAction ->fixedAttributes() needs ->createRecords().');
+        }
+
+        $isSingleCall = $this->source === null && ! $hasModel && $this->writeTerminal === null;
+
+        if ($this->runData !== [] && $isSingleCall) {
+            throw new RuntimeException('AiGenerateAction ->runData() needs ->forModel() or ->sourceRecords(); a custom ->outputSchema() single call hands its data straight to your handler.');
+        }
+
         // Queued guards — only validate when the flag is statically true.
         // A Closure-gated queued flag is deferred to execution time.
-        $queued = $this->queued === true;
-
-        // A handler run with a source queues (the generator's runQueued() rejects a
-        // closure handler); only the single-call handler cannot be queued. A
-        // closure-gated flag on a single-call handler is ignored: it runs inline.
-        if ($queued && $this->writeTerminal === null && $this->source === null) {
-            throw new RuntimeException('AiGenerateAction ->queued() requires ->sourceRecords() with a handler, or ->createRecords() / ->updateRecords(); a single-call handler cannot be queued.');
+        // With a source, the generator rejects a closure handler itself.
+        if ($this->queued === true && $this->source === null && ! $this->mayQueueWithoutSource()) {
+            throw new RuntimeException($isSingleCall
+                ? 'AiGenerateAction ->queued() requires ->sourceRecords() or ->forModel() with a handler, or ->createRecords() / ->updateRecords(); a single-call handler cannot be queued.'
+                : 'AiGenerateAction ->queued() cannot queue a closure handler; use a class implementing ChunkHandler, or run inline.');
         }
 
         if ($this->shouldPreview()) {
@@ -1323,10 +1421,8 @@ class AiGenerateAction extends SolarisAction
     {
         $this->ensureReviewable();
 
-        // A closure-gated ->queued() is only known now. As without a review, a
-        // from-scratch handler run never queues (a static flag is rejected in
-        // validateConfiguration(), a closure-gated one is ignored).
-        if (($this->source !== null || $this->writeTerminal !== null) && $this->isQueued($userInput)) {
+        // A closure-gated ->queued() is only known now.
+        if (($this->source !== null || $this->mayQueueWithoutSource()) && $this->isQueued($userInput)) {
             $this->stageForReviewOnQueue($userInput, $onePerCall);
 
             return;
@@ -1976,14 +2072,19 @@ class AiGenerateAction extends SolarisAction
     {
         ['provider' => $provider, 'model' => $model] = $this->resolveProviderAndModel();
         $attachments = $forStagedRun ? [] : $this->resolveAttachments($userInput);
+        $destination = $this->withResultCollection($this->resolveBatchDestination($userInput));
 
         $generator = $this->baseGenerator($provider, $model, $attachments)
             ->inputRows($this->makeSourceRows($userInput, $onePerCall, $forStagedRun ? [] : null))
-            ->resultsTo($this->withResultCollection($this->resolveBatchDestination($userInput)))
+            ->resultsTo($destination)
             ->prompt($this->wrapInstruction(withRows: true));
 
         $this->applySanitizersTo($generator);
         $this->applyFieldMetadataTo($generator, $userInput);
+
+        if (! $forStagedRun) {
+            $this->applyRunValues($generator, $destination, $userInput);
+        }
 
         return $generator;
     }
