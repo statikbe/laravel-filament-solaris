@@ -8,8 +8,6 @@ use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Arr;
-use Illuminate\Validation\ValidationException;
-use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use LogicException;
 
 /**
@@ -62,7 +60,7 @@ final class UploadPathGuard
     public static function withoutUnauthorizedPaths(mixed $state, array $fields): mixed
     {
         foreach ($fields as $field) {
-            if (! method_exists($field, 'shouldPreventFilePathTampering') || ! $field->shouldPreventFilePathTampering()) { // @phpstan-ignore function.alreadyNarrowedType
+            if (! $field->shouldPreventFilePathTampering()) {
                 continue;
             }
 
@@ -118,50 +116,15 @@ final class UploadPathGuard
 
     private static function protectField(BaseFileUpload $field): void
     {
-        // Filament 5.6 added the protection.
-        if (method_exists($field, 'preventFilePathTampering')) { // @phpstan-ignore function.alreadyNarrowedType
-            $theirs = self::read($field, 'allowFilePathUsing');
+        $theirs = self::read($field, 'allowFilePathUsing');
 
-            $field->preventFilePathTampering(allowFilePathUsing: static fn (BaseFileUpload $component, string $file): bool => self::isOwnMedia($component, $file)
-                || ($theirs !== null && $component->evaluate($theirs, ['file' => $file])));
-        }
-
-        // Before 5.6.4 there is no validation rule, so check again before the field stores its uploads.
-        $next = self::read($field, 'beforeStateDehydrated');
-
-        $field->beforeStateDehydrated(static function (BaseFileUpload $component) use ($next): void {
-            self::validate($component);
-
-            if ($next !== null) {
-                $component->evaluate($next);
-            }
-        }, $field->shouldUpdateValidatedStateAfterBeforeStateDehydratedRuns());
-    }
-
-    /**
-     * @throws ValidationException
-     */
-    private static function validate(BaseFileUpload $field): void
-    {
-        foreach (Arr::wrap($field->getRawState()) as $file) {
-            if ($file instanceof TemporaryUploadedFile || (is_string($file) && self::isAuthorized($field, $file))) {
-                continue;
-            }
-
-            $message = trans()->has('filament-forms::validation.tampered_file_path')
-                ? 'filament-forms::validation.tampered_file_path'
-                : 'validation.uploaded';
-
-            throw ValidationException::withMessages([
-                $field->getStatePath() => __($message, ['attribute' => $field->getValidationAttribute()]),
-            ]);
-        }
+        $field->preventFilePathTampering(allowFilePathUsing: static fn (BaseFileUpload $component, string $file): bool => self::isOwnMedia($component, $file)
+            || ($theirs !== null && $component->evaluate($theirs, ['file' => $file])));
     }
 
     private static function isAuthorized(BaseFileUpload $field, string $file): bool
     {
-        return self::isOwnMedia($field, $file)
-            || (method_exists($field, 'isFilePathAuthorized') && $field->isFilePathAuthorized($file)); // @phpstan-ignore function.alreadyNarrowedType
+        return self::isOwnMedia($field, $file) || $field->isFilePathAuthorized($file);
     }
 
     /**

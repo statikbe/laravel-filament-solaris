@@ -11,7 +11,6 @@ use RuntimeException;
 use Statikbe\FilamentSolaris\Concerns\HandlesDictation;
 use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
-use Statikbe\FilamentSolaris\Support\FilamentCompat;
 use Statikbe\FilamentSolaris\Testing\DictationFieldActionFake;
 
 /**
@@ -212,7 +211,8 @@ class DictationFieldAction extends SolarisAction
             throw new RuntimeException('DictationFieldAction could not resolve a target field. Attach the action to a TextInput/Textarea via ->suffixAction(...) or set ->targetField() explicitly.');
         }
 
-        $set = FilamentCompat::setUtilitySearchingChildSchemas($schemaComponent);
+        // Also finds a field nested in a Section or Grid next to the action's component.
+        $set = $schemaComponent->makeSetUtility()->skipComponentsChildSchemasWhileSearching(false);
 
         if ($this->shouldAppend()) {
             $existing = $schemaComponent->makeGetUtility()($targetField);

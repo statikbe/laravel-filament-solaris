@@ -87,7 +87,7 @@ The state of a Filament `FileUpload` comes from the browser. A changed request c
 
 **What stays your job.**
 
-- **`attachmentField()`** reads a field of your own form, which can hold the path of an existing file. Add `->preventFilePathTampering()` to that field: Solaris then leaves out every path Filament does not authorise. Without it, a changed request can send any file on the disk. This needs Filament 5.6 or later.
+- **`attachmentField()`** reads a field of your own form, which can hold the path of an existing file. Add `->preventFilePathTampering()` to that field: Solaris then leaves out every path Filament does not authorise. Without it, a changed request can send any file on the disk.
 - **Another field used as a path**, such as a `TextInput` bound with `attachmentFromUserInput()`, or a path your own closure reads. Check the value yourself.
 - **The disk.** Paths are read from the default filesystem disk (`->disk()` on an image action). Keep files that users must not read on another disk, and give the [review files](configuration.md#review-files) a private disk of their own.
 

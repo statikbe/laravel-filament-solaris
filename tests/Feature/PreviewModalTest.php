@@ -174,7 +174,7 @@ it('does nothing when accepting with no preview data', function () {
         ->assertSet('solarisPreviewData', null);
 });
 
-it('forwards unmountAction arguments to the parent exactly as given', function () {
+it('forwards the unmountAction argument to the parent', function () {
     $component = new PreviewUnmountProbe;
 
     $component->solarisPreviewData = ['summary' => 'x'];
@@ -183,9 +183,8 @@ it('forwards unmountAction arguments to the parent exactly as given', function (
     $component->unmountAction(false);
     $component->unmountAction('parentAction');
 
-    // No argument stays no argument, so each Filament version applies its own default
-    // (`true` before 5.12, `null` from 5.12, where `true` means "cancel all parents").
-    expect($component->forwarded)->toBe([[], [false], ['parentAction']])
+    // The default has to be Filament's own: `true` would cancel all parent actions.
+    expect($component->forwarded)->toBe([[null], [false], ['parentAction']])
         ->and($component->solarisPreviewData)->toBeNull();
 });
 

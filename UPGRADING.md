@@ -5,6 +5,9 @@
 0.6.0 shows the files of a reviewed run beside its rows, and deletes them when the review closes.
 There is no new migration.
 
+**Requires Filament 5.12 or later** (was `^5.0`). Update Filament first: on older versions the review
+could not open.
+
 1. **Check the review disk.** Uploads of reviewed runs are now stored on a disk, `local` by default.
    With more than one web server or queue worker host, set `FILAMENT_SOLARIS_REVIEW_DISK` to a
    private disk they all share, such as S3. If you published the config, first add the

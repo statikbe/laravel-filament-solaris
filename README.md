@@ -53,7 +53,7 @@ AI actions for Filament v5 — drop a button on any form to summarize, classify,
 
 - PHP `^8.3`
 - Laravel 12 (`^12.41`) or 13
-- Filament `^5.0`
+- Filament `^5.12`
 - [`laravel/ai`](https://github.com/laravel/ai) `^1.4.2` (configure at least one provider there first)
 
 ## Installation
