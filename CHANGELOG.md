@@ -2,6 +2,27 @@
 
 All notable changes to `laravel-filament-solaris` will be documented in this file.
 
+## v0.5.2 - 2026-12-31
+
+### Added
+
+- **Extract records:** `Rows::extract()` and `AiGenerateAction::extract()` read every record in the input (a photo, a PDF, text in the prompt) when only the input knows how many there are. Without it, the prompt asks for a number of new records ("Generate 1 records." by default), and some models stopped there. **If you import from an attachment without `->sourceRecords()`, add `->extract()`.** See [Extract records](https://github.com/statikbe/laravel-filament-solaris/blob/main/documentation/ai-generator.md#extract-records).
+- `AiGenerator::attachments()` and the per-row `->attachments()` closure accept an `UploadedFile`, Livewire uploads included.
+- `BatchSummary::$nothingFound`.
+
+### Changed
+
+- **An unusable answer now fails.** On a run without source rows (`generate()` and `extract()`), an answer without records, or one cut off at the token limit, fails with `AI response error: …`. Before, it was reported as a success with 0 records.
+- On such a run, an answer with an empty list shows "No records were found." A staged run then ends `Completed` instead of opening an empty review; if you call `stageInline()` yourself, check the run's status before opening a review.
+
+### Fixed
+
+- A queued run with an empty source (`runQueued()`, `stageQueued()`) never finished and never notified anyone. It now ends `Completed` at once. `stageInline()` with an empty source no longer opens an empty review. Runs that are already stuck stay as they are.
+- Uploads whose contents are not recognised use the browser's type, then the extension, instead of being sent as `application/octet-stream`, which providers refuse.
+- Docs: laravel/ai's migrations have no publish tag. Use `php artisan vendor:publish --provider="Laravel\Ai\AiServiceProvider"`.
+
+**Full Changelog**: https://github.com/statikbe/laravel-filament-solaris/compare/0.5.1...0.5.2
+
 ## v0.5.1 - 2026-12-30
 
 ### Fixed
