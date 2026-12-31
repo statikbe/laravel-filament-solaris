@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Exceptions\RateLimitedException;
+use Laravel\Ai\Files\Base64Image;
+use Laravel\Ai\Files\StoredImage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
@@ -197,7 +199,7 @@ it('updates the proposed values, sanitized, and moves the comment to the history
             'changed' => ['description'],
         ]])
         ->and(refineRowAt($run, 1)->changed_in_turn)->toBeNull()
-        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'description'], 'turn' => 1])
+        ->and($run->fresh()->meta['staging'])->toBe(['columns' => ['name', 'description'], 'turn' => 1, 'calls_with_files' => 1])
         ->and($run->fresh()->status)->toBe(BatchRunStatus::Staged);
 });
 
@@ -838,4 +840,150 @@ it('refuses to apply guidance to a run that is not staged', function () {
         ->toThrow(StagedRunException::class, 'This run is not awaiting review (status: completed).');
 
     AiGenerator::assertNotCalled();
+});
+
+// ── The run's files (spec 69) ────────────────────────────────
+
+/** A staged run with a commented row per name and one uploaded photo. */
+function refineRunWithFile(int $rows = 1): SolarisBatchRun
+{
+    AiGenerator::fake(['records' => array_map(fn (int $i): array => ['_index' => $i, 'name' => 'A'], range(0, $rows - 1)), 'failed' => []]);
+
+    $run = refineGenerator(rows: array_fill(0, $rows, ['name' => 'a']))
+        ->attachments([(new Base64Image(base64_encode('the-photo'), 'image/png'))->as('page.png')])
+        ->stageInline();
+
+    AiGeneratorFake::reset();
+
+    return commentAllRows($run);
+}
+
+function commentAllRows(SolarisBatchRun $run): SolarisBatchRun
+{
+    $run->stagedRecords()->get()->each(fn (SolarisStagedRecord $row) => $row->addDraftComment('again'));
+
+    return $run->fresh();
+}
+
+/**
+ * The number of files each of the `$calls` calls made since the fake was set up carried.
+ *
+ * @return array<int, int>
+ */
+function sentFileCounts(int $calls): array
+{
+    AiGenerator::assertCalledTimes($calls);
+
+    $counts = [];
+    AiGenerator::assertCalledWithAttachments(function (array $files) use (&$counts, $calls): bool {
+        $counts[] = count($files);
+
+        return count($counts) === $calls;
+    });
+
+    return $counts;
+}
+
+it('sends the files once per conversation', function () {
+    signInRefineUser();
+    $run = refineRunWithFile(3);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator(perCall: 1)->refine($run, null);
+    refineGenerator(perCall: 1)->refine(commentAllRows($run), null);
+
+    expect(sentFileCounts(6))->toBe([1, 0, 0, 0, 0, 0])
+        ->and($run->fresh()->meta['staging']['calls_with_files'])->toBe(6);
+});
+
+it('sends them again once they drop out of the history', function (int $calls, int $sent, int $after) {
+    signInRefineUser();
+    $run = refineRunWithFile();
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    refineGenerator()->refine($run, null);
+
+    $run = commentAllRows($run);
+    $run->update(['meta' => [...$run->meta, 'staging' => [...$run->meta['staging'], 'calls_with_files' => $calls]]]);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    refineGenerator()->refine($run->fresh(), null);
+
+    expect(sentFileCounts(1))->toBe([$sent])
+        ->and($run->fresh()->meta['staging']['calls_with_files'])->toBe($after);
+})->with([
+    'the message holding them is still in the history' => [25, 0, 26],
+    'it has dropped out' => [26, 1, 1],
+]);
+
+it('sends them on every call without a user', function () {
+    $run = refineStagedRun([['proposed' => ['name' => 'A'], 'draft_comment' => 'c1'], ['proposed' => ['name' => 'B'], 'draft_comment' => 'c2']]);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator(perCall: 1)
+        ->attachments([new Base64Image(base64_encode('the-photo'), 'image/png')])
+        ->refine($run, null);
+
+    expect(sentFileCounts(2))->toBe([1, 1])
+        ->and($run->fresh()->conversation_id)->toBeNull();
+});
+
+it('does not count a failed call', function () {
+    signInRefineUser();
+    $run = refineRunWithFile();
+
+    AiGenerator::fakeEach([new RuntimeException('provider down'), ['records' => [], 'failed' => []]]);
+
+    expect(fn () => refineGenerator()->refine($run, null))->toThrow(AiException::class, 'provider down');
+    expect($run->fresh()->meta['staging'])->not->toHaveKey('calls_with_files');
+
+    refineGenerator()->refine($run->fresh(), null);
+
+    expect(sentFileCounts(2))->toBe([1, 1])
+        ->and($run->fresh()->meta['staging']['calls_with_files'])->toBe(1);
+});
+
+it('sends the files again with a retried call', function () {
+    signInRefineUser();
+    $run = refineRunWithFile();
+
+    AiGenerator::fakeEach([new RateLimitedException('slow down'), ['records' => [], 'failed' => []]]);
+
+    refineGenerator()->refine($run, null, Inline::make()->retries(1, 0));
+
+    expect(sentFileCounts(2))->toBe([1, 1])
+        ->and($run->fresh()->meta['staging']['calls_with_files'])->toBe(1);
+});
+
+it('keeps the path of a file in the stored message, not its contents', function () {
+    signInRefineUser();
+    $run = refineRunWithFile();
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    refineGenerator()->refine($run, null);
+
+    $stored = DB::table('agent_conversation_messages')->where('role', 'user')->value('attachments');
+
+    expect($stored)->toContain('stored-image')
+        ->toContain($run->id)
+        ->not->toContain(base64_encode('the-photo'));
+    AiGenerator::assertCalledWithAttachments(fn (array $files): bool => $files[0] instanceof StoredImage);
+});
+
+it('takes the files from the run, not from the generator, when its config can be read', function () {
+    signInRefineUser();
+    AiGenerator::fake(['records' => [['_index' => 0, 'name' => 'A']], 'failed' => []]);
+    $run = refineGenerator(rows: [['name' => 'a']])->stageInline();
+    refineRowAt($run, 0)->addDraftComment('c');
+
+    AiGeneratorFake::reset();
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+
+    refineGenerator()
+        ->attachments([new Base64Image(base64_encode('other'), 'image/png')])
+        ->refine($run->fresh(), null);
+
+    expect(sentFileCounts(1))->toBe([0]);
 });

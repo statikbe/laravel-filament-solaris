@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Tests\Fixtures;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\FormsComponent;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Laravel\Ai\Files\Base64Image;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
@@ -45,6 +46,13 @@ class ReviewGenerateComponent extends FormsComponent
             ->userInput(UserInput::make()->fields([TextInput::make('tone')]))
             ->createRecords()
             ->withPreview();
+    }
+
+    /** Spec 69: a review run with a file. */
+    public function reviewFileImportAction(): AiGenerateAction
+    {
+        return $this->reviewImportAction()->name('reviewFileImport')
+            ->attachments((new Base64Image(base64_encode('the-photo'), 'image/png'))->as('page.png'));
     }
 
     /** Spec 61: a review run with field metadata. */

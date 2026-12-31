@@ -6,6 +6,7 @@ use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
+use Laravel\Ai\Files\StoredImage;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
@@ -286,6 +287,21 @@ it('keeps the overlay open when applying the message is refused, sending nothing
         ->assertActionMounted(overlayMounted());
 
     AiGenerateAction::assertCalledTimes(1); // the staging call only
+});
+
+it('sends the run\'s files with comments made in the overlay', function () {
+    actAsReviewer();
+    AiGenerateAction::fakeEach([stagedImportResponse()]);
+    $page = Livewire::test(ReviewGenerateComponent::class)->callAction('reviewFileImport', ['tone' => 'formal']);
+    $run = SolarisBatchRun::sole();
+    stagedRow($run, 0)->addDraftComment('Shorter');
+
+    AiGenerateAction::fake(['records' => [], 'failed' => []]);
+
+    relayReview($page, $run->id, 'refine')->assertDispatched(ReviewStagedRun::UPDATED, runId: $run->id, operation: 'refine', ok: true);
+
+    AiGenerateAction::assertPrompted(fn ($prompt) => $prompt->attachments->count() === 1
+        && $prompt->attachments->first() instanceof StoredImage);
 });
 
 it('approves: writes the refined rows, closes the overlay and sends the completion notification', function () {

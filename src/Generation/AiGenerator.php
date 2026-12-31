@@ -1190,7 +1190,9 @@ class AiGenerator
 
     /**
      * One refine turn on the run's non-excluded rows `$scope` narrows to: the
-     * general `$message`, or `$guidance` sent as each row's comment.
+     * general `$message`, or `$guidance` sent as each row's comment. The run's
+     * files go with the first call of its conversation only, which laravel/ai
+     * repeats from the history ({@see refineNeedsFiles()}).
      *
      * @param  Closure(HasMany<SolarisStagedRecord, SolarisBatchRun>): HasMany<SolarisStagedRecord, SolarisBatchRun>  $scope
      * @param  Closure(): StagedRunException  $nothingToSend
@@ -1231,6 +1233,7 @@ class AiGenerator
         // the run's configurator lets review — their turns are attributed to them in
         // the run's one conversation); none when nobody acts as a user (stateless).
         $user = $this->actingUser();
+        $files = $this->refineFiles($run);
         $turn = (int) ($run->meta['staging']['turn'] ?? 0) + 1;
         $sanitizers = $this->resolveSanitizers();
         // `source` keeps the full input row (commit writes by it); the AI and the
@@ -1246,7 +1249,10 @@ class AiGenerator
             $instruction = $this->withMetadataPrompt(BatchPromptBuilder::refineInstruction($this->prompt, $contextRows, $userInput));
             $prompt = BatchPromptBuilder::refineTurn($message, $records);
 
-            $response = $this->withAiRetries(function () use ($instruction, $schemaResolver, $prompt, $records, $run, $user): StructuredAgentResponse {
+            // Decided outside the retried step: a retry carries the files its failed attempt carried.
+            $sendFiles = $this->refineNeedsFiles($run, $user);
+
+            $response = $this->withAiRetries(function () use ($instruction, $schemaResolver, $prompt, $records, $run, $user, $files, $sendFiles): StructuredAgentResponse {
                 $agent = (new ConversationalSolarisAgent)->configure($instruction, [], $schemaResolver);
 
                 if ($user !== null) {
@@ -1261,12 +1267,13 @@ class AiGenerator
 
                 $this->options->applyTo($agent);
 
-                return $this->callAgent($agent, $prompt, null, $records, refinement: true);
+                return $this->callAgent($agent, $prompt, $sendFiles ? $files : [], $records, refinement: true);
             })();
 
             // Kept before the answer is parsed: the conversation moved on even if the answer is unusable.
             $run->conversation_id = $response->conversationId ?? $run->conversation_id;
-            $run->meta = [...($run->meta ?? []), 'staging' => [...($run->meta['staging'] ?? []), 'turn' => $turn]];
+            $callsWithFiles = $sendFiles ? 1 : (int) $run->meta['staging']['calls_with_files'] + 1;
+            $run->meta = [...($run->meta ?? []), 'staging' => [...($run->meta['staging'] ?? []), 'turn' => $turn, 'calls_with_files' => $callsWithFiles]];
             // Only while the run is still in review: an approve / discard that took it
             // meanwhile wins, and this answer is not applied (the drafts stay).
             if (! $run->saveWhileStaged()) {
@@ -1288,6 +1295,41 @@ class AiGenerator
         }
 
         return $run;
+    }
+
+    /**
+     * The files the run's comments are about (spec 69): those it was staged
+     * with, whatever this generator has — an action rebuilds its generator
+     * without them. Only a run without a readable config, which cannot say,
+     * leaves it to the generator's own {@see attachments()}.
+     *
+     * @return array<int, File>
+     */
+    protected function refineFiles(SolarisBatchRun $run): array
+    {
+        try {
+            return self::configFiles(self::decryptStagedConfig($run));
+        } catch (InvalidArgumentException|UnexpectedValueException) {
+            return $this->attachments;
+        }
+    }
+
+    /**
+     * Whether the next refine call has to carry the files. laravel/ai adds them
+     * again from the conversation's history, so only when that history lacks
+     * them: there is no user (and so maybe no conversation), no conversation
+     * yet, they were never sent in it, or the message that carried them has
+     * dropped out of the {@see ConversationalSolarisAgent::MAX_MESSAGES} a
+     * call includes — two per call since.
+     */
+    protected function refineNeedsFiles(SolarisBatchRun $run, ?Authenticatable $user): bool
+    {
+        $calls = $run->meta['staging']['calls_with_files'] ?? null;
+
+        return $user === null
+            || $run->conversation_id === null
+            || $calls === null
+            || (int) $calls * 2 > ConversationalSolarisAgent::MAX_MESSAGES;
     }
 
     /**

@@ -11,6 +11,9 @@ class ConversationalSolarisAgent extends SolarisAgent implements Conversational
 {
     use RemembersConversations;
 
+    /** The history a call includes: 25 calls of a prompt and its answer. */
+    public const MAX_MESSAGES = 50;
+
     /**
      * {@inheritDoc}
      *
@@ -30,6 +33,6 @@ class ConversationalSolarisAgent extends SolarisAgent implements Conversational
      */
     protected function maxConversationMessages(): int
     {
-        return 50;
+        return self::MAX_MESSAGES;
     }
 }
