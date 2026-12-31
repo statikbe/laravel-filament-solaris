@@ -33,5 +33,5 @@ it('accepts other types only when asked to, nested too', function () {
     PlainValues::assert($values, 'Subject', [BackedEnum::class, DateTimeInterface::class]);
 
     expect(fn () => PlainValues::assert($values, 'Subject', [BackedEnum::class]))
-        ->toThrow(InvalidArgumentException::class, 'options.when is a DateTimeImmutable.');
+        ->toThrow(InvalidArgumentException::class, 'Subject takes plain values, enums and dates only; options.when is a DateTimeImmutable.');
 });

@@ -1255,16 +1255,11 @@ class AiGenerator
     {
         $this->ensureStagedFor($run);
 
-        $previous = $this->storedFixedAttributes;
-
-        try {
-            // The columns the run left out of its schema stay out, whatever this generator has.
-            $this->storedFixedAttributes = $this->fixedAttributesOf($run);
-
-            return $this->refineStagedRows($run, $scope, $nothingToSend, $message, $guidance, $options);
-        } finally {
-            $this->storedFixedAttributes = $previous;
-        }
+        // The columns the run left out of its schema stay out, whatever this generator has.
+        return $this->withFixedAttributesOf(
+            $run,
+            fn (): SolarisBatchRun => $this->refineStagedRows($run, $scope, $nothingToSend, $message, $guidance, $options),
+        );
     }
 
     /**
@@ -1451,14 +1446,13 @@ class AiGenerator
     public function commit(SolarisBatchRun $run, ?Inline $options = null): BatchSummary|SolarisBatchRun
     {
         $this->ensureStagedFor($run);
-        // Throws when they cannot be read: before the claim, inline and queued.
-        $this->fixedAttributesOf($run);
 
         if ($this->destination === null) {
             throw new InvalidArgumentException('AiGenerator: ->commit() needs the ->resultsTo(…) destination the run was staged with.');
         }
 
-        $this->validateRun(queued: false, options: $options);
+        // Before the claim, inline and queued: checks the fixed attributes it will write, not this generator's.
+        $this->withFixedAttributesOf($run, fn () => $this->validateRun(queued: false, options: $options));
 
         if (($run->meta['staging']['mode'] ?? null) === self::STAGING_MODE_QUEUED) {
             return $this->commitQueued($run, $options);
@@ -2824,6 +2818,30 @@ class AiGenerator
         }
 
         return $config->fixedAttributes ?? [];
+    }
+
+    /**
+     * Run `$callback` with the run's fixed attributes in place of this
+     * generator's own, which come back afterwards.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     *
+     * @throws InvalidArgumentException when the run has them but its config cannot be read
+     */
+    protected function withFixedAttributesOf(SolarisBatchRun $run, Closure $callback): mixed
+    {
+        $previous = $this->storedFixedAttributes;
+
+        try {
+            $this->storedFixedAttributes = $this->fixedAttributesOf($run);
+
+            return $callback();
+        } finally {
+            $this->storedFixedAttributes = $previous;
+        }
     }
 
     /**

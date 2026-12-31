@@ -21,7 +21,7 @@ final class PlainValues
      *
      * @param  array<array-key, mixed>  $values
      * @param  string  $subject  the setter that got the values, as the message starts with it
-     * @param  array<int, class-string>  $alsoAllow  types that pass too, for values stored serialized only ({@see Create::fixedAttributes()})
+     * @param  array<int, class-string>  $alsoAllow  the enum and date types that pass too, for values stored serialized only ({@see Create::fixedAttributes()})
      *
      * @throws InvalidArgumentException naming the first other value by its key path and type
      */
@@ -36,12 +36,14 @@ final class PlainValues
      */
     private static function assertAt(array $values, string $subject, string $path, array $alsoAllow): void
     {
+        $allowed = $alsoAllow === [] ? 'plain values' : 'plain values, enums and dates';
+
         foreach ($values as $key => $value) {
             if (is_array($value)) {
                 self::assertAt($value, $subject, $path.$key.'.', $alsoAllow);
             } elseif ($value !== null && ! is_scalar($value) && ! self::isOneOf($value, $alsoAllow)) {
                 throw new InvalidArgumentException(
-                    "{$subject} takes plain values only; {$path}{$key} is a ".get_debug_type($value).'.'
+                    "{$subject} takes {$allowed} only; {$path}{$key} is a ".get_debug_type($value).'.'
                     .($value instanceof Model ? ' Pass its key.' : ''),
                 );
             }

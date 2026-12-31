@@ -19,6 +19,7 @@ use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\OtherConnectionTask;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RecordingStagedRunConfigurator;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategoryStatus;
 
@@ -100,6 +101,7 @@ beforeEach(function () {
 afterEach(function () {
     AiGeneratorFake::reset();
     FixedAttributesTask::flushEventListeners();
+    FixedAttributesUnguardedTask::flushEventListeners();
     Schema::dropIfExists('fixed_attributes_tasks');
     foreach (solarisMigrationFiles() as $file) {
         (include $file)->down();
@@ -273,6 +275,32 @@ it('fires the model events once, with the fixed value', function () {
     expect($events)->toBe([['saving', 5], ['creating', 5], ['created', 5], ['saved', 5]]);
 });
 
+it('creates the model as a run without them does', function (array $fixed) {
+    fakeFixedAttributesAnswer(['title' => 'a']);
+    $connections = [];
+    FixedAttributesTask::creating(function (FixedAttributesTask $task) use (&$connections): void {
+        $connections[] = $task->getConnectionName();
+    });
+
+    fixedAttributesGenerator($fixed)->runInline();
+
+    expect($connections)->toBe([config('database.default')]);
+})->with(['without' => [[]], 'with' => [['project_id' => 5]]]);
+
+it('drops the value of the AI in any case', function () {
+    fakeFixedAttributesAnswer(['title' => 'a', 'PROJECT_ID' => 99]);
+
+    $attributes = [];
+    FixedAttributesUnguardedTask::creating(function (Model $task) use (&$attributes): void {
+        $attributes = array_keys($task->getAttributes());
+    });
+
+    fixedAttributesGenerator(['project_id' => 5], model: FixedAttributesUnguardedTask::class)->runInline();
+
+    expect(FixedAttributesTask::sole()->project_id)->toBe(5)
+        ->and($attributes)->not->toContain('PROJECT_ID');
+});
+
 it('fails only the row the database refuses', function (string $method) {
     fakeFixedAttributesAnswer(['title' => 'a'], ['title' => 'b']);
 
@@ -364,30 +392,20 @@ it('refuses an unknown column before the AI call', function (string $method) {
     AiGenerator::assertNotCalled();
 })->with('fixed attribute paths');
 
-it('looks for the column on the connection of the model', function () {
+it('checks and writes on the connection of the model', function () {
     fakeFixedAttributesAnswer(['title' => 'a']);
-    config()->set('database.connections.other', ['driver' => 'sqlite', 'database' => ':memory:']);
-    Schema::connection('other')->create('fixed_attributes_tasks', function ($table) {
-        $table->id();
-        $table->string('title');
-        $table->integer('elsewhere_id');
-        $table->timestamps();
-    });
-    $model = new class extends FixedAttributesTask
-    {
-        protected $connection = 'other';
-    };
+    OtherConnectionTask::createTable();
 
-    fixedAttributesGenerator(['elsewhere_id' => 5], model: $model::class)->runInline();
+    fixedAttributesGenerator(['project_id' => 5], model: OtherConnectionTask::class)->runInline();
 
-    expect($model::query()->sole()->elsewhere_id)->toBe(5);
+    expect(OtherConnectionTask::sole())->title->toBe('a')->project_id->toBe(5);
 });
 
 it('refuses a closure or a model', function (Closure $value, string $message) {
     expect(fn () => Create::records()->fixedAttributes(['project_id' => $value()]))
         ->toThrow(InvalidArgumentException::class, $message);
 })->with([
-    'closure' => [fn (): Closure => fn () => 1, 'AiGenerator: ->fixedAttributes() takes plain values only; project_id is a Closure.'],
+    'closure' => [fn (): Closure => fn () => 1, 'AiGenerator: ->fixedAttributes() takes plain values, enums and dates only; project_id is a Closure.'],
     'model' => [fn (): Model => new FixedAttributesTask, 'project_id is a FixedAttributesTask. Pass its key.'],
 ]);
 
@@ -413,6 +431,27 @@ it('approves with the values of the start', function (string $method) {
 
     expect($run->meta['staging']['fixed_attributes'])->toBeTrue()
         ->and(FixedAttributesTask::sole())->project_id->toBe(1)->secret->toBeNull();
+})->with(['stageInline', 'stageQueued']);
+
+it('stops an approve when a stored column is gone', function (string $method) {
+    fakeFixedAttributesAnswer(['title' => 'a']);
+    $run = fixedAttributesGenerator(['secret' => 'x'])->{$method}()->refresh();
+    Schema::table('fixed_attributes_tasks', fn ($table) => $table->dropColumn('secret'));
+
+    expect(fn () => fixedAttributesGenerator()->commit($run))
+        ->toThrow(InvalidArgumentException::class, 'AiGenerator: ->fixedAttributes(): FixedAttributesTask has no column secret.')
+        ->and($run->fresh()->status)->toBe(BatchRunStatus::Staged)
+        ->and($run->stagedRecords()->count())->toBe(1)
+        ->and(FixedAttributesTask::count())->toBe(0);
+})->with(['stageInline', 'stageQueued']);
+
+it('ignores an unknown column on the approving generator', function (string $method) {
+    fakeFixedAttributesAnswer(['title' => 'a']);
+    $run = fixedAttributesGenerator(['project_id' => 1])->{$method}()->refresh();
+
+    fixedAttributesGenerator(['project' => 2])->commit($run);
+
+    expect(FixedAttributesTask::sole()->project_id)->toBe(1);
 })->with(['stageInline', 'stageQueued']);
 
 it('keeps the stored values when a configurator restores the destination', function (string $method) {

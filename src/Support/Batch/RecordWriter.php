@@ -153,7 +153,8 @@ class RecordWriter implements CollectingTerminal, RowTerminal
     {
         if ($this->terminal === self::CREATE) {
             // Dropped first: a value the AI returned anyway must not fail a cast or a sanitizer.
-            $attrs = array_diff_key($attrs, $this->fixedAttributes);
+            // Case-insensitive, as column names are in most databases.
+            $attrs = array_diff_ukey($attrs, $this->fixedAttributes, fn (int|string $a, int|string $b): int => strcasecmp((string) $a, (string) $b));
         }
 
         $attrs = $this->sanitizers?->execute($attrs) ?? $attrs;
@@ -186,7 +187,8 @@ class RecordWriter implements CollectingTerminal, RowTerminal
     /**
      * The fixed attributes skip mass assignment protection, which would silently
      * drop a foreign key that is not fillable; the AI's values do not. One save,
-     * so the model events fire once and see both.
+     * so the model events fire once and see both. Built by the query builder, as
+     * `create()` does.
      *
      * @param  array<string, mixed>  $attrs
      */
@@ -196,7 +198,7 @@ class RecordWriter implements CollectingTerminal, RowTerminal
             return $this->modelClass::create($attrs);
         }
 
-        $model = (new $this->modelClass)->fill($attrs)->forceFill($this->fixedAttributes);
+        $model = $this->modelClass::query()->newModelInstance($attrs)->forceFill($this->fixedAttributes);
         $model->save();
 
         return $model;
