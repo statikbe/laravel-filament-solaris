@@ -49,6 +49,7 @@ use Statikbe\FilamentSolaris\Exceptions\StagedRunException;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\ReviewFile;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRowEditor;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\MetadataBadgeRenderer;
@@ -130,6 +131,16 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     #[Locked]
     public string $runId;
 
+    /**
+     * The files the run was generated from (spec 69), without the links to
+     * them: {@see fileLinks()} adds those. Described once, on mount, as that
+     * asks the disk about every file.
+     *
+     * @var list<array{index: int, name: string, kind: string, url: ?string}>
+     */
+    #[Locked]
+    public array $files = [];
+
     /** The general message of the next refine turn. */
     public ?string $message = null;
 
@@ -169,6 +180,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
         $this->runId = $runId;
 
         $this->authorizeRun();
+
+        $this->files = ReviewFile::describe($this->run());
     }
 
     public function hydrate(): void
@@ -205,6 +218,43 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     public function isOpen(): bool
     {
         return $this->run()->status === BatchRunStatus::Staged;
+    }
+
+    /**
+     * The run's files with their links (spec 69), for the panel beside the
+     * table and the row modal. `open` shows the file in the browser, `download`
+     * saves it; null where the file has no such link. Empty once the review is
+     * closed: its files are then deleted.
+     *
+     * The links are for the reviewer, on the guard this component checked them
+     * on: a panel makes its own guard the default one, and outside a panel
+     * there may be no panel to ask.
+     *
+     * @return list<array{index: int, name: string, kind: string, open: ?string, download: ?string}>
+     */
+    #[Unexposed]
+    public function fileLinks(): array
+    {
+        if (! $this->isOpen()) {
+            return [];
+        }
+
+        $link = fn (int $index, bool $download = false): string => ReviewFile::url($this->run(), $index, auth()->getDefaultDriver(), $download);
+
+        return array_map(fn (array $file): array => [
+            'index' => $file['index'],
+            'name' => $file['name'],
+            'kind' => $file['kind'],
+            'open' => match ($file['kind']) {
+                ReviewFile::IMAGE, ReviewFile::PDF, ReviewFile::AUDIO => $link($file['index']),
+                ReviewFile::LINK => $file['url'],
+                default => null,
+            },
+            'download' => match ($file['kind']) {
+                ReviewFile::IMAGE, ReviewFile::PDF, ReviewFile::AUDIO, ReviewFile::DOWNLOAD => $link($file['index'], download: true),
+                default => null,
+            },
+        ], $this->files);
     }
 
     /**
@@ -923,8 +973,8 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     }
 
     /**
-     * The row modal: the row's status and reason, its source next to the
-     * AI's proposed values (their inputs in edit mode, in the same place),
+     * The row modal: the row's status and reason, its source (with the run's
+     * files) next to the AI's proposed values (their inputs in edit mode, in the same place),
      * its draft, the comment box and the history.
      *
      * @return array<int, \Filament\Schemas\Components\Component>
@@ -937,6 +987,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
                 'record' => $record,
                 'columns' => $this->columns(),
                 'badges' => $this->metadataBadges($record),
+                'files' => $part === 'source' ? $this->fileLinks() : [],
                 // In a section, which has the heading.
                 'withHeading' => false,
             ]);

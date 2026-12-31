@@ -166,6 +166,14 @@ return [
             'sent_to_all' => 'Naar alle rijen gestuurd',
             'empty_value' => 'leeg',
         ],
+        'files' => [
+            'heading' => 'Bestanden (:count)',
+            'show' => 'Bestanden tonen',
+            'hide' => 'Bestanden verbergen',
+            'open' => 'Op volledige grootte openen',
+            'download' => 'Downloaden',
+            'missing' => 'Niet meer beschikbaar',
+        ],
         'outcome' => [
             'updated' => 'Bijgewerkt',
             'failed' => 'Mislukt',

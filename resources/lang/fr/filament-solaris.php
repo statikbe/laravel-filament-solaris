@@ -166,6 +166,14 @@ return [
             'sent_to_all' => 'Envoyé à toutes les lignes',
             'empty_value' => 'vide',
         ],
+        'files' => [
+            'heading' => 'Fichiers (:count)',
+            'show' => 'Afficher les fichiers',
+            'hide' => 'Masquer les fichiers',
+            'open' => 'Ouvrir en taille réelle',
+            'download' => 'Télécharger',
+            'missing' => 'N\'est plus disponible',
+        ],
         'outcome' => [
             'updated' => 'Mise à jour',
             'failed' => 'En échec',

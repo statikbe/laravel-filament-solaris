@@ -170,6 +170,14 @@ return [
             'sent_to_all' => 'Sent to all rows',
             'empty_value' => 'empty',
         ],
+        'files' => [
+            'heading' => 'Files (:count)',
+            'show' => 'Show files',
+            'hide' => 'Hide files',
+            'open' => 'Open full size',
+            'download' => 'Download',
+            'missing' => 'No longer available',
+        ],
         'outcome' => [
             'updated' => 'Updated',
             'failed' => 'Failed',

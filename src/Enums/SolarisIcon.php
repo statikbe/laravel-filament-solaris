@@ -104,6 +104,14 @@ enum SolarisIcon: string
     #[IconDefinition('heroicon-o-exclamation-triangle', 'Callout above the review table telling how many rows failed with an error.')]
     case ReviewErrors = 'review.errors';
 
+    // -- Review: files --
+
+    #[IconDefinition(Heroicon::OutlinedPaperClip, 'Button beside the review table that shows or hides the files the run was generated from.')]
+    case ReviewFilesToggle = 'review.files.toggle';
+
+    #[IconDefinition(Heroicon::OutlinedArrowDownTray, 'Download link of a file the run was generated from, beside the review table and in the row modal.')]
+    case ReviewFilesDownload = 'review.files.download';
+
     // -- Review: row and bulk actions --
 
     #[IconDefinition(Heroicon::Eye, 'Icon button that opens a row: in the review table and in the problems table.')]

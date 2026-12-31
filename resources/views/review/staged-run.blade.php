@@ -5,6 +5,7 @@
     $open = $this->isOpen();
     $counts = $this->counts();
     $errorSummary = $this->errorSummary();
+    $files = $this->fileLinks();
 @endphp
 
 {{--
@@ -49,7 +50,66 @@
             @endforeach
         </x-filament::tabs>
 
-        {{ $this->table }}
+        @if ($files === [])
+            {{ $this->table }}
+        @else
+            {{--
+                The files (spec 69) sit beside the table when this component is wide enough for
+                both (`@5xl`, 1024px), above it otherwise; closed, they leave it the full width.
+                They start open only when beside it. The observer measures once there is a width
+                to measure: in an overlay this renders before the modal is shown.
+                Not `@container` on the whole component: that would trap its fixed modals.
+            --}}
+            <div
+                class="@container"
+                x-data="{ filesOpen: false }"
+                x-init="new ResizeObserver(([entry], observer) => {
+                    if (entry.contentRect.width > 0) {
+                        observer.disconnect()
+                        filesOpen = entry.contentRect.width >= 1024
+                    }
+                }).observe($el)"
+                wire:key="solaris-review-layout-{{ $runId }}"
+            >
+                <div
+                    class="grid grid-cols-1 items-start gap-6"
+                    x-bind:class="{ '@5xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]': filesOpen }"
+                >
+                    <section
+                        class="fi-solaris-review-files flex min-w-0 flex-col gap-3 rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10"
+                        x-bind:class="{ '@5xl:sticky @5xl:top-20 @5xl:order-last @5xl:max-h-[calc(100dvh-10rem)] @5xl:overflow-y-auto': filesOpen }"
+                        aria-labelledby="solaris-review-files-heading-{{ $runId }}"
+                        wire:key="solaris-review-files-{{ $runId }}"
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <h3 id="solaris-review-files-heading-{{ $runId }}" class="text-sm font-semibold text-gray-950 dark:text-white">
+                                {{ filament_solaris_trans('review.files.heading', ['count' => count($files)]) }}
+                            </h3>
+
+                            <x-filament::button
+                                color="gray"
+                                size="sm"
+                                :icon="\Statikbe\FilamentSolaris\Enums\SolarisIcon::ReviewFilesToggle->resolve()"
+                                aria-controls="solaris-review-files-{{ $runId }}"
+                                x-bind:aria-expanded="filesOpen"
+                                x-on:click="filesOpen = ! filesOpen"
+                            >
+                                <span x-show="! filesOpen">{{ filament_solaris_trans('review.files.show') }}</span>
+                                <span x-cloak x-show="filesOpen">{{ filament_solaris_trans('review.files.hide') }}</span>
+                            </x-filament::button>
+                        </div>
+
+                        <div id="solaris-review-files-{{ $runId }}" x-cloak x-show="filesOpen">
+                            @include('filament-solaris::review.files', ['files' => $files, 'keyPrefix' => 'panel'])
+                        </div>
+                    </section>
+
+                    <div class="min-w-0">
+                        {{ $this->table }}
+                    </div>
+                </div>
+            </div>
+        @endif
 
         <div class="flex flex-col gap-3">
             {{ $this->messageForm }}

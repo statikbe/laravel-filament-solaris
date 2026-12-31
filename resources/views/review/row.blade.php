@@ -7,6 +7,7 @@
     $proposedKeys = array_values(array_unique([...$columns, ...array_keys($proposed)]));
     $metadata = $record->metadata ?? [];
     $badges ??= [];
+    $files ??= [];
     // The row modal's schema shows this view one part at a time (spec 63: the Proposed part makes
     // way for the edit inputs in edit mode): summary, source, proposed, draft or history.
     $part ??= 'summary';
@@ -31,9 +32,11 @@
                 <h3 class="mb-2 text-sm font-semibold">{{ filament_solaris_trans('review.row.source') }}</h3>
             @endif
 
-            @if ($source === [])
+            @if ($source === [] && $files === [])
                 <p class="text-sm text-gray-500 dark:text-gray-400">{{ filament_solaris_trans('review.row.no_source') }}</p>
-            @else
+            @endif
+
+            @if ($source !== [])
                 <dl class="flex flex-col gap-2 text-sm">
                     @foreach ($source as $key => $value)
                         <div>
@@ -42,6 +45,15 @@
                         </div>
                     @endforeach
                 </dl>
+            @endif
+
+            {{-- What the row was read from (spec 69): in place of a source row, or below its values. --}}
+            @if ($files !== [])
+                @if ($source !== [])
+                    <h4 class="mb-2 mt-4 text-sm font-semibold">{{ filament_solaris_trans('review.files.heading', ['count' => count($files)]) }}</h4>
+                @endif
+
+                @include('filament-solaris::review.files', ['files' => $files, 'keyPrefix' => 'row'])
             @endif
         </section>
 @elseif ($part === 'proposed')
