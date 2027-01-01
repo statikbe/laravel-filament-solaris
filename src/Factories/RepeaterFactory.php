@@ -6,6 +6,7 @@ use Closure;
 use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Component;
@@ -230,8 +231,7 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
 
             $factory = $this->factoryFor($component, $field);
 
-            // The raw state of fields in a field, a builder's say, holds the hidden ones too.
-            if ($factory === null && is_array($value) && $component->getChildSchemas(withHidden: true) !== []) {
+            if ($factory === null && ! $this->isFlat($component, $value)) {
                 continue;
             }
 
@@ -239,6 +239,17 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         }
 
         return $context;
+    }
+
+    /**
+     * Whether a raw state can go to the AI without a factory to read it. One with
+     * a structure may hold fields the user doesn't see, as a builder's does.
+     */
+    private function isFlat(Field $field, mixed $value): bool
+    {
+        return ! is_array($value)
+            || $field instanceof KeyValue
+            || (array_is_list($value) && array_filter($value, is_scalar(...)) === $value);
     }
 
     /** What the user doesn't see isn't for the AI either. */

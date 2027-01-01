@@ -568,7 +568,7 @@ it('gives every field the user sees of a source repeater, also those the AI cann
     AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData['words'])->toBe([['Text' => 'old1', 'Since' => '2027-01-01'], ['Text' => 'old2', 'Answer' => 'old2']]));
 });
 
-it('keeps what the user does not see of a source repeater away from the AI', function () {
+it('keeps what the user does not see of a source repeater away from the AI', function (array $blocks) {
     $page = wordForm(fn (): array => [TextInput::make('title'), Repeater::make('words')->schema([
         TextInput::make('text'), TextInput::make('pin')->password(), Hidden::make('token'), KeyValue::make('meta'),
         Section::make('Admin')->visible(false)->schema([TextInput::make('note')]),
@@ -578,8 +578,11 @@ it('keeps what the user does not see of a source repeater away from the AI', fun
     $page->set('data.words', ['a' => [
         'text' => 'huis', 'pin' => 'SECRET', 'token' => 'SECRET', 'note' => 'SECRET', 'meta' => [['key' => 'k', 'value' => 'v']],
         'examples' => ['x' => ['sentence' => 'Een huis.', 'inner' => 'SECRET']],
-        'blocks' => ['y' => ['type' => 'quote', 'data' => ['quote' => 'q', 'blockToken' => 'SECRET']]],
+        'blocks' => $blocks,
     ]])->callAction('fill');
 
     AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData['words'])->toBe([['Text' => 'huis', 'Meta' => [['key' => 'k', 'value' => 'v']], 'Examples' => [['Sentence' => 'Een huis.']]]]));
-});
+})->with([
+    'a block' => [['y' => ['type' => 'quote', 'data' => ['quote' => 'q', 'blockToken' => 'SECRET']]]],
+    'a block type that is gone' => [['y' => ['type' => 'gone', 'data' => ['blockToken' => 'SECRET']]]],
+]);
