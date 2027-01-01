@@ -7,6 +7,7 @@ use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
@@ -223,14 +224,30 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         foreach ($this->fieldsOf($item) as $field => $component) {
             $value = $state[$field] ?? data_get($state, $field);
 
-            if (blank($value) || $component instanceof Hidden || $component instanceof BaseFileUpload || $this->isHiddenInItem($component)) {
+            if (blank($value) || ! $this->isForThePrompt($component)) {
                 continue;
             }
 
-            $context[$this->labelOf($component, $field)] = $this->factoryFor($component, $field)?->toPromptContext($value) ?? $value;
+            $factory = $this->factoryFor($component, $field);
+
+            // The raw state of fields in a field, a builder's say, holds the hidden ones too.
+            if ($factory === null && is_array($value) && $component->getChildSchemas(withHidden: true) !== []) {
+                continue;
+            }
+
+            $context[$this->labelOf($component, $field)] = $factory?->toPromptContext($value) ?? $value;
         }
 
         return $context;
+    }
+
+    /** What the user doesn't see isn't for the AI either. */
+    private function isForThePrompt(Field $field): bool
+    {
+        return ! $field instanceof Hidden
+            && ! $field instanceof BaseFileUpload
+            && ! ($field instanceof TextInput && $field->isPassword())
+            && ! $this->isHiddenInItem($field);
     }
 
     /** What the write will change: the new items, and what happens to the ones that are there. */

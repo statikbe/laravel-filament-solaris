@@ -1,6 +1,8 @@
 <?php
 
 use Filament\Actions\Testing\TestAction;
+use Filament\Forms\Components\Builder;
+use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
@@ -564,4 +566,20 @@ it('gives every field the user sees of a source repeater, also those the AI cann
     ])], ['title' => 'T'], fn (AiFormAction $action): AiFormAction => $action->sourceFields(['words'])->targetField('title'), $this->list->id)->callAction('fill');
 
     AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData['words'])->toBe([['Text' => 'old1', 'Since' => '2027-01-01'], ['Text' => 'old2', 'Answer' => 'old2']]));
+});
+
+it('keeps what the user does not see of a source repeater away from the AI', function () {
+    $page = wordForm(fn (): array => [TextInput::make('title'), Repeater::make('words')->schema([
+        TextInput::make('text'), TextInput::make('pin')->password(), Hidden::make('token'), KeyValue::make('meta'),
+        Section::make('Admin')->visible(false)->schema([TextInput::make('note')]),
+        Repeater::make('examples')->schema([TextInput::make('sentence'), TextInput::make('inner')->hidden()]),
+        Builder::make('blocks')->blocks([Block::make('quote')->schema([TextInput::make('quote'), Hidden::make('blockToken')])]),
+    ])], ['title' => 'T'], fn (AiFormAction $action): AiFormAction => $action->sourceFields(['words'])->targetField('title'));
+    $page->set('data.words', ['a' => [
+        'text' => 'huis', 'pin' => 'SECRET', 'token' => 'SECRET', 'note' => 'SECRET', 'meta' => [['key' => 'k', 'value' => 'v']],
+        'examples' => ['x' => ['sentence' => 'Een huis.', 'inner' => 'SECRET']],
+        'blocks' => ['y' => ['type' => 'quote', 'data' => ['quote' => 'q', 'blockToken' => 'SECRET']]],
+    ]])->callAction('fill');
+
+    AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData['words'])->toBe([['Text' => 'huis', 'Meta' => [['key' => 'k', 'value' => 'v']], 'Examples' => [['Sentence' => 'Een huis.']]]]));
 });
