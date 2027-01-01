@@ -1,6 +1,6 @@
 # 71 — Field labels and failure reasons (0.7)
 
-> **Status:** Implemented, not merged. Approved by Sten, 2027-01-01.
+> **Status:** Merged, not released. Approved by Sten, 2027-01-01.
 > **Context:** findings 8 and 10 of [67](67-findings-from-manabi.md). Ships in 0.7 with
 > [70](70-run-data-queued-handlers-fixed-attributes.md).
 

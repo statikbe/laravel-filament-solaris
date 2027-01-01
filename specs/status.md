@@ -66,7 +66,7 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 | **0.5.2** ✅ | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), released |
 | **0.6** ✅ | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | [69](69-files-in-the-review.md), released |
 | **0.7** | Private run data (F5), queue a class handler without source rows from `AiGenerateAction` (F4), fixed attributes on created records (F6) | [70](70-run-data-queued-handlers-fixed-attributes.md), merged, not released |
-| | Labels for schema fields (F8), a reason in the failure notification (F10) | [71](71-field-labels-and-failure-reasons.md), implemented, not merged |
+| | Labels for schema fields (F8), a reason in the failure notification (F10) | [71](71-field-labels-and-failure-reasons.md), merged, not released |
 | **0.8** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
 | **Later** | Repeater as a target field | [66](66-repeater-target-fields.md), proposal |
 | | Translatable fields: translate from one locale to another with the Lara Zeus locale switcher; JSON columns in `forModel()` | none yet |
