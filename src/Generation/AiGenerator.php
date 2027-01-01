@@ -338,25 +338,23 @@ class AiGenerator
             return $this->prompt;
         }
 
-        return $this->presetInstruction ?? $this->renderPreset($this->callUserInput ?? $this->resolveUserInput());
+        return $this->presetInstruction ?? $this->renderPreset();
     }
 
     /**
      * Render the preset for the run that starts: before the run exists, so one
      * that fails, as a translation without a language, leaves no run behind.
-     *
-     * @param  array<string, mixed>|null  $userInput  default: that of this run
      */
-    private function startPreset(?array $userInput = null): void
+    private function startPreset(): void
     {
-        $this->presetInstruction = $this->preset === null
-            ? null
-            : $this->renderPreset($userInput ?? $this->callUserInput ?? $this->resolveUserInput());
+        $this->presetInstruction = $this->preset === null ? null : $this->renderPreset();
     }
 
-    /** @param  array<string, mixed>  $userInput */
-    private function renderPreset(array $userInput): string
+    /** @param  array<string, mixed>|null  $userInput  default: that of this run */
+    private function renderPreset(?array $userInput = null): string
     {
+        $userInput ??= $this->callUserInput ?? $this->resolveUserInput();
+
         return $this->preset->renderInstruction($userInput)
             // "At most 60 words" could be meant for all of them together.
             .($this->hasManyRowsPerCall() ? "\n\nApply this to each record separately." : '');
@@ -3340,6 +3338,7 @@ class AiGenerator
 
         $queued = $this->runOptions instanceof Queued ? $this->runOptions : null;
         $throttle = $queued?->getThrottle();
+        $options = $this->callOptions();
 
         return new BatchRunConfig(
             actionName: $this->sourceName,
@@ -3354,10 +3353,10 @@ class AiGenerator
             model: $this->resolveModel(),
             timeout: $this->resolveTimeout(),
             runId: $run->id,
-            temperature: $this->callOptions()->temperature,
-            maxTokens: $this->callOptions()->maxTokens,
-            maxSteps: $this->callOptions()->maxSteps,
-            topP: $this->callOptions()->topP,
+            temperature: $options->temperature,
+            maxTokens: $options->maxTokens,
+            maxSteps: $options->maxSteps,
+            topP: $options->topP,
             sanitizers: $sanitizers,
             afterWritten: $afterWritten,
             afterChunkWritten: $afterChunkWritten,
@@ -3386,8 +3385,8 @@ class AiGenerator
             extract: $this->inputRows instanceof ExtractedRows,
             runData: $this->runData,
             fixedAttributes: $this->fixedAttributes(),
-            strictSchema: $this->callOptions()->strictSchema === true,
-            providerOptions: $this->callOptions()->providerOptions,
+            strictSchema: $options->strictSchema === true,
+            providerOptions: $options->providerOptions,
         );
     }
 
@@ -4010,6 +4009,7 @@ class AiGenerator
         $provider = $this->resolveProvider();
         $model = $this->resolveModel();
         $timeout = $this->resolveTimeout();
+        $preset = $this->presetSettings();
 
         return AiCaller::call(
             fn (): StructuredAgentResponse => $agent->readAnswer($agent->prompt($prompt, $files, $provider, $model, $timeout)),
@@ -4025,9 +4025,10 @@ class AiGenerator
                 rows: $rows,
                 sourceData: $this->callSourceData,
                 prompt: $prompt,
-                provider: $this->provider ?? $this->presetSettings()->provider,
-                model: $this->provider === null ? $this->presetSettings()->model ?? $this->model : $this->model,
-                timeout: $this->timeout ?? $this->presetSettings()->timeout,
+                provider: $this->provider ?? $preset->provider,
+                // As resolveModel(): a model only goes with its own provider.
+                model: $this->provider === null && $preset->provider !== null ? $preset->model : $this->model,
+                timeout: $this->timeout ?? $preset->timeout,
                 options: $this->ownOptions(),
                 refinement: $refinement,
             ),
@@ -4058,9 +4059,11 @@ class AiGenerator
 
         $preset = $this->presetSettings();
 
-        return $preset->provider !== null
-            ? $preset->model
-            : $this->model ?? FilamentSolaris::config()->getDefaultModel();
+        if ($preset->provider !== null) {
+            return $preset->model;
+        }
+
+        return $this->model ?? FilamentSolaris::config()->getDefaultModel();
     }
 
     protected function resolveTimeout(): ?int

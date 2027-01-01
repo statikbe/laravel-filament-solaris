@@ -34,8 +34,8 @@ use Statikbe\FilamentSolaris\Support\SolarisNotification;
  *
  * Owns the bits that are specific to running a structured-response AI call:
  * PromptBuilder/Preset selection, locale, text-generation options
- * (temperature/maxTokens/maxSteps/topP/tools), preset-aware provider+timeout
- * resolution, factory-driven result transformation, conversational refinement.
+ * (temperature/maxTokens/maxSteps/topP/tools), factory-driven result
+ * transformation, conversational refinement.
  *
  * Form-side helpers (resolveFieldLabel, resolveFormSchemaComponent, etc.) come
  * from {@see HasFormPipeline}. Provider/timeout state, withPreview, and

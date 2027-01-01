@@ -6,14 +6,12 @@ use InvalidArgumentException;
 use Laravel\Ai\Enums\Lab;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Concerns\HasGenerationOptions;
-use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
 
 /**
  * Resolved text-generation options for a single AI call.
  *
- * Built by {@see HasGenerationOptions::resolveGenerationOptions()}
- * (and the preset-aware override in {@see HasPromptPipeline}),
- * then pushed onto the agent via {@see self::applyTo()}.
+ * Built by {@see HasGenerationOptions::resolveGenerationOptions()}, then pushed
+ * onto the agent via {@see self::applyTo()}.
  *
  * Any option resolved to null is a no-op on the agent — laravel/ai falls back
  * to its own #[Temperature] / #[MaxTokens] / #[MaxSteps] / #[TopP] attributes

@@ -13,12 +13,10 @@ use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 /**
  * Shared text-generation option setters + resolution + application.
  *
- * Used by {@see HasPromptPipeline} (which overrides resolveGenerationOptions()
- * for preset-aware fallback) and by {@see AiGenerateAction}.
+ * Used by {@see HasPromptPipeline} and by {@see AiGenerateAction}.
  *
- * Setters accept Closure for runtime resolution via Filament's evaluate().
- * The base resolveGenerationOptions() falls back action → config default → null
- * (where null lets laravel/ai use its own #[Temperature] / provider defaults).
+ * Setters accept Closure for runtime resolution via Filament's evaluate();
+ * {@see resolveGenerationOptions()} has the order of the fallbacks.
  */
 trait HasGenerationOptions
 {

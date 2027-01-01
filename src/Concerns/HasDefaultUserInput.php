@@ -2,12 +2,13 @@
 
 namespace Statikbe\FilamentSolaris\Concerns;
 
+use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 /**
  * Adds preset-default-user-input behaviour to a consumer that already uses
- * {@see HasUserInput} AND owns a `$promptBuilder` property (i.e.
- * {@see HasPromptPipeline}).
+ * {@see HasUserInput} AND owns a `$promptBuilder` property (as
+ * {@see HasPromptPipeline} and {@see AiGenerateAction} do).
  *
  * Adopters must resolve the trait collision on
  * `getDefaultUserInputFromBuilder()` via `insteadof`, replacing the no-op

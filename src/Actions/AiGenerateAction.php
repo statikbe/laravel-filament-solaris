@@ -1079,9 +1079,13 @@ class AiGenerateAction extends SolarisAction
 
     private function applyInstructionTo(AiGenerator $generator, bool $withRows): void
     {
-        $this->promptBuilder === null
-            ? $generator->prompt($this->wrapInstruction($withRows))
-            : $generator->preset($this->promptBuilder);
+        if ($this->promptBuilder !== null) {
+            $generator->preset($this->promptBuilder);
+
+            return;
+        }
+
+        $generator->prompt($this->wrapInstruction($withRows));
     }
 
     /**
