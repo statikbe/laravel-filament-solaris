@@ -190,6 +190,7 @@ return [
     | failed records — so failures are never silently dropped, independent of
     | which completion handlers are registered. Enabled by default (failures
     | are exceptional). `channel` routes the manifest to a dedicated log file.
+    | A queued run logs one entry with the different errors when it ends.
     |
     */
 

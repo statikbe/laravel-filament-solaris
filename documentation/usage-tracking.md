@@ -62,13 +62,18 @@ A third event, **`Statikbe\FilamentSolaris\Events\SolarisOptionMatched`**, fires
 
 ## Rate Limiting & Retry
 
-Solaris distinguishes three failure modes when an `AiException` is caught and renders dedicated user-facing notifications for each, per pipeline:
+When an AI call fails, the notification tells the user what happened. Exception messages are never shown:
 
 | Exception | Text (`AiFormAction`) | Image (`ImageGenerationAction`) | Transcription (`DictationFieldAction`) |
 |---|---|---|---|
 | `RateLimitedException` | `notifications.rate_limited` | `notifications.image_generation_rate_limited` | `notifications.transcription_rate_limited` |
 | `ProviderOverloadedException` | `notifications.overloaded` | `notifications.overloaded` | `notifications.transcription_overloaded` |
+| A timeout | `notifications.timeout` | the same | the same |
+| `ProviderConnectionException` | `failure_reasons.connection` | the same | the same |
+| `InsufficientCreditsException`, `InvalidApiKeyException` | `failure_reasons.unavailable` | the same | the same |
 | any other `AiException` | `notifications.error` | `notifications.image_generation_error` | `notifications.transcription_error` |
+
+The last row is also noted in the [failure log](configuration.md#failure-logging) with the exception's class. Batch runs use the same texts: see [Completion handlers](ai-generate-action.md#completion-handlers).
 
 Translations ship for English, Dutch, and French; override any of these keys in your app's published `lang/vendor/filament-solaris/{locale}/filament-solaris.php` to customise the wording.
 

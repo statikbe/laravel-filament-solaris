@@ -101,7 +101,7 @@ AiFormAction::fakePartial([
 ]);
 ```
 
-`fakeError()` and `fakeTimeout()` run the real error path: the user sees the generic error notification (`notifications.error`, "Something went wrong with the AI request. Please try again."), not the message. The message reaches `SolarisResponseFailed` (`$event->exception->getMessage()`) and the logs.
+`fakeError()` and `fakeTimeout()` run the real error path: the user sees the generic error notification (`notifications.error`, "Something went wrong with the AI request. Please try again.") or that of a timeout (`notifications.timeout`), not the message. The message reaches `SolarisResponseFailed` (`$event->exception->getMessage()`) and the logs.
 
 ### Assertions
 

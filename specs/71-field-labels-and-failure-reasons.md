@@ -1,6 +1,6 @@
 # 71 — Field labels and failure reasons (0.7)
 
-> **Status:** Approved by Sten, 2027-01-01. Not built yet.
+> **Status:** Implemented, not merged. Approved by Sten, 2027-01-01.
 > **Context:** findings 8 and 10 of [67](67-findings-from-manabi.md). Ships in 0.7 with
 > [70](70-run-data-queued-handlers-fixed-attributes.md).
 
@@ -54,13 +54,13 @@ The notification of a failed or partly failed run gets a text below the title:
 | A reason written for people: `RowRejected`, or the AI's own for a row | as written, shortened when long |
 | The AI skipped a row or left fields out | The AI didn't return a complete answer. Please try again. |
 | Any other error | Something went wrong. Please try again, or contact your administrator. |
-| Several of these in one run | Rows failed for different reasons. (+ "Download the report for details." when it is attached) |
+| Several of these in one run | Rows failed for different reasons. |
 
 - Solaris's own technical reasons ("source type not allowed: App\Models\…") count as any other error: they are
   English only and can hold class names. They stay in the report.
 - Same texts for a failed staging run, a queued or inline run, and a queued approve.
 - Direct AI errors in the other text actions (`SolarisNotification::sendAiErrorNotification()`) use the
-  same mapping, as their title. Images and dictation keep their own texts for rate limit and the general
+  same mapping, as their title; the general case keeps its own text there. Images and dictation keep their own texts for rate limit and the general
   case, and get the new ones for the rest.
 - **Titles:** without source rows the counts go ("Preparing the review failed.", "The run failed.").
   "— check logs" goes from the partial failure title.
@@ -97,8 +97,10 @@ The notification of a failed or partly failed run gets a text below the title:
   `BatchGenerationException` wrap the original. The enum gives the translated text.
 - `FailedRecord` carries the kind (also for a reason written for people, which `is_error` alone can't tell
   from Solaris's own) and the exception class; the sink writes the first of each kind to the run.
-  Parallel jobs write at the same time, so each kind is **its own top-level key** in `meta`, set with one
-  JSON update: MySQL doesn't create a missing parent key.
+  Parallel jobs write at the same time, so the list in `meta.failure_reasons` is merged under a row
+  lock, with at most 5 reasons of each kind.
+- The reasons of the staging move to a key of their own on approve: a row that failed then and still does is
+  looked up there, as staged rows don't store a kind.
 - `FinalizeRun` and the inline runner work out `failureReason`, and log. An untracked inline run does it from
   memory.
 - Runs and jobs from 0.6 have no kinds: they get the general text, without the "no user-facing reason" log.

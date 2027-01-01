@@ -220,6 +220,7 @@ In `forModel` mode the schema unconditionally includes a `failed: [{identifier, 
 Failures are surfaced two ways, layered for different audiences:
 
 1. **Logged** (dev) — the full manifest is written via `Log::warning(...)` whenever any row fails, so failures are never silently dropped, independent of which completion handlers are registered. Toggle with `failure_logging.enabled` (default `true`, or the `FILAMENT_SOLARIS_FAILURE_LOGGING` env var) and route to a dedicated log with `failure_logging.channel`.
+   A queued run logs one entry with the different errors, not every row (see [Failure Logging](configuration.md#failure-logging)).
 2. **Completion handlers** (app + user) — see the next section. The default handler turns the run into a user-facing summary notification; register your own to take ownership.
 
 > **`report()` vs the manifest.** Expected per-row outcomes — AI-reported failures, silent drops, write errors, whole-batch AI errors, and hallucinated/duplicate identifiers — are aggregated into the failure manifest (the gated `Log::warning` above) and never `report()`ed per row, so a large job with many bad rows won't flood your error tracker (Sentry/Flare). `report()` is reserved for genuine **exceptions** worth a stack trace: a failed single-call AI call (shown as an error notification) or a throwing handler. A per-row or per-chunk handler, or a `forModel()` from-scratch handler, that still throws after its tries is `report()`ed once per failed call (once per chunk for a chunk handler) and its rows are recorded as failed (`handler error: …`); a retry that succeeds reports nothing. A throwing custom-`->outputSchema()` single-call `->handleUsing()` handler is `report()`ed too. Write errors (`->createRecords()` / `->updateRecords()`) are not `report()`ed. (A throwing completion handler is also `report()`ed but never aborts the run — see below.)
@@ -297,6 +298,23 @@ AiGenerateAction::make('importWords')
 It needs `->forModel()` or `->sourceRecords()`: a custom `->outputSchema()` single call hands its
 data straight to your handler closure.
 
+### Field labels: `->fieldLabels()`
+
+The [review](#review-before-writing) makes a heading from each field's name (`due_on` → "Due On"). Give it
+your own words instead:
+
+```php
+->fieldLabels(['text' => __('teacher.word'), 'answer' => __('teacher.answer')])
+```
+
+- Works with `->forModel()` and with a custom schema. A field without a label keeps its heading.
+- Used in the table, the row window (the source row too, for the same field name), the edit form and the
+  history. The CSV / XLSX failure report keeps the real names, and the AI never sees the labels.
+- Takes an array or a closure with Filament's injection and `$userInput`. It is worked out once, when the
+  run starts: a reviewer sees the labels in the language of whoever started it.
+
+`AiFormAction` needs no labels: it uses those of the form fields.
+
 ### Field metadata: `->fieldMetadata()`
 
 Ask for metadata beside every field of every generated row — where a value came from, how sure
@@ -371,8 +389,21 @@ Key points:
 
 **The default handler — `NotifyOnBatchCompletion`** — sends a summary notification, severity by outcome:
 - all succeeded → success `"Processed N records."`
-- some rows failed → warning `"Processed N records, M failed — check logs."`
+- some rows failed → warning `"Processed N records, M failed."`
 - run failed (cancelled / job-level failure) → danger.
+
+**Why it failed** is below the title of the last two, in the user's words and translated. Exception messages are never shown; they are in the [failure log](configuration.md#failure-logging) and the failure report.
+
+| Cause | Text |
+|---|---|
+| Rate limit, overloaded provider, timeout, no connection | What happened, and to try again |
+| Missing credits, wrong API key | "The AI service isn't available. Contact your administrator." |
+| `RowRejected`, or the AI's own reason for a row | As written |
+| The AI skipped a row or left fields out | "The AI didn't return a complete answer. Please try again." |
+| Anything else, such as a write or handler error | "Something went wrong. Please try again, or contact your administrator." |
+| Several of these | "Rows failed for different reasons." |
+
+Your own handler reads the same text from `$summary->failureReason` (`null` when nothing failed). Change the texts in the published translations, under `failure_reasons` and `notifications`.
 
 Delivery adapts to the path: **inline** flashes a session toast; **queued** (no session on the worker) sends a Filament **database** notification to the run's initiating user, falling back to a log line if no notifiable resolves. Disable it entirely with `batch_tracking.completion.notify => false`.
 
@@ -749,7 +780,7 @@ AiGenerateAction::make('importCompanies')
 
 ### The flow
 
-1. **Stage.** The action runs inline, exactly as it would without the preview: the same chunks, prompts, retries, sanitizers and one call per row. Every generated row, and every failed one with its reason, is stored as a staged row on a `Staged` run. No destination is called: nothing is created, updated or handed to your handler, and no completion handler or notification runs yet. When every row failed with an error (the AI provider refused every call: out of credits, a bad key, an outage), no overlay opens: the run is marked `Failed` and the user gets the usual AI error notification. When only some rows failed with an error, the review shows a callout above the table with their count and the first error: as recorded to the user who started the run, as a generic message to other reviewers (unless `app.debug` is on).
+1. **Stage.** The action runs inline, exactly as it would without the preview: the same chunks, prompts, retries, sanitizers and one call per row. Every generated row, and every failed one with its reason, is stored as a staged row on a `Staged` run. No destination is called: nothing is created, updated or handed to your handler, and no completion handler or notification runs yet. When every row failed with an error (the AI provider refused every call: out of credits, a bad key, an outage), no overlay opens: the run is marked `Failed` and a notification tells the user why. When only some rows failed with an error, the review shows a callout above the table with their count and the first error: as recorded to the user who started the run, as a generic message to other reviewers (unless `app.debug` is on).
 2. **Review.** The user is sent to the [review page](configuration.md#review-pages) when it can host the run, under the same conditions as **Resume** (see [Resuming an unfinished review](#resuming-an-unfinished-review)): it keeps the panel's navigation and gives the review a URL. Otherwise an overlay opens on the staged rows: a full-screen modal by default, a slide-over with `->previewSlideOver()`. Both show the rows in a table, with a column per schema field, the status, a marker for rows with a draft comment and one for rows changed in the last turn. Tabs above it — All, Ready, Failed, Commented, Excluded, each with an icon and the run's count — narrow the table; you can also search the generated values and page through the rows.
    - **Row:** click a row to see its input next to the generated values, the failure reason and the history (comments and hand edits). Add a comment there, [edit the values by hand](#editing-rows-by-hand), or exclude / include the row. **Previous** / **Next** step through the rows as the table shows them (its filter, search and sort, across pages; the heading reads "Row 3 · 1 of 2"), keeping a typed but not yet added comment as the row's draft. Exclude / include move on to the next row, and close the modal on the last one.
    - **Bulk:** select rows (select-all works across pages) to comment on all of them (the text is added to each row's draft on a new line), exclude, include, or clear their draft comments.
@@ -924,7 +955,7 @@ AiGenerateAction::make('importCompanies')
 ```
 
 1. **Preparing.** Clicking the action dispatches the staging jobs (same queue, connection, throttle, retries, completion handlers, failure report and completion message as a plain `->queued()` run) and shows "Preparing your review in the background. You will be notified when it is ready." No overlay opens. On the `sync` queue the run is already staged when the action returns, so that message is skipped.
-2. **Ready.** The user gets a database notification, "Your review is ready: N rows to review." (with the failed count when there are failures), linking to the review page. A staging that fails — including one where every row failed with an error — sends "Preparing the review failed" with the failure report instead. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
+2. **Ready.** The user gets a database notification, "Your review is ready: N rows to review." (with the failed count when there are failures), linking to the review page. A staging that fails — including one where every row failed with an error — sends "Preparing the review failed" with [the reason](#completion-handlers) and the failure report instead. See [AiGenerator › Queued staging and approve](ai-generator.md#queued-staging-and-approve).
 3. **Review** on the page, exactly as in the overlay: comments, exclusions, refine turns (always inline).
 4. **Approve** writes on the queue: the page shows "Approved. The rows are being written; you will be notified when it is done." and polls until the run is done; the usual completion notification follows, to the user who staged the run and to the one who approved it (once when that is the same user). A queued-staged run resumed in the overlay (when no review page is available) is approved on the queue too, and the overlay closes with the same message.
 

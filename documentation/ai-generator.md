@@ -271,7 +271,7 @@ A value the database refuses fails the row with `write error: …`. Only `Create
 ### Run inline
 
 `runInline()` returns a `BatchSummary` (`succeeded`, `failed`, `discarded`, `status`,
-`hookErrors`, `results` / `resultsTruncated`, `message`, [`runData`](#your-own-data-rundata), `total()`, and `runId` / `run()` when
+`hookErrors`, `results` / `resultsTruncated`, `message`, [`runData`](#your-own-data-rundata), `failureReason`, `total()`, and `runId` / `run()` when
 tracked). Options go in an `Inline` object:
 
 ```php
@@ -707,7 +707,7 @@ class ProposalsReadyMessage implements CompletionMessage
 
 - A class implementing `Contracts\CompletionMessage` works inline and queued (resolved from the container, on the worker for a queued run). A `Closure` works inline only: `runQueued()` throws a `RuntimeException` before dispatch.
 - It runs after the run, before the completion handlers, with the summary and `$summary->results` (empty unless you turned on `collectResults()`). A non-empty string becomes `BatchSummary::$message` and the notification **title**; the colour (success / warning / danger) and the failure-report actions are unchanged.
-- The message replaces the **whole** title, for every outcome. The default title of a failed run reads "The batch run failed — X of Y records were not processed." (danger colour); your message replaces that too, so mention failures yourself when they matter:
+- The message replaces the **whole** title, for every outcome; the text below it, [why rows failed](ai-generate-action.md#completion-handlers), stays. The default title of a failed run reads "The batch run failed — X of Y records were not processed." (danger colour); your message replaces that too, so mention failures yourself when they matter:
 
   ```php
   fn (BatchSummary $summary) => $summary->failed > 0
@@ -872,6 +872,16 @@ $summary = $generator()->commit($run, $options);                 // BatchSummary
 
 > **Breaking (since spec 59):** `commit()` returns `BatchSummary|SolarisBatchRun`. Code that reads `->succeeded` on its result must check the type: a queued-staged run returns the `SolarisBatchRun`.
 
+### Field labels in the review: `fieldLabels()`
+
+```php
+AiGenerator::make()->fieldLabels(['text' => 'Word', 'answer' => 'Written as'])
+```
+
+The review shows these instead of headings made from the field names. The AI never sees them. They are
+stored with the run when it is staged. See
+[AiGenerateAction › Field labels](ai-generate-action.md#field-labels--fieldlabels).
+
 ### Files of a staged run
 
 `stageInline()` and `stageQueued()` store each upload (and every other base64 file) of `->attachments()` once, on the [review disk](configuration.md#review-files), before the first AI call. The config, the jobs and the AI calls then use that copy (`Laravel\Ai\Files\StoredImage`, `StoredDocument`, …). Runs without a review are not changed, and neither are per-row files.
@@ -925,6 +935,8 @@ Review adds three `BatchRunStatus` cases: `Staging` (a queued staging still runn
 - `userInput`, `completionHandlers`: as on any tracked run; refine and commit fall back to them when the generator has none.
 - `runData`: the run's [own data](#your-own-data-rundata), only when there is any.
 - `staging.fixed_attributes`: `true` for a run with [fixed attributes](#fixed-attributes-createrecords-fixedattributes).
+- `staging.labels`: the [field labels](#field-labels-in-the-review-fieldlabels), only when there are any.
+- `failure_reasons`: the different errors its rows failed with (at most 5 of each kind), for the notification and the failure log. An approve moves those of the staging to `staging_failure_reasons`.
 - `review_files`: the disk and directory the run's [files](#files-of-a-staged-run) were stored in. It is removed once they are deleted.
 
 `$run->stagedRecords()` returns `SolarisStagedRecord`s (table `batch_tracking.database.tables.staged_records`):
@@ -976,7 +988,7 @@ $run = AiGenerator::make()
 
 - **Staging.** The same jobs as [`runQueued()`](#run-queued) (chunks, one job per row, from scratch; queue, connection, throttle and AI-call retries), but every job rebuilds the generator from the run with [`fromStagedRun()`](#rebuilding-from-the-run-fromstagedrun) and stages its rows instead of writing them, at run-wide positions. The prompts are rendered in the request, as for `runQueued()`.
 - **Ready.** When the last job is done the run is `Staged`, and the user who staged it gets a "Your review is ready: N rows to review (, M failed)" database notification with a link to the [review page](configuration.md#review-pages) (see `StagedRunReviewUrl` there). No completion handler runs and no `SolarisBatchCompleted` event is fired yet: they wait for the approve.
-- **Failed.** A job that fails, a cancelled batch, or a run whose every staged row failed with an error (as `stageInline()`), ends the run `Failed` with the "Preparing the review failed" notification and, unless the failure report is off, the CSV / XLSX failure report; the rows the AI failed on are copied into its problems. `SolarisBatchCompleted` is fired with `Failed`.
+- **Failed.** A job that fails, a cancelled batch, or a run whose every staged row failed with an error (as `stageInline()`), ends the run `Failed` with the "Preparing the review failed" notification, which says [why](ai-generate-action.md#completion-handlers), and, unless the failure report is off, the CSV / XLSX failure report; the rows the AI failed on are copied into its problems. `SolarisBatchCompleted` is fired with `Failed`.
 - **Stuck.** An approve, or a `stageInline()`, whose process was killed stays `Processing`. A run whose batch never finishes (a worker killed hard before the batch's `finally` hook, a queue that is not worked) stays `Staging`, and the Reviews index and its review page keep polling while it is listed. If such a run has [files](#files-of-a-staged-run), `--staged-days` prunes it once it was idle for that long (each finished job counts as activity). Without files neither window touches it: find such runs by age (`status` is `staging` or `processing`, an old `updated_at`) and delete them with `$run->delete()` (their staged rows cascade), or end them with `$run->markCompleted(BatchRunStatus::Failed)` so `--days` prunes them. Don't delete them with a bulk query: that leaves their [files](#files-of-a-staged-run) on the disk.
 - **Notifications** go only to the run's user (a run without one logs a warning) and follow `batch_tracking.review.notify` (default `true`), independent of `completion.notify`. See [Configuration › Review pages](configuration.md#review-pages).
 - **Rejected before any run row, dispatch or AI call** with an `InvalidArgumentException`: no `resultsTo()`, an invalid run (as for `runQueued()`), a generator that [cannot be rebuilt](#what-cant-be-rebuilt) from its stored config (a closure, tools or local files without a configurator, or a blocker), and a config that cannot be stored.

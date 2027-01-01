@@ -4,7 +4,9 @@
 
 0.7.0 adds [run data](documentation/ai-generate-action.md#run-data--rundata),
 [fixed attributes](documentation/ai-generate-action.md#fixed-attributes--fixedattributes) on created
-records, and queued class handlers without source rows. There is no new migration.
+records, queued class handlers without source rows,
+[field labels](documentation/ai-generate-action.md#field-labels--fieldlabels) in the review, and notifications
+that say [why a run failed](documentation/ai-generate-action.md#completion-handlers). There is no new migration.
 
 1. **Check closure `->queued()` calls on `forModel()` handlers without `->sourceRecords()`.** When the
    closure returns true, the run is now queued if the handler is a class. Before, it silently ran
@@ -22,6 +24,18 @@ records, and queued class handlers without source rows. There is no new migratio
    uses `$this->aiModel`; `->model()` is only Filament's own.
    **Approve or discard open reviews of such an action before you upgrade**, if it sits on a page with a
    record. 0.6 didn't store which record the review belonged to, so the action no longer finds it.
+5. **Error notifications say more.** Check tests that assert on them, and translations you published:
+   - `notifications.batch_partial_failure` no longer ends with "— check logs", and `notifications.timeout`
+     has a new text. Remove your published copies to get the new ones.
+   - New keys: `failure_reasons.*`, `notifications.batch_failed_without_rows` and
+     `notifications.staging_failed_without_rows`. A failed run without source rows uses the last two, so
+     without counts.
+   - A timeout, no connection, missing credits and a wrong API key no longer show `notifications.error`.
+     `AiFormAction::fakeTimeout()` shows `notifications.timeout`.
+6. **Queued runs with failures now write to the [failure log](documentation/configuration.md#failure-logging)**,
+   one entry per run, and missing credits or a wrong API key are `report()`ed.
+7. **If you published the review views** (`review/row`, `review/problem`): they get `$run` and use
+   `$run->fieldLabel()`. Your copies keep working, without the labels.
 
 ## From 0.5.x to 0.6.0
 

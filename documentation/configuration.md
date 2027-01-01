@@ -276,7 +276,13 @@ The `disk`, `directory`, and `visibility` settings apply when the target field i
 
 ## Failure Logging
 
-Inline batch runs (`AiGenerateAction` and `AiGenerator`) log a failure manifest (identifier, reason, source row) through `Log::warning()` whenever rows fail, independent of the completion handlers. On by default. Queued runs record their failures in `solaris_batch_problems` instead.
+Inline batch runs (`AiGenerateAction` and `AiGenerator`) log a failure manifest (identifier, reason, source row) through `Log::warning()` whenever rows fail, independent of the completion handlers. On by default.
+
+A queued run writes one entry when it ends, also when it was preparing a review: the run, the action, how many records failed, and the different errors with their exception class and message. The rows themselves are in `solaris_batch_problems`.
+
+**AI errors Solaris has no text for.** A user who gets the general "Something went wrong" because Solaris doesn't know the error is noted here too, as `no user-facing reason for {exception class}`.
+
+**Missing credits and a wrong API key** always go to `report()`, once per run, also with this log off: the user is told to contact an administrator.
 
 ```php
 'failure_logging' => [
