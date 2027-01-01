@@ -5,7 +5,6 @@ namespace Statikbe\FilamentSolaris\Concerns;
 use Closure;
 use Filament\Notifications\Notification;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
-use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
 use Statikbe\FilamentSolaris\Factories\TextFactory;
 use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
 
@@ -98,9 +97,8 @@ trait HasSourceFields
 
             if (isset($this->sourceScopes[$field])) {
                 $value = ($this->sourceScopes[$field])($value);
-            } elseif (is_a($factoryClass, RepeaterFactory::class, true) && ($component = $this->findFormComponent($field)) !== null) {
-                // Its state is keyed by item and holds every attribute of a record.
-                $value = $factoryClass::make($component)->toPromptContext($value);
+            } elseif (($component = $this->findFormComponent($field)) !== null) {
+                $value = $factoryClass::make($component)->toSourceContext($value);
             }
 
             $values[$field] = $value;

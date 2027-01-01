@@ -214,6 +214,11 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         return $context;
     }
 
+    public function toSourceContext(mixed $state): mixed
+    {
+        return $this->toPromptContext($state);
+    }
+
     /**
      * @param  array<array-key, mixed>  $state
      * @return array<string, mixed>

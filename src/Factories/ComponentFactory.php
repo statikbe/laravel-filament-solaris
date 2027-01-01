@@ -85,6 +85,27 @@ abstract class ComponentFactory implements ComponentFactoryContract
     }
 
     /**
+     * The state of a source field, as the AI reads it. Default: as it is. Override
+     * it for a state the AI should not see like that, as a repeater's, which has
+     * item keys and every attribute of a record. Keep an empty state empty: the
+     * action warns when all source fields are.
+     */
+    public function toSourceContext(mixed $state): mixed
+    {
+        return $state;
+    }
+
+    /**
+     * A state the AI may change, in the form it answers in: the reverse of
+     * {@see toFormValue()}. Default: as it is. Not {@see toPromptContext()}, which
+     * is for reading and may lose something, as the formatting of a rich text.
+     */
+    public function toAiValue(mixed $state): mixed
+    {
+        return $state;
+    }
+
+    /**
      * Convert form-state value(s) into laravel/ai attachment objects.
      *
      * Default behaviour returns no attachments — only file-shaped components

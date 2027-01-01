@@ -60,6 +60,13 @@ class RichEditorFactory extends ComponentFactory
             ->getDocument();
     }
 
+    public function toAiValue(mixed $state): mixed
+    {
+        return is_array($state) && $state !== []
+            ? $this->resolveEditor()->setContent($state)->getHTML()
+            : $state;
+    }
+
     /**
      * Resolve a TipTap Editor instance from the component.
      *

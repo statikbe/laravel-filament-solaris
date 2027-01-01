@@ -61,6 +61,16 @@ trait HasOptions
         return $this->fuzzyThreshold ?? FilamentSolaris::config()->getOptionFuzzyThreshold();
     }
 
+    /** The keys as strings, as the schema lists them. */
+    public function toAiValue(mixed $state): mixed
+    {
+        return match (true) {
+            is_array($state) => array_map(strval(...), array_values($state)),
+            is_int($state) => (string) $state,
+            default => $state,
+        };
+    }
+
     /**
      * Resolve options from the component.
      *
