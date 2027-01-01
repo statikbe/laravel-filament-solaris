@@ -8,6 +8,7 @@ use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\CodeEditor;
 use Filament\Forms\Components\MarkdownEditor;
 use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TagsInput;
@@ -20,6 +21,7 @@ use Statikbe\FilamentSolaris\Factories\CheckboxListFactory;
 use Statikbe\FilamentSolaris\Factories\FileUploadFactory;
 use Statikbe\FilamentSolaris\Factories\MarkdownFactory;
 use Statikbe\FilamentSolaris\Factories\RadioFactory;
+use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
 use Statikbe\FilamentSolaris\Factories\RichEditorFactory;
 use Statikbe\FilamentSolaris\Factories\SelectFactory;
 use Statikbe\FilamentSolaris\Factories\TagsFactory;
@@ -52,6 +54,7 @@ return [
         TagsInput::class => TagsFactory::class,
         CodeEditor::class => TextFactory::class,
         BaseFileUpload::class => FileUploadFactory::class,
+        Repeater::class => RepeaterFactory::class,
     ],
 
     /*

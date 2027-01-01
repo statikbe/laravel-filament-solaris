@@ -96,7 +96,7 @@ class ComponentFactoryResolver
      *
      * @param  array<Component>  $components
      */
-    private function findComponent(array $components, string $fieldName): ?Component
+    public function findComponent(array $components, string $fieldName): ?Component
     {
         // First try matching on getStatePath()
         foreach ($components as $component) {

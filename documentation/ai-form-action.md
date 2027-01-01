@@ -63,6 +63,71 @@ AiFormAction::make('classify')
     ->targetFuzzyThreshold('city', 0.15);          // stricter threshold for another
 ```
 
+### Repeaters
+
+A `Repeater` can be a target field: the AI returns a list of items, each with the fields of the repeater.
+
+```php
+AiFormAction::make('words')
+    ->attachmentFromUserInput('photo')
+    ->targetField('words')                            // a Repeater
+    ->targetItemFields('words', ['text', 'answer'])   // optional: every field it can fill by default
+    ->prompt('List every word in the first column of this worksheet.')
+    ->withPreview();
+```
+
+- **The items that are there stay,** and the new ones come after them, as if the user added them: defaults apply, and
+  nothing is saved before the user saves the form. A blank item nobody touched, such as the one `defaultItems(1)`
+  adds, is dropped.
+- **Each item field** is filled as the same field outside a repeater: a select keeps to its options. Skipped are file
+  fields, disabled fields, fields without a factory and fields that are hidden on a new item. Naming one of those in
+  `->targetItemFields()` throws.
+- **`maxItems()`** is respected: what doesn't fit is left out, and the user is told. Without room the AI isn't called.
+- **Settings of an item field** go by path: `->targetHint('words.answer', …)`, `->targetScope('words.category_id', …)`,
+  `->sanitizeField('words.text', …)`. An item field without a sanitizer of its own takes that of its repeater, then
+  the action's.
+- A closure on an item field that reads another one (`$get('kind')`) sees a new, empty item when the AI is asked.
+
+**Replacing the items**
+
+```php
+->targetItems('words', RepeaterWrite::Replace)
+->withPreview()
+```
+
+On a repeater with `->relationship()`, this deletes the records of the old items when the form is saved, and whatever
+your database deletes with them. So it needs the preview, which lists the items that go; without it the action throws.
+
+**Repeaters in repeaters** work, to any depth, by path too: `->targetItemFields('words.examples', ['sentence'])`. How
+well depends on the model. OpenAI needs [`->strictSchema()`](configuration.md#strict-schemas--strictschema) for it, and
+small models may return the inner lists empty.
+
+Not possible yet: changing the items that are there, and ticking items one by one in the preview. A `Builder` isn't
+supported either.
+
+### Your own schema or factory for one field
+
+For a component Solaris has no [factory](factories.md) for, or to ask the AI for something else than its factory does:
+
+```php
+->targetSchema(
+    'location',
+    fn ($schema) => $schema->object(['lat' => $schema->number()->required(), 'lng' => $schema->number()->required()]),
+    fn (array $value): array => [...$value, 'zoom' => 12],   // optional: what the component expects as state
+)
+```
+
+The preview shows such a value as JSON. For your own preview or prompt text, give a factory, by its class or as an
+anonymous class:
+
+```php
+->targetFactory('location', LocationFactory::class)
+->targetFactory('location', fn (Component $component) => new class($component) extends ComponentFactory { /* … */ })
+```
+
+Both work on an item field of a repeater by path (`words.location`), which is then filled by default. For a component
+you use in many actions, [register the factory](factories.md#custom-factories) instead.
+
 ## Prompts
 
 There are three ways to provide a prompt:

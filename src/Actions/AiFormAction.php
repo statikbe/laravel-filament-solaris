@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Actions;
 
 use Closure;
+use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use InvalidArgumentException;
@@ -12,6 +13,7 @@ use Statikbe\FilamentSolaris\Concerns\HasFormPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasPromptPipeline;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
 use Statikbe\FilamentSolaris\Enums\SolarisIcon;
+use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldAnnotation;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\MetadataBadgeRenderer;
@@ -99,7 +101,7 @@ class AiFormAction extends SolarisAction
         $userInput = $data;
         $sourceData = $this->getSourceFieldValues();
 
-        if ($this->warnIfSourceFieldsEmpty($sourceData)) {
+        if ($this->warnIfSourceFieldsEmpty($sourceData) || $this->warnIfItemsAreFull()) {
             return;
         }
 
@@ -312,6 +314,58 @@ class AiFormAction extends SolarisAction
     }
 
     /**
+     * Don't ask the AI for items a repeater has no room for. Returns true when
+     * the user was told so.
+     */
+    private function warnIfItemsAreFull(): bool
+    {
+        foreach ($this->resolveTargetFactories() as $field => $factory) {
+            if ($factory instanceof RepeaterFactory && ! $factory->hasRoom()) {
+                Notification::make()
+                    ->title(filament_solaris_trans('notifications.items_full', ['field' => "'{$this->resolveFieldLabel($field)}'"]))
+                    ->warning()
+                    ->send();
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The AI must be able to fill the items. Replacing those of a relationship
+     * repeater deletes their records on save: the user has to see that first.
+     *
+     * @throws \RuntimeException
+     */
+    private function validateItems(): void
+    {
+        foreach ($this->resolveTargetFactories() as $field => $factory) {
+            if (! $factory instanceof RepeaterFactory) {
+                continue;
+            }
+
+            // Without room the user is told so; a disabled repeater has no field to fill.
+            if ($factory->hasRoom()) {
+                $factory->ensureFillable();
+            }
+
+            if (! $factory->replacesItems()) {
+                continue;
+            }
+
+            if ($factory->getComponent()->hasRelationship() && ! $this->shouldPreview()) {
+                throw new \RuntimeException("AiFormAction: replacing the items of [{$field}] deletes their records when the form is saved. Add ->withPreview(), so the user sees which.");
+            }
+
+            if (! $factory->getComponent()->isDeletable()) {
+                throw new \RuntimeException("AiFormAction can't replace the items of [{$field}]: the repeater doesn't allow deleting them.");
+            }
+        }
+    }
+
+    /**
      * Validate the action configuration before execution.
      *
      * @throws \RuntimeException
@@ -325,6 +379,9 @@ class AiFormAction extends SolarisAction
         if (! $this->hasPromptBuilder()) {
             throw new \RuntimeException('AiFormAction requires a prompt, preset, or custom promptBuilder.');
         }
+
+        $this->validateTargetPaths();
+        $this->validateItems();
 
         // Fail before any AI call on a reserved key.
         $fieldMetadata = $this->getFieldMetadata();

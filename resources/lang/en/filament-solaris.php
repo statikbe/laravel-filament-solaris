@@ -11,6 +11,8 @@ return [
         'partial_failure' => 'Could not fill :fields.|Could not fill :fields.',
         'empty_source_fields' => 'Please fill in :fields first.|Please fill in :fields first.',
         'overwrite_warning' => ':fields already has a value and will be overwritten.|:fields already have values and will be overwritten.',
+        'items_did_not_fit' => ':count item did not fit in :field.|:count items did not fit in :field.',
+        'items_full' => ':field has no room for more items.',
         'transcription_success' => 'Transcription added to :fields.',
         'transcription_empty' => 'No speech detected in the recording.',
         'transcription_error' => 'Could not transcribe the audio. Please try again.',
@@ -56,6 +58,12 @@ return [
         'modal_heading' => 'Review AI Results',
         'accept' => 'Accept',
         'discard' => 'Discard',
+        'items' => [
+            'none' => 'No items to add.',
+            'kept' => ':count existing item stays.|:count existing items stay.',
+            'removed' => ':count existing item will be removed:|:count existing items will be removed:',
+            'deleted' => ':count existing item will be deleted when you save the form:|:count existing items will be deleted when you save the form:',
+        ],
     ],
 
     'metadata' => [

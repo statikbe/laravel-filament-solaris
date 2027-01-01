@@ -3,8 +3,16 @@
 namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
+use Filament\Schemas\Components\Component;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\JsonSchema\Types\Type;
+use Illuminate\Support\Arr;
+use InvalidArgumentException;
+use RuntimeException;
+use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
 use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
+use Statikbe\FilamentSolaris\Support\TargetFactories;
 
 trait HasTargetFields
 {
@@ -32,6 +40,18 @@ trait HasTargetFields
      * @var array<string, float>
      */
     protected array $targetFuzzyThresholds = [];
+
+    /** @var array<string, array{0: Closure, 1: ?Closure}> */
+    protected array $targetSchemas = [];
+
+    /** @var array<string, class-string<ComponentFactory>|Closure> */
+    protected array $targetFactoryOverrides = [];
+
+    /** @var array<string, array<int, string>> */
+    protected array $targetItemFields = [];
+
+    /** @var array<string, RepeaterWrite> */
+    protected array $targetItemWrites = [];
 
     /**
      * Add a target field. Can be called multiple times.
@@ -113,6 +133,63 @@ trait HasTargetFields
     }
 
     /**
+     * Give the response schema of one target field yourself (spec 66): for a
+     * component without a factory, or to ask the AI for something else than its
+     * factory does. In a repeater by path: `words.location`.
+     *
+     * @param  Closure(JsonSchemaTypeFactory): Type  $schema
+     * @param  (Closure(mixed): mixed)|null  $formValue  turns the AI's value into the component's state; none when it is that already
+     */
+    public function targetSchema(string $field, Closure $schema, ?Closure $formValue = null): static
+    {
+        $this->targetSchemas[$field] = [$schema, $formValue];
+
+        return $this;
+    }
+
+    /**
+     * Use another factory for one target field (spec 66), in a repeater by path:
+     * `words.location`. For a component in many actions, register its factory.
+     *
+     * @param  class-string<ComponentFactory>|(Closure(Component): ComponentFactory)  $factory  a closure may return an anonymous class
+     */
+    public function targetFactory(string $field, string|Closure $factory): static
+    {
+        if (is_string($factory) && ! is_subclass_of($factory, ComponentFactory::class)) {
+            throw new InvalidArgumentException("targetFactory('{$field}'): {$factory} is not a ".ComponentFactory::class.'.');
+        }
+
+        $this->targetFactoryOverrides[$field] = $factory;
+
+        return $this;
+    }
+
+    /**
+     * The fields the AI fills in the items of a repeater (spec 66). Default:
+     * every field it can. In a nested repeater by path: `words.examples`.
+     *
+     * @param  array<int, string>  $fields
+     */
+    public function targetItemFields(string $field, array $fields): static
+    {
+        $this->targetItemFields[$field] = array_values($fields);
+
+        return $this;
+    }
+
+    /**
+     * What happens to the items a repeater already has (spec 66): they stay, or
+     * with {@see RepeaterWrite::Replace} they go. On a relationship repeater that
+     * deletes their records when the form is saved, so it needs a preview.
+     */
+    public function targetItems(string $field, RepeaterWrite $write): static
+    {
+        $this->targetItemWrites[$field] = $write;
+
+        return $this;
+    }
+
+    /**
      * Resolve target factories for all registered target fields.
      *
      * @return array<string, ComponentFactory>
@@ -127,27 +204,57 @@ trait HasTargetFields
             ->all();
 
         $resolver = app(ComponentFactoryResolver::class);
+        $targets = new TargetFactories(
+            $this->targetScopes,
+            $this->targetHints,
+            $this->targetFuzzyEnabled,
+            $this->targetFuzzyThresholds,
+            $this->targetSchemas,
+            $this->targetFactoryOverrides,
+            $this->targetItemFields,
+            $this->targetItemWrites,
+        );
 
-        $factories = $resolver->resolveMany($components, $this->getTargetFields(), $this->targetScopes);
+        $factories = [];
 
-        foreach ($this->targetHints as $field => $hint) {
-            if (isset($factories[$field])) {
-                $factories[$field]->hint($hint);
-            }
-        }
+        foreach ($this->getTargetFields() as $field) {
+            $component = $resolver->findComponent($components, $field)
+                ?? throw new RuntimeException("Component '{$field}' not found in form.");
 
-        foreach ($this->targetFuzzyEnabled as $field => $enabled) {
-            if (isset($factories[$field]) && method_exists($factories[$field], 'fuzzyMatching')) {
-                $factories[$field]->fuzzyMatching($enabled);
-            }
-        }
-
-        foreach ($this->targetFuzzyThresholds as $field => $ratio) {
-            if (isset($factories[$field]) && method_exists($factories[$field], 'fuzzyThreshold')) {
-                $factories[$field]->fuzzyThreshold($ratio);
-            }
+            // resolve() says which factory is missing.
+            $factories[$field] = $targets->make($component, $field) ?? $resolver->resolve($components, $field);
         }
 
         return $factories;
+    }
+
+    /**
+     * Guard the settings made for target fields by path: a typo would be ignored
+     * otherwise, and with it perhaps the choice to keep the items.
+     *
+     * @throws RuntimeException
+     */
+    protected function validateTargetPaths(): void
+    {
+        $settings = [
+            'targetSchema' => $this->targetSchemas,
+            'targetFactory' => $this->targetFactoryOverrides,
+            'targetItemFields' => $this->targetItemFields,
+            'targetItems' => $this->targetItemWrites,
+        ];
+
+        foreach ($settings as $setter => $paths) {
+            foreach (array_keys($paths) as $path) {
+                if (! Arr::first($this->getTargetFields(), fn (string $target): bool => $path === $target || str_starts_with($path, $target.'.'), false)) {
+                    throw new RuntimeException("{$setter}('{$path}') is not for a target field, or a field of its items.");
+                }
+            }
+        }
+
+        $both = array_key_first(array_intersect_key($this->targetSchemas, $this->targetFactoryOverrides));
+
+        if ($both !== null) {
+            throw new RuntimeException("[{$both}] has both targetSchema() and targetFactory(); use one.");
+        }
     }
 }

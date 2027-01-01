@@ -3,9 +3,11 @@
 namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
+use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Components\Component;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
@@ -13,8 +15,12 @@ use Laravel\Ai\Providers\Tools\ProviderTool;
 use LogicException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
+use Statikbe\FilamentSolaris\Contracts\WritesFieldState;
+use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
+use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
+use Statikbe\FilamentSolaris\Factories\SchemaFactory;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
 use Statikbe\FilamentSolaris\Prompts\InlinePromptBuilder;
@@ -22,6 +28,7 @@ use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Prompts\ViewPromptBuilder;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
+use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
 use Statikbe\FilamentSolaris\Support\FactorySchema;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
@@ -558,7 +565,7 @@ trait HasPromptPipeline
 
             try {
                 $formValue = $factory->toFormValue($aiValue);
-                $values[$fieldName] = $this->applySanitizer($fieldName, $formValue);
+                $values[$fieldName] = $this->sanitizeFormValue($factory, $fieldName, $formValue);
                 $filledLabels[] = $this->resolveFieldLabel($fieldName);
             } catch (\Throwable $e) {
                 // Route via report() so the app's exception tracker
@@ -580,8 +587,37 @@ trait HasPromptPipeline
      */
     protected function applySanitizer(string $fieldName, mixed $formValue): mixed
     {
-        return SanitizerExecutor::make($this->sanitizer, $this->fieldSanitizers)
+        $sanitizers = $this->fieldSanitizers;
+
+        // A field of a repeater's items without its own takes that of the repeater.
+        for ($path = $fieldName; ! isset($sanitizers[$path]) && str_contains($path, '.');) {
+            $path = Str::beforeLast($path, '.');
+        }
+
+        return SanitizerExecutor::make($sanitizers[$path] ?? $this->sanitizer)
             ->execute([$fieldName => $formValue])[$fieldName];
+    }
+
+    /**
+     * The value of a repeater holds those of its items' fields, each with its
+     * own sanitizer by path (`words.text`), else the nearest one above it. A
+     * {@see SchemaFactory} value can be a structure of any kind: every string in it.
+     */
+    private function sanitizeFormValue(ComponentFactory $factory, string $path, mixed $formValue): mixed
+    {
+        if ($factory instanceof RepeaterFactory) {
+            return $factory->mapValues($formValue, fn (string $path, mixed $value, ComponentFactory $factory): mixed => $this->sanitizeFormValue($factory, $path, $value));
+        }
+
+        if ($factory instanceof SchemaFactory && is_array($formValue)) {
+            array_walk_recursive($formValue, function (mixed &$value) use ($path): void {
+                $value = $this->applySanitizer($path, $value);
+            });
+
+            return $formValue;
+        }
+
+        return $this->applySanitizer($path, $formValue);
     }
 
     /**
@@ -603,8 +639,17 @@ trait HasPromptPipeline
         // Also finds a field nested in a Section or Grid next to the action's component.
         $set = $schemaComponent->makeSetUtility()->skipComponentsChildSchemasWhileSearching(false);
 
+        // Made now, not when the AI answered: a preview may have been open for a while.
+        $factories = $values === [] ? [] : $this->resolveTargetFactories();
+
         foreach ($values as $fieldName => $formValue) {
-            $set($fieldName, $formValue);
+            $factory = $factories[$fieldName] ?? null;
+
+            if ($factory instanceof WritesFieldState) {
+                $factory->writeState($formValue, $this->getLivewire());
+            } else {
+                $set($fieldName, $formValue);
+            }
         }
 
         $this->storeFieldAnnotations($schemaComponent, $values, $metadata);
@@ -614,6 +659,12 @@ trait HasPromptPipeline
         }
 
         $this->sendResultNotifications($filledLabels, $failedLabels);
+
+        foreach ($factories as $fieldName => $factory) {
+            if ($factory instanceof RepeaterFactory && $factory->itemsThatDidNotFit() > 0) {
+                SolarisNotification::sendItemsDidNotFit($this->resolveFieldLabel($fieldName), $factory->itemsThatDidNotFit());
+            }
+        }
     }
 
     /**
@@ -933,11 +984,26 @@ trait HasPromptPipeline
         $labels = [];
 
         foreach ($this->getTargetFields() as $field) {
+            // Items that stay are not overwritten; what a write removes is in its preview.
+            if (($this->targetItemWrites[$field] ?? RepeaterWrite::Append) === RepeaterWrite::Append && $this->isRepeater($field)) {
+                continue;
+            }
+
             if (filled($get($field))) {
                 $labels[] = $this->resolveFieldLabel($field);
             }
         }
 
         return $labels;
+    }
+
+    private function isRepeater(string $field): bool
+    {
+        $components = collect($this->getLivewire()->getCachedSchemas())
+            ->filter()
+            ->flatMap(fn ($schema) => $schema->getFlatComponents())
+            ->all();
+
+        return app(ComponentFactoryResolver::class)->findComponent($components, $field) instanceof Repeater;
     }
 }

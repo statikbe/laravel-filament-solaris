@@ -73,6 +73,15 @@ class SolarisNotification
         }
     }
 
+    /** Items the AI gave that a repeater had no room for (spec 66). */
+    public static function sendItemsDidNotFit(string $fieldLabel, int $count): void
+    {
+        Notification::make()
+            ->title(filament_solaris_trans_choice('notifications.items_did_not_fit', $count, ['count' => $count, 'field' => "'{$fieldLabel}'"]))
+            ->warning()
+            ->send();
+    }
+
     /**
      * Handle an AI exception for image generation.
      */

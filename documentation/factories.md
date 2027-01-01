@@ -27,6 +27,7 @@ Factories are the bridge between Filament components and AI. Each factory implem
 | `Toggle` | `BooleanFactory` | `boolean` | Handles string/int coercion ("true", "yes", 1 → true) |
 | `Checkbox` | `BooleanFactory` | `boolean` | Same as Toggle |
 | `TagsInput` | `TagsFactory` | `array` of `string` | Includes suggestions in schema, handles comma-separated strings |
+| `Repeater` | `RepeaterFactory` | `array` of `object` | Each item field through its own factory, see [Repeaters](ai-form-action.md#repeaters). As a source field: its items with their labels |
 | `FileUpload` | `FileUploadFactory` | — | Supports `toFormValueFromFile()` for image generation output |
 | `SpatieMediaLibraryFileUpload` | `SpatieMediaLibraryFileUploadFactory` | — | Extends `FileUploadFactory` — creates a Livewire temp upload, Spatie handles the Media record on save. Registered automatically when the Filament Spatie plugin and `spatie/laravel-medialibrary` are installed; can also feed attachments |
 
@@ -80,6 +81,11 @@ class ColorFactory extends ComponentFactory
 ```
 
 The factory map also supports class inheritance — if a factory is registered for a parent class, subclasses will match it automatically.
+
+For one field of one action, use [`targetFactory()` or `targetSchema()`](ai-form-action.md#your-own-schema-or-factory-for-one-field).
+
+A factory whose field takes more than setting one value can implement `Contracts\WritesFieldState`: its `writeState()`
+then writes the converted value, as `RepeaterFactory` does to add items.
 
 ## Option Matching
 

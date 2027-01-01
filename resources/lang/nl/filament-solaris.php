@@ -11,6 +11,8 @@ return [
         'partial_failure' => 'Kon :fields niet invullen.|Kon :fields niet invullen.',
         'empty_source_fields' => 'Vul eerst :fields in.|Vul eerst :fields in.',
         'overwrite_warning' => ':fields bevat al een waarde en zal worden overschreven.|:fields bevatten al waarden en zullen worden overschreven.',
+        'items_did_not_fit' => ':count item paste niet meer in :field.|:count items pasten niet meer in :field.',
+        'items_full' => 'Er is geen plaats voor meer items in :field.',
         'transcription_success' => 'Transcriptie toegevoegd aan :fields.',
         'transcription_empty' => 'Geen spraak gedetecteerd in de opname.',
         'transcription_error' => 'Kon de audio niet transcriberen. Probeer het opnieuw.',
@@ -52,6 +54,12 @@ return [
         'modal_heading' => 'AI-resultaten bekijken',
         'accept' => 'Accepteren',
         'discard' => 'Verwerpen',
+        'items' => [
+            'none' => 'Geen items om toe te voegen.',
+            'kept' => ':count bestaand item blijft staan.|:count bestaande items blijven staan.',
+            'removed' => ':count bestaand item wordt weggehaald:|:count bestaande items worden weggehaald:',
+            'deleted' => ':count bestaand item wordt verwijderd wanneer je het formulier bewaart:|:count bestaande items worden verwijderd wanneer je het formulier bewaart:',
+        ],
     ],
 
     'metadata' => [

@@ -2,6 +2,8 @@
 
 namespace Statikbe\FilamentSolaris\Factories\Concerns;
 
+use Filament\Forms\Components\Select;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Statikbe\FilamentSolaris\Concerns\HasTargetFields;
 use Statikbe\FilamentSolaris\Events\SolarisOptionMatched;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
@@ -67,13 +69,23 @@ trait HasOptions
         /** @var array<string|int, string> $options */
         $options = $component->getOptions();
 
+        if (empty($options) && $component instanceof Select && $component->hasRelationship()) {
+            // A searchable select loads none until the user types. A copy that preloads them
+            // does, through the field's own query: the AI may see what the user may pick.
+            $options = $component->getClone()->preload()->optionsLimit(PHP_INT_MAX)->getOptions();
+        }
+
+        $relationship = method_exists($component, 'getRelationship') ? $component->getRelationship() : null;
+
         if (! empty($options)) {
-            return $options;
+            // Filament loaded them, with the field's own query; the scope narrows them further.
+            return $this->scope === null || ! $relationship
+                ? $options
+                : array_intersect_key($options, array_flip($this->scopedKeys($relationship)));
         }
 
         // Try relationship-based options
-        if (method_exists($component, 'getRelationship') && $component->getRelationship()) {
-            $relationship = $component->getRelationship();
+        if ($relationship) {
             $query = $relationship->getQuery();
 
             if ($this->scope) {
@@ -87,6 +99,18 @@ trait HasOptions
         }
 
         return [];
+    }
+
+    /**
+     * The keys of the related records the scope lets through.
+     *
+     * @return array<int, string|int>
+     */
+    private function scopedKeys(Relation $relationship): array
+    {
+        $related = $relationship->getRelated();
+
+        return ($this->scope)($related->newQuery())->pluck($related->getQualifiedKeyName())->all();
     }
 
     /**

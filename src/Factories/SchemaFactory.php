@@ -1,0 +1,46 @@
+<?php
+
+namespace Statikbe\FilamentSolaris\Factories;
+
+use Closure;
+use Filament\Schemas\Components\Component;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\JsonSchema\Types\Type;
+
+/**
+ * A field whose schema the action gives with `->targetSchema()` (spec 66), for
+ * a component without a factory or to ask for something else than its factory does.
+ */
+final class SchemaFactory extends ComponentFactory
+{
+    /**
+     * @param  Closure(JsonSchemaTypeFactory): Type  $responseSchema
+     * @param  (Closure(mixed): mixed)|null  $formValue  the AI's value as the component's state; null when it is that already
+     */
+    public function __construct(
+        Component $component,
+        private readonly Closure $responseSchema,
+        private readonly ?Closure $formValue = null,
+    ) {
+        parent::__construct($component);
+    }
+
+    public function responseSchema(JsonSchemaTypeFactory $schema): Type
+    {
+        $type = ($this->responseSchema)($schema)->required();
+
+        return $this->hint === null ? $type : $type->description($this->buildDescription((string) ($type->toArray()['description'] ?? '')));
+    }
+
+    public function toFormValue(mixed $aiValue): mixed
+    {
+        return $this->formValue === null ? $aiValue : ($this->formValue)($aiValue);
+    }
+
+    public function toPromptContext(mixed $formValue): string
+    {
+        return is_array($formValue) || is_bool($formValue)
+            ? (string) json_encode($formValue, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            : (string) $formValue;
+    }
+}

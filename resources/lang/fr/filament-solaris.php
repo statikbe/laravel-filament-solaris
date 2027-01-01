@@ -11,6 +11,8 @@ return [
         'partial_failure' => 'Impossible de remplir :fields.|Impossible de remplir :fields.',
         'empty_source_fields' => "Veuillez d'abord remplir :fields.|Veuillez d'abord remplir :fields.",
         'overwrite_warning' => ':fields contient déjà une valeur et sera écrasé.|:fields contiennent déjà des valeurs et seront écrasés.',
+        'items_did_not_fit' => ':count élément n\'a pas pu être ajouté à :field, faute de place.|:count éléments n\'ont pas pu être ajoutés à :field, faute de place.',
+        'items_full' => 'Il n\'y a plus de place dans :field.',
         'transcription_success' => 'Transcription ajoutée à :fields.',
         'transcription_empty' => "Aucune parole détectée dans l'enregistrement.",
         'transcription_error' => "Impossible de transcrire l'audio. Veuillez réessayer.",
@@ -52,6 +54,12 @@ return [
         'modal_heading' => 'Vérifier les résultats IA',
         'accept' => 'Accepter',
         'discard' => 'Rejeter',
+        'items' => [
+            'none' => 'Aucun élément à ajouter.',
+            'kept' => ':count élément existant est conservé.|:count éléments existants sont conservés.',
+            'removed' => ':count élément existant sera retiré :|:count éléments existants seront retirés :',
+            'deleted' => ':count élément existant sera supprimé à l\'enregistrement du formulaire :|:count éléments existants seront supprimés à l\'enregistrement du formulaire :',
+        ],
     ],
 
     'metadata' => [

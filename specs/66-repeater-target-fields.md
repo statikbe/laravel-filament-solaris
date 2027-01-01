@@ -1,6 +1,6 @@
 # 66 — Repeater as a target field (first step towards Builder)
 
-> **Status:** Approved by Sten, 2027-01-01. Not built yet.
+> **Status:** Implemented, not merged. Approved by Sten, 2027-01-01.
 > Planned for 0.8, after [73](73-strict-schema-and-provider-options.md).
 > **Context:** found while planning Solaris in Manabi: a dictation word list is a relationship
 > `Repeater` of `text` + `answer`, and `AiFormAction` cannot fill it. Builder (content blocks) has
@@ -95,8 +95,8 @@ factory, so a `Select` in an item stays limited to its options, as at the top le
 `toFormValue()` returns a plain list of items, each value passed through its child factory. It does
 **not** assign item keys or merge.
 
-An item with a value that cannot be converted keeps its other values. An item with no usable value is
-dropped. The notification says how many items were added and how many were dropped.
+An item with a value that cannot be converted keeps its other values, and the error is reported. An item with no
+usable value is dropped. The user is told how many items had no room.
 
 ### 3. Writing: never delete by accident
 
@@ -119,7 +119,7 @@ So writing is explicit, through `Enums\RepeaterWrite`:
 - New items: first all keys (`generateUuid()`) in one state update, then per item `fill()` on its child schema,
   so field defaults apply, then the AI's values as raw state. Not through `fillPartially()`: that runs
   `formatStateUsing()` on values that are form state already.
-- `isAddable()` and `isDeletable()` are respected.
+- `isAddable()` and `isDeletable()` are respected. Without room the user is told so and the AI isn't called.
 - Merging happens at **write time**, against the form as it is then. Merging when the preview is
   stored would lose edits, and append twice after a refinement.
 
@@ -150,8 +150,9 @@ the interface split proposed in `missing-features.md` #10, so custom factories k
 
 ### 5. Sanitizers, metadata, source
 
-- `sanitizeField('words.*.text', …)` runs per item. `sanitize()` runs on every string value in the
-  items, so a repeater does not open a gap in the XSS protection.
+- `sanitizeField('words.text', …)` runs per item: the same paths as the other settings, without a `*`. A field
+  without its own takes that of its repeater, then `sanitize()`, so a repeater does not open a gap in the XSS
+  protection.
 - `fieldMetadata()` and `annotateFields()` cover the repeater as a whole. The annotation decorator
   already handles item templates, so per-item metadata can follow later.
 - `toPromptContext()` gives the items as a compact list with labels, without item keys or record ids.
@@ -172,8 +173,8 @@ the interface split proposed in `missing-features.md` #10, so custom factories k
 
 Builder items are `{type, data}`, and each block type has its own fields.
 
-- **Reusable as is:** the template walk, item writing, `WritesFieldState`, preview rows and `*`
-  sanitizer paths. Keep them in a shared concern (`Factories\Concerns\WritesItems`), not in
+- **Reusable as is:** the template walk, item writing, `WritesFieldState`, preview rows and sanitizer
+  paths. The first two are in a shared concern (`Factories\Concerns\FillsItems`), not in
   `RepeaterFactory`.
 - **New:** a schema per block type. That means `anyOf`, whose support differs per provider, or one
   object with a `type` enum and nullable fields. Needs a spike per provider.

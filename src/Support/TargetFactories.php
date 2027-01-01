@@ -1,0 +1,105 @@
+<?php
+
+namespace Statikbe\FilamentSolaris\Support;
+
+use Closure;
+use Filament\Schemas\Components\Component;
+use InvalidArgumentException;
+use Statikbe\FilamentSolaris\Concerns\HasTargetFields;
+use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
+use Statikbe\FilamentSolaris\Factories\ComponentFactory;
+use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
+use Statikbe\FilamentSolaris\Factories\SchemaFactory;
+
+/**
+ * Makes the factory of a target field with what the action set for it
+ * ({@see HasTargetFields}). By path, so the fields of a repeater's items get
+ * theirs the same way: `words`, `words.kind`, `words.examples.sentence`.
+ *
+ * @internal
+ */
+final readonly class TargetFactories
+{
+    /**
+     * @param  array<string, Closure>  $scopes
+     * @param  array<string, string>  $hints
+     * @param  array<string, bool>  $fuzzyEnabled
+     * @param  array<string, float>  $fuzzyThresholds
+     * @param  array<string, array{0: Closure, 1: ?Closure}>  $schemas  the schema, and the conversion to form state
+     * @param  array<string, class-string<ComponentFactory>|Closure>  $factories
+     * @param  array<string, array<int, string>>  $itemFields
+     * @param  array<string, RepeaterWrite>  $itemWrites
+     */
+    public function __construct(
+        private array $scopes = [],
+        private array $hints = [],
+        private array $fuzzyEnabled = [],
+        private array $fuzzyThresholds = [],
+        private array $schemas = [],
+        private array $factories = [],
+        private array $itemFields = [],
+        private array $itemWrites = [],
+    ) {}
+
+    /** Null when the component has no factory and the action gave none. */
+    public function make(Component $component, string $path): ?ComponentFactory
+    {
+        $factory = $this->create($component, $path);
+
+        if ($factory === null) {
+            return null;
+        }
+
+        if (isset($this->hints[$path])) {
+            $factory->hint($this->hints[$path]);
+        }
+
+        if (isset($this->fuzzyEnabled[$path]) && method_exists($factory, 'fuzzyMatching')) {
+            $factory->fuzzyMatching($this->fuzzyEnabled[$path]);
+        }
+
+        if (isset($this->fuzzyThresholds[$path]) && method_exists($factory, 'fuzzyThreshold')) {
+            $factory->fuzzyThreshold($this->fuzzyThresholds[$path]);
+        }
+
+        return $factory instanceof RepeaterFactory ? $factory->configure($this, $path) : $factory;
+    }
+
+    /** Whether the action itself says how the AI fills this field. */
+    public function isCustom(string $path): bool
+    {
+        return isset($this->schemas[$path]) || isset($this->factories[$path]);
+    }
+
+    /** @return array<int, string>|null the item fields to fill, relative to the item; null for every one that can be */
+    public function itemFields(string $path): ?array
+    {
+        return $this->itemFields[$path] ?? null;
+    }
+
+    public function itemWrite(string $path): RepeaterWrite
+    {
+        return $this->itemWrites[$path] ?? RepeaterWrite::Append;
+    }
+
+    private function create(Component $component, string $path): ?ComponentFactory
+    {
+        $scope = $this->scopes[$path] ?? null;
+
+        if (isset($this->schemas[$path])) {
+            return new SchemaFactory($component, $this->schemas[$path][0], $this->schemas[$path][1]);
+        }
+
+        $factory = $this->factories[$path] ?? app(ComponentFactoryResolver::class)->resolveFactoryClassForComponent($component);
+
+        if (! $factory instanceof Closure) {
+            return $factory === null ? null : $factory::make($component, $scope);
+        }
+
+        $instance = $factory($component);
+
+        return $instance instanceof ComponentFactory
+            ? $instance
+            : throw new InvalidArgumentException("targetFactory('{$path}'): the closure must return a ".ComponentFactory::class.', got '.get_debug_type($instance).'.');
+    }
+}

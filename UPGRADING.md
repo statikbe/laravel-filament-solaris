@@ -3,15 +3,23 @@
 ## From 0.7.x to 0.8.0
 
 0.8.0 adds [strict schemas](documentation/configuration.md#strict-schemas--strictschema) and
-[provider options](documentation/configuration.md#provider-options--provideroptions). Both are off until you
-use them.
+[provider options](documentation/configuration.md#provider-options--provideroptions), both off until you use them,
+and fills [repeaters](documentation/ai-form-action.md#repeaters).
+
 
 1. **If you published the config**, add `'default_strict_schema' => false` to the `ai` block when you want to set
-   it there. Without it the default is off.
+   it there. Without it the default is off. Add `Repeater::class => RepeaterFactory::class` to the `factories` as
+   well: without it a repeater can't be a target field.
 2. **Tests that fake `SolarisAgent` themselves** (`SolarisAgent::fake()`) don't catch calls with a strict schema:
    those use `StrictSolarisAgent`. Solaris's own fakes catch both.
 3. **`->updateRecords()` with `->fieldMetadata()` no longer empties a nullable column the AI has nothing for:** it
    keeps its value. So the AI can't empty one on purpose there; do that in your own code, or leave the metadata off.
+4. **Selects with `->relationship()` give the AI other options than before in two cases**, both as documented now:
+   - `->targetScope()` also narrows a select that isn't searchable. It was ignored there.
+   - A searchable select gives every option the user can pick, by the field's own query. On an existing record the
+     AI only saw the one that was selected.
+5. **A repeater as a source field** gives its items as a list with the labels of their fields. Before it was the raw
+   state, with item keys and every attribute of a record. Your own `->sourceScope()` still gets the raw state.
 
 ## From 0.6.x to 0.7.0
 
