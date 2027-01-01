@@ -17,7 +17,6 @@ function looseSchema(): array
         'due' => $s->string()->nullable()->required(),
         'size' => $s->object(['w' => $s->integer()->required(), 'h' => $s->integer()]),
         'rows' => $s->array()->items($s->object(['x' => $s->string(), 'y' => $s->string()->nullable()->required()]))->max(3)->required(),
-        'either' => $s->anyOf([$s->object(['p' => $s->string()]), $s->string()])->required(),
     ];
 }
 
@@ -26,7 +25,7 @@ it('makes every property required, at every level, and optional ones nullable', 
     $before = (new ObjectType($loose))->toArray();
     $strict = (new ObjectType(StrictSchema::convert($loose)))->toArray();
 
-    expect($strict['required'])->toBe(['name', 'note', 'kind', 'due', 'size', 'rows', 'either'])
+    expect($strict['required'])->toBe(['name', 'note', 'kind', 'due', 'size', 'rows'])
         ->and($strict['properties']['name'])->toBe(['type' => 'string'])
         ->and($strict['properties']['note'])->toBe(['description' => 'Free text', 'type' => ['string', 'null']])
         ->and($strict['properties']['kind']['enum'])->toBe(['a', 'b', null])
@@ -34,7 +33,6 @@ it('makes every property required, at every level, and optional ones nullable', 
         ->and($strict['properties']['size']['required'])->toBe(['w', 'h'])
         ->and($strict['properties']['rows']['items']['required'])->toBe(['x', 'y'])
         ->and($strict['properties']['rows']['maxItems'])->toBe(3)
-        ->and($strict['properties']['either']['anyOf'][0]['required'])->toBe(['p'])
         // The given types stay as they were, so converting again gives the same.
         ->and((new ObjectType($loose))->toArray())->toBe($before)
         ->and((new ObjectType(StrictSchema::convert($loose)))->toArray())->toBe($strict);
@@ -48,7 +46,6 @@ it('takes the nulls of optional properties out of the answer, and only those', f
         'due' => null,
         'size' => ['w' => 1, 'h' => null],
         'rows' => [['x' => null, 'y' => null], ['x' => 'x', 'y' => 'y'], 'odd'],
-        'either' => ['p' => null],
         '_extra' => null,
     ], looseSchema()))->toBe([
         'name' => null,
@@ -56,7 +53,6 @@ it('takes the nulls of optional properties out of the answer, and only those', f
         'due' => null,
         'size' => ['w' => 1],
         'rows' => [['y' => null], ['x' => 'x', 'y' => 'y'], 'odd'],
-        'either' => ['p' => null],
         '_extra' => null,
     ]);
 });
@@ -85,3 +81,12 @@ it('keeps the nulls of properties it expects an answer for, not those inside the
 
     expect(StrictSchema::clean(['note' => null, 'size' => ['h' => null]], $expected))->toBe(['note' => null, 'size' => []]);
 });
+
+it('converts the schemas of an anyOf, and leaves the nulls in its answer', function () {
+    $s = new JsonSchemaTypeFactory;
+    $loose = ['either' => $s->anyOf([$s->object(['p' => $s->string()]), $s->string()])->required()];
+    $strict = (new ObjectType(StrictSchema::convert($loose)))->toArray();
+
+    expect($strict['properties']['either']['anyOf'][0]['required'])->toBe(['p'])
+        ->and(StrictSchema::clean(['either' => ['p' => null]], $loose))->toBe(['either' => ['p' => null]]);
+})->skip(! method_exists(JsonSchemaTypeFactory::class, 'anyOf'), 'Laravel 12 has no anyOf().');
