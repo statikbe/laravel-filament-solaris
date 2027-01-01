@@ -10,6 +10,7 @@ use Statikbe\FilamentSolaris\Concerns\HasTargetFields;
 use Statikbe\FilamentSolaris\Events\SolarisOptionMatched;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
+use Statikbe\FilamentSolaris\Support\TargetFactories;
 
 trait HasOptions
 {
@@ -25,6 +26,15 @@ trait HasOptions
     protected ?bool $fuzzyEnabled = null;
 
     protected ?float $fuzzyThreshold = null;
+
+    /** @internal */
+    public function configure(TargetFactories $targets, string $path): static
+    {
+        $this->fuzzyEnabled = $targets->fuzzyMatching($path) ?? $this->fuzzyEnabled;
+        $this->fuzzyThreshold = $targets->fuzzyThreshold($path) ?? $this->fuzzyThreshold;
+
+        return $this;
+    }
 
     /**
      * Enable or disable the Levenshtein fuzzy fallback for this field.

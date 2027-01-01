@@ -17,12 +17,11 @@ use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use Livewire\Component as LivewireComponent;
 use RuntimeException;
-use Statikbe\FilamentSolaris\Contracts\WritesFieldState;
 use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\Concerns\FillsItems;
 use Statikbe\FilamentSolaris\Support\TargetFactories;
+use Statikbe\FilamentSolaris\Support\WriteResult;
 use Throwable;
 use UnexpectedValueException;
 
@@ -34,7 +33,7 @@ use UnexpectedValueException;
  * The form value is a plain list of items, by field path, without item keys:
  * those are given when it is written, to the form as it is then.
  */
-class RepeaterFactory extends ComponentFactory implements WritesFieldState
+class RepeaterFactory extends ComponentFactory
 {
     use FillsItems;
 
@@ -49,9 +48,7 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
     /** @var array<string, ComponentFactory>|null */
     private ?array $itemFactories = null;
 
-    private int $itemsThatDidNotFit = 0;
-
-    /** What the action set for the fields of the items, and where this repeater is among its targets. */
+    /** @internal */
     public function configure(TargetFactories $targets, string $path): static
     {
         $this->targets = $targets;
@@ -96,32 +93,27 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         return array_values(array_filter($items, fn (array $item): bool => array_filter($item, filled(...)) !== []));
     }
 
-    /**
-     * The items with each value as `$change` returns it, for the sanitizers.
-     *
-     * @param  Closure(string $path, mixed $value, ComponentFactory $factory): mixed  $change  path as in `words.text`
-     * @return array<array-key, mixed>
-     */
-    public function mapValues(mixed $items, Closure $change): array
+    public function changesNothing(mixed $formValue): bool
+    {
+        return $formValue === [];
+    }
+
+    public function mapValues(mixed $formValue, string $path, Closure $change): mixed
     {
         $factories = $this->itemFactories();
 
-        return array_map(function (mixed $item) use ($factories, $change): mixed {
+        return array_map(function (mixed $item) use ($factories, $path, $change): mixed {
             foreach (is_array($item) ? $item : [] as $field => $value) {
-                $factory = $factories[$field] ?? null;
-
-                if ($factory !== null) {
-                    $item[$field] = $factory instanceof self
-                        ? $factory->mapValues($value, $change)
-                        : $change($this->pathTo($field), $value, $factory);
+                if (isset($factories[$field])) {
+                    $item[$field] = $factories[$field]->mapValues($value, "{$path}.{$field}", $change);
                 }
             }
 
             return $item;
-        }, is_array($items) ? $items : []);
+        }, is_array($formValue) ? $formValue : []);
     }
 
-    public function writeState(mixed $formValue, LivewireComponent $livewire): void
+    public function writeState(mixed $formValue, Closure $set): WriteResult
     {
         $repeater = $this->repeater();
         $items = array_values(is_array($formValue) ? $formValue : []);
@@ -129,34 +121,56 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
 
         // Nothing to add is no reason to empty the list. A list in a new item only loses its blank one.
         if ($items === [] && $this->replacesItems()) {
-            return;
+            return new WriteResult;
         }
 
         if (! $this->allowsAdding($repeater)) {
-            $this->itemsThatDidNotFit = count($items);
-
-            return;
+            return new WriteResult(didNotFit: count($items));
         }
 
         $max = $repeater->getMaxItems();
         $fitting = array_slice($items, 0, $max === null ? null : max(0, $max - count($kept)));
-        $this->itemsThatDidNotFit = count($items) - count($fitting);
 
         foreach ($this->addItems($repeater, $kept, count($fitting)) as $position => $key) {
-            $this->writeItem($key, $fitting[$position], $livewire);
+            $this->writeItem($key, $fitting[$position]);
         }
 
         $repeater->callAfterStateUpdated();
+
+        // Nested lists not counted.
+        return new WriteResult(didNotFit: count($items) - count($fitting));
     }
 
-    /** How many items the last {@see writeState()} left out because the list was full, nested lists not counted. */
-    public function itemsThatDidNotFit(): int
+    public function prepare(string $label, bool $hasPreview): ?string
     {
-        return $this->itemsThatDidNotFit;
+        if (! $this->hasRoom()) {
+            return filament_solaris_trans('notifications.items_full', ['field' => "'{$label}'"]);
+        }
+
+        $this->ensureFillable();
+
+        if (! $this->replacesItems()) {
+            return null;
+        }
+
+        // The user has to see what goes: the records are deleted on save.
+        if ($this->repeater()->hasRelationship() && ! $hasPreview) {
+            throw new RuntimeException("Replacing the items of [{$this->name()}] deletes their records when the form is saved. Add ->withPreview(), so the user sees which.");
+        }
+
+        return $this->repeater()->isDeletable()
+            ? null
+            : filament_solaris_trans('notifications.items_locked', ['field' => "'{$label}'"]);
+    }
+
+    /** The items that stay aren't overwritten. */
+    public function overwrites(): bool
+    {
+        return $this->replacesItems();
     }
 
     /** Whether the AI can add anything: false when it is full, disabled or not addable. */
-    public function hasRoom(): bool
+    private function hasRoom(): bool
     {
         return $this->allowsAdding($this->repeater()) && $this->room() !== 0;
     }
@@ -167,7 +181,7 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
      *
      * @throws RuntimeException|InvalidArgumentException
      */
-    public function ensureFillable(): void
+    private function ensureFillable(): void
     {
         $fields = $this->fieldsOf($this->itemTemplate($this->repeater()));
 
@@ -184,7 +198,7 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         }
     }
 
-    public function replacesItems(): bool
+    private function replacesItems(): bool
     {
         return $this->targets?->itemWrite($this->path) === RepeaterWrite::Replace;
     }
@@ -373,7 +387,7 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
     }
 
     /** @param  array<string, mixed>  $values */
-    private function writeItem(string|int $key, array $values, LivewireComponent $livewire): void
+    private function writeItem(string|int $key, array $values): void
     {
         $item = $this->repeater()->getChildSchema($key);
 
@@ -389,15 +403,16 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
             }
 
             // Made again: this one is for the field of this item, not of the template.
-            $factory = $this->factoryFor($component, $field);
-
-            if ($factory instanceof WritesFieldState) {
-                $factory->writeState($values[$field], $livewire);
-            } else {
-                // As form state: fill() would run formatStateUsing() on it.
-                $component->state($values[$field]);
-            }
+            $this->factoryFor($component, $field)?->writeState($values[$field], $this->setterOf($component));
         }
+    }
+
+    /** As form state: fill() would run formatStateUsing() on it. */
+    private function setterOf(Field $component): Closure
+    {
+        return function (mixed $state) use ($component): void {
+            $component->state($state);
+        };
     }
 
     /**

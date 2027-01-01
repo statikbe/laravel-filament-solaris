@@ -52,7 +52,7 @@ final readonly class TargetFactories
             return null;
         }
 
-        // As one value it would replace the items, and with them their records on save.
+        // The one check on a class here: as one value it would replace the items, and with them their records on save.
         if ($component instanceof Repeater && $this->isCustom($path) && ! $factory instanceof RepeaterFactory) {
             throw new InvalidArgumentException("[{$path}] is a repeater: use targetSchema() or targetFactory() on a field of its items, such as '{$path}.name'. Only a subclass of ".RepeaterFactory::class.' can fill the repeater itself.');
         }
@@ -61,15 +61,17 @@ final readonly class TargetFactories
             $factory->hint($this->hints[$path]);
         }
 
-        if (isset($this->fuzzyEnabled[$path]) && method_exists($factory, 'fuzzyMatching')) {
-            $factory->fuzzyMatching($this->fuzzyEnabled[$path]);
-        }
+        return $factory->configure($this, $path);
+    }
 
-        if (isset($this->fuzzyThresholds[$path]) && method_exists($factory, 'fuzzyThreshold')) {
-            $factory->fuzzyThreshold($this->fuzzyThresholds[$path]);
-        }
+    public function fuzzyMatching(string $path): ?bool
+    {
+        return $this->fuzzyEnabled[$path] ?? null;
+    }
 
-        return $factory instanceof RepeaterFactory ? $factory->configure($this, $path) : $factory;
+    public function fuzzyThreshold(string $path): ?float
+    {
+        return $this->fuzzyThresholds[$path] ?? null;
     }
 
     /** Whether the action itself says how the AI fills this field. */

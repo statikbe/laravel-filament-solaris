@@ -238,8 +238,7 @@ trait HasAttachments
 
             $factoryClass = app(ComponentFactoryResolver::class)->resolveFactoryClassForComponent($holders[0]) ?? FileUploadFactory::class;
 
-            // Where a factory reads: see ComponentFactory::readState() and its override in FileUploadFactory.
-            if ($statePath === (is_a($factoryClass, FileUploadFactory::class, true) ? $rawPath : $relativePath)) {
+            if ($statePath === ($factoryClass::readsRawState() ? $rawPath : $relativePath)) {
                 return [$factoryClass, $holders];
             }
         }

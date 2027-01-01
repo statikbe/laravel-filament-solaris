@@ -27,6 +27,7 @@ return [
         'batch_failed' => 'De batchverwerking is mislukt — :failed van :count records niet verwerkt.',
         'batch_failed_without_rows' => 'De verwerking is mislukt.',
         'nothing_found' => 'Er zijn geen records gevonden.',
+        'nothing_to_change' => 'De AI vond niets om in te vullen of te wijzigen in :fields.',
         'batch_queued' => 'Je batch wordt op de achtergrond verwerkt…',
         'download_failures_csv' => 'Fouten downloaden (CSV)',
         'download_failures_xlsx' => 'Fouten downloaden (XLSX)',

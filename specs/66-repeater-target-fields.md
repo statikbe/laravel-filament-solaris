@@ -126,6 +126,8 @@ So writing is explicit, through `Enums\RepeaterWrite`:
 - Merging happens at **write time**, against the form as it is then. Merging when the preview is
   stored would lose edits, and append twice after a refinement.
 
+*(Changed in [74](74-update-repeater-items.md) §6: a method on the base `ComponentFactory` instead of this interface.)*
+
 This needs one new seam, because a factory cannot influence how its value is written today:
 
 ```php

@@ -31,6 +31,7 @@ return [
         'batch_failed' => 'The batch run failed — :failed of :count records were not processed.',
         'batch_failed_without_rows' => 'The run failed.',
         'nothing_found' => 'No records were found.',
+        'nothing_to_change' => 'The AI found nothing to fill or change in :fields.',
         'batch_queued' => 'Your batch is processing in the background…',
         'download_failures_csv' => 'Download failures (CSV)',
         'download_failures_xlsx' => 'Download failures (XLSX)',

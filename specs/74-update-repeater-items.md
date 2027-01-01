@@ -95,22 +95,33 @@ Only the items it changes, each with its number and the changed fields.
 - The notification says how many items were changed, and how many were added or skipped if there are any. An
   answer without changes says that there was nothing to change.
 
-### 6. Two optional methods on `ComponentFactory`
+### 6. The factory answers for itself
 
-On the base class, with a default that returns the state as it is, so custom factories keep working. Like
-`toAttachments()` and `readState()`; not in the contract.
+General code doesn't ask which class a factory is (Sten, 2027-01-01). These methods are on the base
+`ComponentFactory`, each with a default that fits a plain field, so custom factories keep working. Like
+`toAttachments()` and `readState()` they are not in the contract.
 
-| Method | For | Overridden by |
+| Method | Default | Replaces a check for |
 |---|---|---|
-| `toSourceContext($state)` | a source field, as the AI reads it | `RepeaterFactory`; later the Builder's. `HasSourceFields` then needs no check on the type |
-| `toAiValue($state)` | a value the AI may change, in the form it answers in: the reverse of `toFormValue()` | rich text (HTML), options (keys as strings), repeater (numbered items) |
+| `toSourceContext($state)` | the state | a source field as the AI reads it |
+| `toAiValue($state)` | the state | nothing yet: a value the AI may change, in the form it answers in, the reverse of `toFormValue()`. Rich text as HTML, options as their keys |
+| `configure($targets, $path)` | nothing | settings for items and for fuzzy matching |
+| `prepare($label, $hasPreview)` | `null` | no room, locked items, a schema closure that fails; returns the message for the user |
+| `changesNothing($formValue)` | `false` | an answer without items |
+| `mapValues($formValue, $path, $change)` | the value as a whole | sanitizing the fields of items |
+| `writeState($formValue, $set)` | sets the state | items; returns a `WriteResult` with what was changed, added and skipped |
+| `overwrites()` | `true` | the overwrite confirmation |
+| `startingPoint()` | `null` | nothing yet: the numbered items, for the prompt and for the next turns of the chat |
+| `readsRawState()` (static) | `false` | where an attachment field is read |
 
+- `Contracts\WritesFieldState` of spec 66 goes; it was never released.
+- One check on a class stays: a custom factory for a repeater has to extend `RepeaterFactory`, or saving could
+  delete records.
 - Not `toPromptContext()` for either: that one is for reading. It strips rich text, so correcting a typo would
   drop the bold, and it makes "Not set" of an empty field, which would break the "all source fields are empty"
   warning.
 - A field with `targetSchema()` and a conversion has no reverse: the AI gets the form state. For another form,
   use `targetFactory()`.
-- The other `RepeaterFactory` checks in `HasPromptPipeline` stay until Builder shows what the two share.
 
 ### 7. Tests
 

@@ -10,6 +10,8 @@ use Statikbe\FilamentSolaris\Concerns\HasAttachments;
 use Statikbe\FilamentSolaris\Concerns\HasSourceFields;
 use Statikbe\FilamentSolaris\Contracts\ComponentFactory as ComponentFactoryContract;
 use Statikbe\FilamentSolaris\Exceptions\UnsupportedFactoryOperationException;
+use Statikbe\FilamentSolaris\Support\TargetFactories;
+use Statikbe\FilamentSolaris\Support\WriteResult;
 
 abstract class ComponentFactory implements ComponentFactoryContract
 {
@@ -85,6 +87,65 @@ abstract class ComponentFactory implements ComponentFactoryContract
     }
 
     /**
+     * Take over what the action set for this field. Called once, before anything else.
+     *
+     * @internal
+     */
+    public function configure(TargetFactories $targets, string $path): static
+    {
+        return $this;
+    }
+
+    /**
+     * Check, before the AI is asked, that it can fill this field. Returns null
+     * when it can, or a message for the user why it can't now. Throw on a setting
+     * that can never work.
+     *
+     * @param  bool  $hasPreview  whether the user sees the answer before it is written
+     */
+    public function prepare(string $label, bool $hasPreview): ?string
+    {
+        return null;
+    }
+
+    /** Whether writing replaces what the field has, so the user is asked first. */
+    public function overwrites(): bool
+    {
+        return true;
+    }
+
+    /** Whether this form value leaves the field as it is: then nothing is written and the user is told. */
+    public function changesNothing(mixed $formValue): bool
+    {
+        return false;
+    }
+
+    /**
+     * The form value with each value in it as `$change` returns it, for the
+     * sanitizers. Override it for a value that holds several.
+     *
+     * @param  Closure(string $path, mixed $value): mixed  $change  path as in `words.text`
+     */
+    public function mapValues(mixed $formValue, string $path, Closure $change): mixed
+    {
+        return $change($path, $formValue);
+    }
+
+    /**
+     * Write the form value. Default: it becomes the state of the field. Override
+     * it for a field that is more than one value to set, such as a repeater.
+     *
+     * @param  mixed  $formValue  what {@see toFormValue()} returned
+     * @param  Closure(mixed $state): void  $set  sets the state of the field
+     */
+    public function writeState(mixed $formValue, Closure $set): WriteResult
+    {
+        $set($formValue);
+
+        return new WriteResult;
+    }
+
+    /**
      * The state of a source field, as the AI reads it. Default: as it is. Override
      * it for a state the AI should not see like that, as a repeater's, which has
      * item keys and every attribute of a record. Keep an empty state empty: the
@@ -118,6 +179,15 @@ abstract class ComponentFactory implements ComponentFactoryContract
     public static function toAttachments(mixed $value, ?string $disk): array
     {
         return [];
+    }
+
+    /**
+     * Whether {@see readState()} reads the raw state in `$livewire->data`, not
+     * that of the form schema the action is in.
+     */
+    public static function readsRawState(): bool
+    {
+        return false;
     }
 
     /**

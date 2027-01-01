@@ -73,24 +73,24 @@ class SolarisNotification
         }
     }
 
-    /** The AI found no items to add to a repeater (spec 66): an answer, not an error. */
-    public static function sendNothingFound(): void
+    /**
+     * The AI answered, but with nothing for these fields, as an empty list.
+     *
+     * @param  array<string>  $fieldLabels
+     */
+    public static function sendNothingToChange(array $fieldLabels): void
     {
         Notification::make()
-            ->title(filament_solaris_trans('notifications.nothing_found'))
+            ->title(filament_solaris_trans('notifications.nothing_to_change', ['fields' => static::formatFieldList($fieldLabels)]))
             ->info()
             ->send();
     }
 
-    /**
-     * Why the AI isn't asked for the items of a repeater.
-     *
-     * @param  'items_full'|'items_locked'  $problem
-     */
-    public static function sendItemsProblem(string $problem, string $fieldLabel): void
+    /** Why the AI isn't asked: {@see ComponentFactory::prepare()}. */
+    public static function sendCannotFill(string $message): void
     {
         Notification::make()
-            ->title(filament_solaris_trans("notifications.{$problem}", ['field' => "'{$fieldLabel}'"]))
+            ->title($message)
             ->warning()
             ->send();
     }

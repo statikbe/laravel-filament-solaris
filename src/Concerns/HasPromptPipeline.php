@@ -3,11 +3,9 @@
 namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
-use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Components\Component;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Ai\Contracts\Tool;
@@ -18,11 +16,8 @@ use LogicException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
-use Statikbe\FilamentSolaris\Contracts\WritesFieldState;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
-use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
-use Statikbe\FilamentSolaris\Factories\SchemaFactory;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
 use Statikbe\FilamentSolaris\Prompts\InlinePromptBuilder;
@@ -58,8 +53,6 @@ trait HasPromptPipeline
 
     /** @var array<string, ComponentFactory>|null the checked targets, for the prompt that follows */
     private ?array $preparedFactories = null;
-
-    private bool $answeredWithoutItems = false;
 
     protected ?PromptBuilder $promptBuilder = null;
 
@@ -558,6 +551,7 @@ trait HasPromptPipeline
         $values = [];
         $filledLabels = [];
         $failedLabels = [];
+        $unchangedLabels = [];
 
         foreach ($factories as $fieldName => $factory) {
             if (! array_key_exists($fieldName, $aiResponse)) {
@@ -577,15 +571,13 @@ trait HasPromptPipeline
             try {
                 $formValue = $factory->toFormValue($aiValue);
 
-                // Nothing to add is no reason to empty the list.
-                if ($factory instanceof RepeaterFactory && $formValue === []) {
-                    $failedLabels[] = $this->resolveFieldLabel($fieldName);
-                    $this->answeredWithoutItems = true;
+                if ($factory->changesNothing($formValue)) {
+                    $unchangedLabels[] = $this->resolveFieldLabel($fieldName);
 
                     continue;
                 }
 
-                $values[$fieldName] = $this->sanitizeFormValue($factory, $fieldName, $formValue);
+                $values[$fieldName] = $factory->mapValues($formValue, $fieldName, $this->applySanitizer(...));
                 $filledLabels[] = $this->resolveFieldLabel($fieldName);
             } catch (\Throwable $e) {
                 // Route via report() so the app's exception tracker
@@ -594,6 +586,11 @@ trait HasPromptPipeline
                 report($e);
                 $failedLabels[] = $this->resolveFieldLabel($fieldName);
             }
+        }
+
+        // Told now: a preview doesn't show a field without a value.
+        if ($unchangedLabels !== []) {
+            SolarisNotification::sendNothingToChange($unchangedLabels);
         }
 
         return compact('values', 'filledLabels', 'failedLabels');
@@ -619,28 +616,6 @@ trait HasPromptPipeline
     }
 
     /**
-     * The value of a repeater holds those of its items' fields, each with its
-     * own sanitizer by path (`words.text`), else the nearest one above it. A
-     * {@see SchemaFactory} value can be a structure of any kind: every string in it.
-     */
-    private function sanitizeFormValue(ComponentFactory $factory, string $path, mixed $formValue): mixed
-    {
-        if ($factory instanceof RepeaterFactory) {
-            return $factory->mapValues($formValue, fn (string $path, mixed $value, ComponentFactory $factory): mixed => $this->sanitizeFormValue($factory, $path, $value));
-        }
-
-        if ($factory instanceof SchemaFactory && is_array($formValue)) {
-            array_walk_recursive($formValue, function (mixed &$value) use ($path): void {
-                $value = $this->applySanitizer($path, $value);
-            });
-
-            return $formValue;
-        }
-
-        return $this->applySanitizer($path, $formValue);
-    }
-
-    /**
      * Write transformed values to form fields and send notifications.
      *
      * @param  array<string, mixed>  $values
@@ -662,14 +637,12 @@ trait HasPromptPipeline
         // Made now, not when the AI answered: a preview may have been open for a while.
         $factories = $values === [] ? [] : $this->resolveTargetFactories();
 
-        foreach ($values as $fieldName => $formValue) {
-            $factory = $factories[$fieldName] ?? null;
+        $results = [];
 
-            if ($factory instanceof WritesFieldState) {
-                $factory->writeState($formValue, $this->getLivewire());
-            } else {
-                $set($fieldName, $formValue);
-            }
+        foreach ($values as $fieldName => $formValue) {
+            $results[$fieldName] = $factories[$fieldName]->writeState($formValue, function (mixed $state) use ($set, $fieldName): void {
+                $set($fieldName, $state);
+            });
         }
 
         $this->storeFieldAnnotations($schemaComponent, $values, $metadata);
@@ -678,15 +651,14 @@ trait HasPromptPipeline
             $this->callAfterFieldsWritten($values, $metadata);
         }
 
-        if ($values === [] && $this->answeredWithoutItems && count($failedLabels) === 1) {
-            SolarisNotification::sendNothingFound();
-        } else {
+        // Neither when the AI had nothing for any field, which the user was told.
+        if ($filledLabels !== [] || $failedLabels !== []) {
             $this->sendResultNotifications($filledLabels, $failedLabels);
         }
 
-        foreach ($factories as $fieldName => $factory) {
-            if ($factory instanceof RepeaterFactory && $factory->itemsThatDidNotFit() > 0) {
-                SolarisNotification::sendItemsDidNotFit($this->resolveFieldLabel($fieldName), $factory->itemsThatDidNotFit());
+        foreach ($results as $fieldName => $result) {
+            if ($result->didNotFit > 0) {
+                SolarisNotification::sendItemsDidNotFit($this->resolveFieldLabel($fieldName), $result->didNotFit);
             }
         }
     }
@@ -1008,11 +980,7 @@ trait HasPromptPipeline
         $labels = [];
 
         foreach ($this->getTargetFields() as $field) {
-            if ($this->keepsItems($field)) {
-                continue;
-            }
-
-            if (filled($get($field))) {
+            if (filled($get($field)) && $this->overwrites($field)) {
                 $labels[] = $this->resolveFieldLabel($field);
             }
         }
@@ -1020,18 +988,12 @@ trait HasPromptPipeline
         return $labels;
     }
 
-    /** Whether the field is a repeater whose items stay, so there is no overwrite to confirm. */
-    private function keepsItems(string $field): bool
+    private function overwrites(string $field): bool
     {
         $component = $this->findFormComponent($field);
+        $factory = $component === null ? null : $this->targetFactories()->make($component, $field);
 
-        if (! $component instanceof Repeater) {
-            return false;
-        }
-
-        $factory = $this->targetFactories()->make($component, $field);
-
-        return $factory instanceof RepeaterFactory && ! $factory->replacesItems();
+        return $factory?->overwrites() ?? true;
     }
 
     /**
@@ -1047,45 +1009,16 @@ trait HasPromptPipeline
         $factories = $this->resolveTargetFactories();
 
         foreach ($factories as $field => $factory) {
-            if ($factory instanceof SchemaFactory) {
-                // In the AI call, a schema that fails would count as a failed call.
-                $factory->responseSchema(new JsonSchemaTypeFactory);
-            }
+            $problem = $factory->prepare($this->resolveFieldLabel($field), $this->shouldPreview());
 
-            if ($factory instanceof RepeaterFactory && ! $this->prepareItems($field, $factory)) {
+            if ($problem !== null) {
+                SolarisNotification::sendCannotFill($problem);
+
                 return false;
             }
         }
 
         $this->preparedFactories = $factories;
-
-        return true;
-    }
-
-    private function prepareItems(string $field, RepeaterFactory $factory): bool
-    {
-        if (! $factory->hasRoom()) {
-            SolarisNotification::sendItemsProblem('items_full', $this->resolveFieldLabel($field));
-
-            return false;
-        }
-
-        $factory->ensureFillable();
-
-        if (! $factory->replacesItems()) {
-            return true;
-        }
-
-        // The user has to see what goes: the records are deleted on save.
-        if ($factory->getComponent()->hasRelationship() && ! $this->shouldPreview()) {
-            throw new RuntimeException("Replacing the items of [{$field}] deletes their records when the form is saved. Add ->withPreview(), so the user sees which.");
-        }
-
-        if (! $factory->getComponent()->isDeletable()) {
-            SolarisNotification::sendItemsProblem('items_locked', $this->resolveFieldLabel($field));
-
-            return false;
-        }
 
         return true;
     }

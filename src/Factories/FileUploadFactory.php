@@ -18,6 +18,11 @@ use Statikbe\FilamentSolaris\Support\UploadedAttachment;
 
 class FileUploadFactory extends ComponentFactory
 {
+    public static function readsRawState(): bool
+    {
+        return true;
+    }
+
     /**
      * Convert FileUpload form-state value(s) into laravel/ai attachment objects.
      *

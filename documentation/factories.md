@@ -84,8 +84,16 @@ The factory map also supports class inheritance — if a factory is registered f
 
 For one field of one action, use [`targetFactory()` or `targetSchema()`](ai-form-action.md#your-own-schema-or-factory-for-one-field).
 
-A factory whose field takes more than setting one value can implement `Contracts\WritesFieldState`: its `writeState()`
-then writes the converted value, as `RepeaterFactory` does to add items.
+These methods of the base class have a default that fits most fields. Override one when yours needs something else:
+
+| Method | Default | Override it when |
+|---|---|---|
+| `toSourceContext($state)` | the state as it is | the AI should read a source field differently, for example without ids |
+| `toAiValue($state)` | the state as it is | the AI [changes existing items](ai-form-action.md#repeaters) and your `toFormValue()` converts its answer: this is the reverse |
+| `prepare($label, $hasPreview)` | `null` | the field can't always be filled. Return a message for the user, and the AI isn't called |
+| `mapValues($formValue, $path, $change)` | the value as a whole | the value holds several that are sanitized one by one |
+| `writeState($formValue, $set)` | `$set($formValue)` | writing takes more than setting one state |
+| `overwrites()` | `true` | writing keeps what the field has, so the user needn't confirm |
 
 ## Option Matching
 

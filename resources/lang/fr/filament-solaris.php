@@ -27,6 +27,7 @@ return [
         'batch_failed' => 'Le traitement par lot a échoué — :failed sur :count enregistrements non traités.',
         'batch_failed_without_rows' => 'Le traitement a échoué.',
         'nothing_found' => 'Aucun enregistrement n\'a été trouvé.',
+        'nothing_to_change' => 'L\'IA n\'a rien trouvé à remplir ou à modifier dans :fields.',
         'batch_queued' => 'Votre lot est en cours de traitement en arrière-plan…',
         'download_failures_csv' => 'Télécharger les échecs (CSV)',
         'download_failures_xlsx' => 'Télécharger les échecs (XLSX)',

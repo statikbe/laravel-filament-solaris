@@ -44,6 +44,28 @@ final class SchemaFactory extends ComponentFactory
         return $this->formValue === null ? $aiValue : ($this->formValue)($aiValue);
     }
 
+    /** In the AI call, a schema that fails would count as a failed call. */
+    public function prepare(string $label, bool $hasPreview): ?string
+    {
+        $this->responseSchema(new JsonSchemaTypeFactory);
+
+        return null;
+    }
+
+    /** The value can be a structure of any kind: every value in it. */
+    public function mapValues(mixed $formValue, string $path, Closure $change): mixed
+    {
+        if (! is_array($formValue)) {
+            return $change($path, $formValue);
+        }
+
+        array_walk_recursive($formValue, function (mixed &$value) use ($path, $change): void {
+            $value = $change($path, $value);
+        });
+
+        return $formValue;
+    }
+
     public function toPromptContext(mixed $formValue): string
     {
         return is_array($formValue) || is_bool($formValue)

@@ -391,7 +391,7 @@ it('keeps the items when the AI finds none', function (bool $replace) {
     $page = wordForm(fn (): array => [Repeater::make('words')->schema([TextInput::make('text')])], ['words' => [['text' => null]]], fn (AiFormAction $action): AiFormAction => $action
         ->targetField('words')->targetItems('words', $replace ? RepeaterWrite::Replace : RepeaterWrite::Append));
     $page->set('data.words.'.array_key_first($page->get('data.words')).'.text', 'mine')
-        ->callAction('fill')->assertNotified('No records were found.');
+        ->callAction('fill')->assertNotified("The AI found nothing to fill or change in 'Words'.");
 
     expect(array_column($page->get('data.words'), 'text'))->toBe(['mine']);
 })->with([true, false]);
