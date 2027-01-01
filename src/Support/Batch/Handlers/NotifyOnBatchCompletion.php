@@ -42,11 +42,15 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
 
     protected function buildNotification(BatchSummary $summary, bool $withReport = true): Notification
     {
-        if ($summary->status === BatchRunStatus::Failed) {
+        if ($this->onlyCallFailed($summary)) {
+            $notification = Notification::make()
+                ->title(filament_solaris_trans('notifications.batch_failed_without_rows'))
+                ->danger();
+        } elseif ($summary->status === BatchRunStatus::Failed) {
             // "X of Y not processed" — Y is succeeded+failed (total()); discarded
             // outputs are excluded intentionally (they're a separate, AI-side counter).
             $notification = Notification::make()
-                ->title($this->failedTitle($summary))
+                ->title(filament_solaris_trans('notifications.batch_failed', ['count' => $summary->total(), 'failed' => $summary->failed]))
                 ->danger();
         } elseif ($summary->failed > 0) {
             $notification = Notification::make()
@@ -87,14 +91,19 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
         return $notification;
     }
 
-    /** Without source rows nothing was counted: "1 of 1" would only be the call itself. */
-    protected function failedTitle(BatchSummary $summary): string
+    /**
+     * A run without source rows whose one AI call failed, or that was cancelled
+     * before it: no records to count, "1 of 1" would be the call itself.
+     */
+    protected function onlyCallFailed(BatchSummary $summary): bool
     {
+        if ($summary->succeeded > 0 || $summary->failed > 1 || $summary->failureReason === null) {
+            return false;
+        }
+
         $run = $summary->run();
 
-        return (string) ($run !== null && $run->total === null
-            ? filament_solaris_trans('notifications.batch_failed_without_rows')
-            : filament_solaris_trans('notifications.batch_failed', ['count' => $summary->total(), 'failed' => $summary->failed]));
+        return $run !== null && $run->total === null;
     }
 
     protected function shouldAttachReport(BatchSummary $summary): bool

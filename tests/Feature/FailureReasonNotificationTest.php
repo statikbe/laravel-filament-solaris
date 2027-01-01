@@ -180,15 +180,19 @@ it('says that there are several reasons', function () {
 it('leaves the counts out of the title without source rows', function (string $method, string $title) {
     failRows(['scratch' => slow()]);
 
-    $run = reasonGenerator([])->{$method}(notifying())->refresh();
-
-    // Plain queued runs complete with failed rows; a cancelled or crashed one is Failed.
-    if ($method === 'runQueued') {
-        (new FinalizeRun($run->id, 'import', hasFailures: true))->handle();
-    }
+    reasonGenerator([])->{$method}(notifying());
 
     expect(lastTold())->toBe([$title, 'The AI service took too long to answer. Please try again.']);
 })->with([['runQueued', 'The run failed.'], ['stageQueued', 'Preparing the review failed.']]);
+
+it('keeps the counts of a source whose size was not known', function () {
+    $run = SolarisBatchRun::start('import', (string) $this->user->id, null, null, [], [NotifyOnBatchCompletion::class], false, false, null);
+    $run->update(['succeeded' => 3, 'failed' => 2]);
+
+    (new FinalizeRun($run->id, 'import', hasFailures: true))->handle();
+
+    expect(lastTold()[0])->toBe('The batch run failed — 2 of 5 records were not processed.');
+});
 
 it('keeps the reason under a title of your own, and gives it to completion handlers', function () {
     failRows(['a' => slow()]);
@@ -259,6 +263,22 @@ it('knows the AI\'s own reason from a comment turn', function () {
     expect(reasonGenerator(['a'])->commit($run)->failureReason)->toBe('Unreadable.');
 });
 
+it('keeps what a comment turn told before it broke off, and knows an incomplete answer', function () {
+    failRows([]);
+    $run = reasonGenerator(['a', 'b'])->stageInline();
+    $run->stagedRecords()->update(['draft_comment' => 'Look again.']);
+    $run->stagedRecords()->where('position', 0)->update(['proposed' => null, 'status' => 'failed', 'reason' => 'x']);
+    AiGeneratorFake::reset();
+    EchoGeneratorFake::using(fn (array $rows): array => isset($rows[0]['name'])
+        ? throw new RuntimeException('down')
+        : ['records' => [['_row' => $rows[0]['_row']]], 'failed' => []]);
+
+    expect(fn () => reasonGenerator(['a', 'b'])->refine($run))->toThrow(AiException::class);
+
+    expect(reasonGenerator(['a', 'b'])->commit($run->fresh())->failureReason)
+        ->toBe('The AI didn\'t return a complete answer. Please try again.');
+});
+
 it('keeps the reason when an inline staging is not worth reviewing', function () {
     failRows(['a' => slow()]);
 
@@ -315,3 +335,14 @@ it('reports missing credits once per run, also with the failure log off', functi
     Exceptions::assertReportedCount(1);
     Log::shouldNotHaveReceived('warning');
 })->with(['runInline', 'runQueued', 'stageInline', 'stageQueued']);
+
+it('still tells the user when the failure log cannot be written', function (string $method, string $title) {
+    config()->set('logging.channels.broken', ['driver' => 'single', 'path' => '/dev/null/solaris.log']);
+    config()->set('logging.default', 'broken');
+    config()->set('filament-solaris.failure_logging.channel', 'broken');
+    failRows(['a' => InsufficientCreditsException::forProvider('x'), 'b' => new DomainException('odd')]);
+
+    reasonGenerator(['a', 'b', 'c'])->{$method}(notifying());
+
+    expect(lastTold()[0])->toBe($title);
+})->with([['runQueued', 'Processed 1 records, 2 failed.'], ['stageQueued', 'Your review is ready: 1 rows to review, 2 failed.']]);

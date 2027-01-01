@@ -28,8 +28,9 @@ use Statikbe\FilamentSolaris\Support\Concerns\UnserializesWithDefaults;
  *
  * `runData` (spec 70) is the run's private data ({@see AiGenerator::runData()}).
  *
- * `failureReason` (spec 71) says why rows failed, translated and safe to show to
- * the user: no exception message. Null when nothing failed.
+ * `failureReason` (spec 71) says why rows failed, translated, for the user: no
+ * exception message. Plain text that can hold the AI's or the app's own words, so
+ * escape it in HTML. Null when nothing failed.
  */
 final readonly class BatchSummary
 {

@@ -6,7 +6,7 @@ return [
         'rate_limited' => 'Te veel AI-verzoeken. Wacht even.',
         'overloaded' => 'De AI-dienst is momenteel overbelast. Probeer het opnieuw.',
         'error' => 'Er ging iets mis met het AI-verzoek. Probeer het opnieuw.',
-        'timeout' => 'De AI-dienst deed te lang over het antwoord. Probeer opnieuw.',
+        'timeout' => 'De AI-dienst deed te lang over het antwoord. Probeer het opnieuw.',
         'success' => 'AI heeft :fields ingevuld.',
         'partial_failure' => 'Kon :fields niet invullen.|Kon :fields niet invullen.',
         'empty_source_fields' => 'Vul eerst :fields in.|Vul eerst :fields in.',
@@ -39,8 +39,8 @@ return [
     'failure_reasons' => [
         'connection' => 'De AI-dienst is niet bereikbaar. Probeer het later opnieuw.',
         'unavailable' => 'De AI-dienst is niet beschikbaar. Neem contact op met je beheerder.',
-        'incomplete' => 'De AI gaf geen volledig antwoord. Probeer opnieuw.',
-        'other' => 'Er ging iets mis. Probeer opnieuw of neem contact op met je beheerder.',
+        'incomplete' => 'De AI gaf geen volledig antwoord. Probeer het opnieuw.',
+        'other' => 'Er ging iets mis. Probeer het opnieuw of neem contact op met je beheerder.',
         'mixed' => 'Rijen zijn om verschillende redenen mislukt.',
     ],
 

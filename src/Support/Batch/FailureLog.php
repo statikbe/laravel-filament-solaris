@@ -5,8 +5,13 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 use Illuminate\Support\Facades\Log;
 use Statikbe\FilamentSolaris\Enums\FailureReason;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Throwable;
 
-/** The failure log: the `failure_logging` channel, or nothing when that is off. */
+/**
+ * The failure log: the `failure_logging` channel, or nothing when that is off.
+ * Never throws: a log that can't be written must not keep the user from hearing
+ * how the run ended.
+ */
 final class FailureLog
 {
     /** @param  array<string, mixed>  $context */
@@ -20,13 +25,19 @@ final class FailureLog
 
         $channel = $config->getFailureLoggingChannel();
 
-        if ($channel !== null) {
-            Log::channel($channel)->warning($message, $context);
-
-            return;
+        try {
+            $channel === null
+                ? Log::warning($message, $context)
+                : Log::channel($channel)->warning($message, $context);
+        } catch (Throwable $e) {
+            self::report($e);
         }
+    }
 
-        Log::warning($message, $context);
+    /** report() writes to a log as well, and throws when that fails. */
+    public static function report(Throwable $e): void
+    {
+        rescue(fn () => report($e), report: false);
     }
 
     /**

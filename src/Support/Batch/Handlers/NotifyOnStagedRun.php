@@ -89,10 +89,11 @@ final class NotifyOnStagedRun
         $failed = $run->failed;
 
         $notification = Notification::make()
-            ->title($run->total === null
+            // Without source rows, one failure is the AI call itself: no records to count.
+            ->title($run->total === null && $failed <= 1
                 ? filament_solaris_trans('notifications.staging_failed_without_rows')
                 : filament_solaris_trans('notifications.staging_failed', [
-                    'count' => max($run->total, $failed),
+                    'count' => max((int) $run->total, $failed),
                     'failed' => $failed,
                 ]))
             ->body(e(FailureReasons::ofRun($run)->text()))

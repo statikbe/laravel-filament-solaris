@@ -403,7 +403,7 @@ Key points:
 | Anything else, such as a write or handler error | "Something went wrong. Please try again, or contact your administrator." |
 | Several of these | "Rows failed for different reasons." |
 
-Your own handler reads the same text from `$summary->failureReason` (`null` when nothing failed). Change the texts in the published translations, under `failure_reasons` and `notifications`.
+Your own handler reads the same text from `$summary->failureReason` (`null` when nothing failed). It is plain text and can hold the AI's own words: escape it in HTML. Change the texts in the published translations, under `failure_reasons` and `notifications`.
 
 Delivery adapts to the path: **inline** flashes a session toast; **queued** (no session on the worker) sends a Filament **database** notification to the run's initiating user, falling back to a log line if no notifiable resolves. Disable it entirely with `batch_tracking.completion.notify => false`.
 

@@ -72,25 +72,39 @@ final readonly class FailureReasons
         }
 
         rescue(function () use ($runId, $new): void {
-            $find = fn (bool $lock): ?SolarisBatchRun => SolarisBatchRun::query()
-                ->when($lock, fn ($query) => $query->lockForUpdate())
-                ->find($runId, ['id', 'meta']);
-
-            // Usually every chunk fails for the same reason: no lock needed to see that.
-            $run = $find(false);
+            // Usually every chunk fails for the same reason: no lock needed to see that. Not from a replica, which may lag.
+            $run = SolarisBatchRun::query()->useWritePdo()->find($runId, ['id', 'meta']);
 
             if ($run === null || self::ofRun($run)->covers($new)) {
                 return;
             }
 
-            $run->getConnection()->transaction(function () use ($find, $new): void {
-                $run = $find(true);
+            $run->getConnection()->transaction(function () use ($runId, $new): void {
+                $run = SolarisBatchRun::query()->lockForUpdate()->find($runId, ['id', 'meta']);
+
                 $run?->forceFill(['meta' => [
                     ...($run->meta ?? []),
-                    self::META => array_values(self::distinct([...self::ofRun($run)->entries, ...$new->entries])->entries),
+                    self::META => self::ofRun($run)->merge($new)->toArray(),
                 ]])->saveQuietly();
             });
         });
+    }
+
+    /**
+     * The `meta` of a run that is being approved: why rows failed while staging,
+     * apart from why writing them fails.
+     *
+     * @param  array<string, mixed>  $meta
+     * @return array<string, mixed>
+     */
+    public static function moveToStaging(array $meta): array
+    {
+        if (isset($meta[self::META])) {
+            $meta[self::STAGING_META] = $meta[self::META];
+            unset($meta[self::META]);
+        }
+
+        return $meta;
     }
 
     /** A failed staged row as the failure it was; its kind is only on the run. */
@@ -149,11 +163,13 @@ final readonly class FailureReasons
         $unavailable = null;
 
         foreach ($this->entries as $entry) {
-            match (self::kind($entry)) {
-                FailureReason::Unknown => $unknown[$entry['exception'] ?? 'an unknown error'] ??= $entry['reason'],
-                FailureReason::Unavailable => $unavailable ??= $entry['reason'],
-                default => null,
-            };
+            $kind = self::kind($entry);
+
+            if ($kind === FailureReason::Unknown) {
+                $unknown[$entry['exception'] ?? 'an unknown error'] ??= $entry['reason'];
+            } elseif ($kind === FailureReason::Unavailable) {
+                $unavailable ??= $entry['reason'];
+            }
         }
 
         foreach ($unknown as $exception => $reason) {
@@ -161,7 +177,9 @@ final readonly class FailureReasons
         }
 
         if ($unavailable !== null) {
-            report(new RuntimeException("FilamentSolaris: the AI provider refused the calls of action [{$actionName}]".($runId === null ? '' : ", run {$runId}").": {$unavailable}"));
+            $run = $runId === null ? '' : ", run {$runId}";
+
+            FailureLog::report(new RuntimeException("FilamentSolaris: the AI provider refused the calls of action [{$actionName}]{$run}: {$unavailable}"));
         }
     }
 
@@ -187,7 +205,12 @@ final readonly class FailureReasons
     /** Whether adding `$new` would change nothing. */
     private function covers(self $new): bool
     {
-        return array_keys(self::distinct([...$this->entries, ...$new->entries])->entries) === array_keys($this->entries);
+        return count($this->merge($new)->entries) === count($this->entries);
+    }
+
+    private function merge(self $new): self
+    {
+        return self::distinct([...$this->entries, ...$new->entries]);
     }
 
     /** @param  array<array-key, array{kind: string, exception: ?string, reason: string}>  $entries */

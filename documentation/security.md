@@ -116,6 +116,12 @@ the run is pruned) and in the payload of queued jobs. So is the value of
 [`->fixedAttributes()`](ai-generate-action.md#fixed-attributes--fixedattributes) in a queued job's
 payload. Put ids in them, no secrets.
 
+## Failure log
+
+The [failure log](configuration.md#failure-logging) holds error messages as they are, and a database error
+can hold the values of a row. An inline run also logs the source rows that failed. With personal data, send
+it to its own channel with a short retention, or turn it off.
+
 ## Source-field steering
 
 If a `sourceFields()` entry is user-controlled (TextInput, Textarea, etc.), that user can influence what the AI outputs. This is by design — letting users steer AI is often the whole point — but if your form has multiple actors (e.g. a commenter triggers an action that affects a moderator's view), think about whether the actor of the source field is the same person reading the target.

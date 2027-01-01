@@ -1335,8 +1335,6 @@ class AiGenerator
         // prompt closure only see what the staging prompt showed: the context columns.
         $context = new BatchPromptBuilder(BatchPromptBuilder::ROW_KEY, $this->contextColumns());
 
-        $failures = [];
-
         foreach ($rows->chunk($this->refineChunkSize()) as $chunk) {
             $records = $chunk->map(fn (SolarisStagedRecord $row): array => StagedRowRefinement::payload($row, $context, $guidance))->values()->all();
             $contextRows = $this->sourceRows() === null
@@ -1388,14 +1386,13 @@ class AiGenerator
                 [$answer, $metadata] = $envelopes->openResponse($answer, BatchPromptBuilder::ROW_KEY);
             }
 
-            StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance);
+            $failures = StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance);
 
-            $failures = [...$failures, ...$answer->failed];
-        }
-
-        if ($failures !== []) {
-            FailureReasons::record($run->id, $failures);
-            $run->refresh();
+            // Per chunk: a later call may throw. The next one saves this instance's meta, so it needs them too.
+            if ($failures !== []) {
+                FailureReasons::record($run->id, $failures);
+                $run->refresh();
+            }
         }
 
         return $run;
@@ -1508,7 +1505,7 @@ class AiGenerator
             $meta['attach_failure_report'] = $options->attachesFailureReport();
         }
         $meta['staged_total'] = $run->total;
-        $meta = self::keepStagingReasons($meta);
+        $meta = FailureReasons::moveToStaging($meta);
 
         $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'meta' => $meta]);
 
@@ -1588,7 +1585,7 @@ class AiGenerator
         }
 
         $meta['staged_total'] = $run->total;
-        $meta = self::keepStagingReasons($meta);
+        $meta = FailureReasons::moveToStaging($meta);
         // The approver hears how the writing ended too (the run's user may be someone else).
         $approver = $this->actingUser()?->getAuthIdentifier();
         $meta['staging'] = [
@@ -1717,22 +1714,6 @@ class AiGenerator
         if ($run->status !== BatchRunStatus::Staged) {
             throw StagedRunException::notStaged($run);
         }
-    }
-
-    /**
-     * Keep why rows failed while staging apart from why writing them fails (spec 71).
-     *
-     * @param  array<string, mixed>  $meta
-     * @return array<string, mixed>
-     */
-    private static function keepStagingReasons(array $meta): array
-    {
-        if (isset($meta[FailureReasons::META])) {
-            $meta[FailureReasons::STAGING_META] = $meta[FailureReasons::META];
-            unset($meta[FailureReasons::META]);
-        }
-
-        return $meta;
     }
 
     /**
