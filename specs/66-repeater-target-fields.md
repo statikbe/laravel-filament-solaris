@@ -1,6 +1,6 @@
 # 66 — Repeater as a target field (first step towards Builder)
 
-> **Status:** Implemented, not merged. Approved by Sten, 2027-01-01.
+> **Status:** Merged, not released. Approved by Sten, 2027-01-01.
 > Planned for 0.8, after [73](73-strict-schema-and-provider-options.md).
 > **Context:** found while planning Solaris in Manabi: a dictation word list is a relationship
 > `Repeater` of `text` + `answer`, and `AiFormAction` cannot fill it. Builder (content blocks) has

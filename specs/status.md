@@ -69,7 +69,7 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 | | The preview chat through `AiGenerator` | [72](72-continue-conversation.md), released |
 | | Labels for schema fields (F8), a reason in the failure notification (F10) | [71](71-field-labels-and-failure-reasons.md), released |
 | **0.8** | Strict schemas and provider options | [73](73-strict-schema-and-provider-options.md), merged, not released |
-| | Repeater as a target field, nested ones included | [66](66-repeater-target-fields.md), implemented, not merged |
+| | Repeater as a target field, nested ones included | [66](66-repeater-target-fields.md), merged, not released |
 | | Updating existing repeater items in place | none yet |
 | **0.9** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
 | **Later** | Translatable fields: translate from one locale to another with the Lara Zeus locale switcher; JSON columns in `forModel()` | none yet |
