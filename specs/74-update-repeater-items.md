@@ -1,6 +1,6 @@
 # 74 — Updating existing repeater items in place (0.8)
 
-> **Status:** Built, in review. Approved by Sten, 2027-01-01.
+> **Status:** Merged, not released. Approved by Sten, 2027-01-01.
 > **Context:** decision 2 of [66](66-repeater-target-fields.md) §8. Builder needs it too: translating content
 > blocks keeps the structure and changes only the text.
 
