@@ -71,6 +71,7 @@ final readonly class GenerationOptions
 
         return Lab::tryFrom((string) $name) !== null
             || in_array($name, array_column($connections, 'driver'), true)
-            || in_array($connections[$name]['driver'] ?? null, [Lab::OpenAICompatible->value, Lab::OpenResponses->value], true);
+            // By name: not every laravel/ai we support has both as a case of Lab.
+            || in_array($connections[$name]['driver'] ?? null, ['openai-compatible', 'open-responses'], true);
     }
 }

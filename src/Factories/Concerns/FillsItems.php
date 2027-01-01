@@ -34,7 +34,6 @@ trait FillsItems
         return $template->getClone()
             ->statePath(self::TEMPLATE_KEY)
             ->constantState([])
-            ->constantStateFromRawState()
             ->model($repeater->hasRelationship() ? $repeater->getRelatedModel() : null);
     }
 

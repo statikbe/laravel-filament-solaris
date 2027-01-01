@@ -267,8 +267,11 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         $kept = $this->keptItems();
         $gone = $this->replacesItems() ? $this->itemsWithoutBlanks($this->repeater()) : [];
 
+        /** @var view-string $viewName */
+        $viewName = 'filament-solaris::components.preview-items';
+
         return [
-            'display' => view('filament-solaris::components.preview-items', [
+            'display' => view($viewName, [
                 ...$this->previewTable($formValue),
                 'kept' => count($kept),
                 'gone' => array_values(array_map($this->summaryOf(...), $gone)),
