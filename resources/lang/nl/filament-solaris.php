@@ -13,6 +13,7 @@ return [
         'overwrite_warning' => ':fields bevat al een waarde en zal worden overschreven.|:fields bevatten al waarden en zullen worden overschreven.',
         'items_did_not_fit' => ':count item paste niet meer in :field.|:count items pasten niet meer in :field.',
         'items_full' => 'Er is geen plaats voor meer items in :field.',
+        'items_locked' => 'De items van :field kunnen niet vervangen worden: je mag ze niet verwijderen.',
         'transcription_success' => 'Transcriptie toegevoegd aan :fields.',
         'transcription_empty' => 'Geen spraak gedetecteerd in de opname.',
         'transcription_error' => 'Kon de audio niet transcriberen. Probeer het opnieuw.',

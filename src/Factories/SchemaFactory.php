@@ -6,6 +6,7 @@ use Closure;
 use Filament\Schemas\Components\Component;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
+use InvalidArgumentException;
 
 /**
  * A field whose schema the action gives with `->targetSchema()` (spec 66), for
@@ -14,7 +15,7 @@ use Illuminate\JsonSchema\Types\Type;
 final class SchemaFactory extends ComponentFactory
 {
     /**
-     * @param  Closure(JsonSchemaTypeFactory): Type  $responseSchema
+     * @param  Closure(JsonSchemaTypeFactory): mixed  $responseSchema  has to return a {@see Type}
      * @param  (Closure(mixed): mixed)|null  $formValue  the AI's value as the component's state; null when it is that already
      */
     public function __construct(
@@ -27,7 +28,13 @@ final class SchemaFactory extends ComponentFactory
 
     public function responseSchema(JsonSchemaTypeFactory $schema): Type
     {
-        $type = ($this->responseSchema)($schema)->required();
+        $type = ($this->responseSchema)($schema);
+
+        if (! $type instanceof Type) {
+            throw new InvalidArgumentException('targetSchema(): the closure must return a '.Type::class.', got '.get_debug_type($type).'.');
+        }
+
+        $type->required();
 
         return $this->hint === null ? $type : $type->description($this->buildDescription((string) ($type->toArray()['description'] ?? '')));
     }

@@ -80,9 +80,11 @@ AiFormAction::make('words')
   nothing is saved before the user saves the form. A blank item nobody touched, such as the one `defaultItems(1)`
   adds, is dropped.
 - **Each item field** is filled as the same field outside a repeater: a select keeps to its options. Skipped are file
-  fields, disabled fields, fields without a factory and fields that are hidden on a new item. Naming one of those in
+  fields, disabled fields, fields without a factory and fields that are hidden on a new item, also by a section around
+  them. Naming one of those in
   `->targetItemFields()` throws.
 - **`maxItems()`** is respected: what doesn't fit is left out, and the user is told. Without room the AI isn't called.
+- **When the AI finds nothing,** the items stay as they are, also when they would be replaced, and the user is told.
 - **Settings of an item field** go by path: `->targetHint('words.answer', …)`, `->targetScope('words.category_id', …)`,
   `->sanitizeField('words.text', …)`. An item field without a sanitizer of its own takes that of its repeater, then
   the action's.
@@ -96,7 +98,7 @@ AiFormAction::make('words')
 ```
 
 On a repeater with `->relationship()`, this deletes the records of the old items when the form is saved, and whatever
-your database deletes with them. So it needs the preview, which lists the items that go; without it the action throws.
+your database deletes with them. So it needs the preview, which lists the items that go; without it the action throws. A user who may not delete items (`->deletable()`) is told so, and the AI isn't called.
 
 **Repeaters in repeaters** work, to any depth, by path too: `->targetItemFields('words.examples', ['sentence'])`. How
 well depends on the model. OpenAI needs [`->strictSchema()`](configuration.md#strict-schemas--strictschema) for it, and
@@ -125,7 +127,8 @@ anonymous class:
 ->targetFactory('location', fn (Component $component) => new class($component) extends ComponentFactory { /* … */ })
 ```
 
-Both work on an item field of a repeater by path (`words.location`), which is then filled by default. For a component
+Both work on an item field of a repeater by path (`words.location`), which is then filled by default. They don't work on
+the repeater itself, which would lose its items; a subclass of `RepeaterFactory` does. For a component
 you use in many actions, [register the factory](factories.md#custom-factories) instead.
 
 ## Prompts

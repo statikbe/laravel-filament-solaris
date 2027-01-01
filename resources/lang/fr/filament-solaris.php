@@ -13,6 +13,7 @@ return [
         'overwrite_warning' => ':fields contient déjà une valeur et sera écrasé.|:fields contiennent déjà des valeurs et seront écrasés.',
         'items_did_not_fit' => ':count élément n\'a pas pu être ajouté à :field, faute de place.|:count éléments n\'ont pas pu être ajoutés à :field, faute de place.',
         'items_full' => 'Il n\'y a plus de place dans :field.',
+        'items_locked' => 'Les éléments de :field ne peuvent pas être remplacés : vous ne pouvez pas les supprimer.',
         'transcription_success' => 'Transcription ajoutée à :fields.',
         'transcription_empty' => "Aucune parole détectée dans l'enregistrement.",
         'transcription_error' => "Impossible de transcrire l'audio. Veuillez réessayer.",

@@ -3,8 +3,12 @@
 namespace Statikbe\FilamentSolaris\Factories;
 
 use Closure;
+use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
+use Filament\Schemas\Components\Component;
+use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
@@ -119,14 +123,14 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
     {
         $repeater = $this->repeater();
         $items = array_values(is_array($formValue) ? $formValue : []);
-        $before = $repeater->getRawState() ?? [];
         $kept = $this->keptItems();
 
-        $repeater->rawState($kept);
+        // Nothing to add is no reason to empty the list. A list in a new item only loses its blank one.
+        if ($items === [] && $this->replacesItems()) {
+            return;
+        }
 
-        // Asked without the items that go: a full list may have room then.
-        if (! $repeater->isAddable()) {
-            $repeater->rawState($before);
+        if (! $this->allowsAdding($repeater)) {
             $this->itemsThatDidNotFit = count($items);
 
             return;
@@ -152,9 +156,7 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
     /** Whether the AI can add anything: false when it is full, disabled or not addable. */
     public function hasRoom(): bool
     {
-        $repeater = $this->repeater();
-
-        return $this->room() !== 0 && ($repeater->isAddable() || ($repeater->getMaxItems() !== null && ! $repeater->isDisabled()));
+        return $this->allowsAdding($this->repeater()) && $this->room() !== 0;
     }
 
     /**
@@ -165,10 +167,18 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
      */
     public function ensureFillable(): void
     {
-        foreach ($this->itemFactories() as $factory) {
-            if ($factory instanceof self) {
-                $factory->ensureFillable();
+        $fields = $this->fieldsOf($this->itemTemplate($this->repeater()));
+
+        foreach ($this->targets?->pathsIn($this->path) ?? [] as $setting) {
+            $isField = Arr::first(array_keys($fields), fn (string $field): bool => $setting === $field || ($fields[$field] instanceof Repeater && str_starts_with($setting, "{$field}.")));
+
+            if ($isField === null) {
+                throw $this->cannotFill($setting, 'not a field of its items');
             }
+        }
+
+        foreach ($this->itemFactories() as $factory) {
+            $factory instanceof self ? $factory->ensureFillable() : $factory->responseSchema(new JsonSchemaTypeFactory);
         }
     }
 
@@ -184,26 +194,43 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
 
     /**
      * The items with the labels of their fields; without item keys and record ids.
+     * Every field the user sees in an item, also one the AI can't fill.
      *
      * @return list<array<string, mixed>>
      */
     public function toPromptContext(mixed $formValue): array
     {
-        $factories = $this->itemFactories();
+        $items = is_array($formValue) ? $formValue : [];
+        $live = $this->repeater()->getItems();
+        $context = [];
 
-        return array_values(array_map(function (mixed $item) use ($factories): array {
-            $context = [];
+        foreach ($items as $key => $item) {
+            $schema = $live[$key] ?? $this->itemTemplate($this->repeater());
+            $context[] = $this->contextOf($schema, is_array($item) ? $item : []);
+        }
 
-            foreach ($factories as $field => $factory) {
-                $value = data_get($item, $field, is_array($item) ? $item[$field] ?? null : null);
+        return $context;
+    }
 
-                if (filled($value)) {
-                    $context[$this->labelOf($factory, $field)] = $factory->toPromptContext($value);
-                }
+    /**
+     * @param  array<array-key, mixed>  $state
+     * @return array<string, mixed>
+     */
+    private function contextOf(Schema $item, array $state): array
+    {
+        $context = [];
+
+        foreach ($this->fieldsOf($item) as $field => $component) {
+            $value = $state[$field] ?? data_get($state, $field);
+
+            if (blank($value) || $component instanceof Hidden || $component instanceof BaseFileUpload || $this->isHiddenInItem($component)) {
+                continue;
             }
 
-            return $context;
-        }, is_array($formValue) ? $formValue : []));
+            $context[$this->labelOf($component, $field)] = $this->factoryFor($component, $field)?->toPromptContext($value) ?? $value;
+        }
+
+        return $context;
     }
 
     /** What the write will change: the new items, and what happens to the ones that are there. */
@@ -232,7 +259,7 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         $labels = [];
 
         foreach ($factories as $field => $factory) {
-            $labels[$field] = $this->labelOf($factory, $field);
+            $labels[$field] = $this->labelOf($factory->getComponent(), $field);
         }
 
         return [
@@ -409,9 +436,8 @@ class RepeaterFactory extends ComponentFactory implements WritesFieldState
         return $this->path === '' ? $field : "{$this->path}.{$field}";
     }
 
-    private function labelOf(ComponentFactory $factory, string $field): string
+    private function labelOf(Component $component, string $field): string
     {
-        $component = $factory->getComponent();
         $label = $component instanceof Field ? $component->getLabel() : null;
 
         return match (true) {

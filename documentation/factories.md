@@ -27,7 +27,7 @@ Factories are the bridge between Filament components and AI. Each factory implem
 | `Toggle` | `BooleanFactory` | `boolean` | Handles string/int coercion ("true", "yes", 1 → true) |
 | `Checkbox` | `BooleanFactory` | `boolean` | Same as Toggle |
 | `TagsInput` | `TagsFactory` | `array` of `string` | Includes suggestions in schema, handles comma-separated strings |
-| `Repeater` | `RepeaterFactory` | `array` of `object` | Each item field through its own factory, see [Repeaters](ai-form-action.md#repeaters). As a source field: its items with their labels |
+| `Repeater` | `RepeaterFactory` | `array` of `object` | Each item field through its own factory, see [Repeaters](ai-form-action.md#repeaters). As a source field: its items with the labels of the fields the user sees |
 | `FileUpload` | `FileUploadFactory` | — | Supports `toFormValueFromFile()` for image generation output |
 | `SpatieMediaLibraryFileUpload` | `SpatieMediaLibraryFileUploadFactory` | — | Extends `FileUploadFactory` — creates a Livewire temp upload, Spatie handles the Media record on save. Registered automatically when the Filament Spatie plugin and `spatie/laravel-medialibrary` are installed; can also feed attachments |
 

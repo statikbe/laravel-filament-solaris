@@ -13,6 +13,7 @@ return [
         'overwrite_warning' => ':fields already has a value and will be overwritten.|:fields already have values and will be overwritten.',
         'items_did_not_fit' => ':count item did not fit in :field.|:count items did not fit in :field.',
         'items_full' => ':field has no room for more items.',
+        'items_locked' => 'The items of :field can\'t be replaced: you may not delete them.',
         'transcription_success' => 'Transcription added to :fields.',
         'transcription_empty' => 'No speech detected in the recording.',
         'transcription_error' => 'Could not transcribe the audio. Please try again.',

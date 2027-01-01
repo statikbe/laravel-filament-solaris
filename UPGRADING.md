@@ -16,8 +16,8 @@ and fills [repeaters](documentation/ai-form-action.md#repeaters).
    keeps its value. So the AI can't empty one on purpose there; do that in your own code, or leave the metadata off.
 4. **Selects with `->relationship()` give the AI other options than before in two cases**, both as documented now:
    - `->targetScope()` also narrows a select that isn't searchable. It was ignored there.
-   - A searchable select gives every option the user can pick, by the field's own query. On an existing record the
-     AI only saw the one that was selected.
+   - A searchable select gives every option the user can pick (the first 10,000), by the field's own query. On an
+     existing record the AI only saw the one that was selected, and with `->preload()` the first 50.
 5. **A repeater as a source field** gives its items as a list with the labels of their fields. Before it was the raw
    state, with item keys and every attribute of a record. Your own `->sourceScope()` still gets the raw state.
 

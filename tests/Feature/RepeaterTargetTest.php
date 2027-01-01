@@ -1,5 +1,7 @@
 <?php
 
+use Filament\Actions\Testing\TestAction;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\KeyValue;
@@ -16,6 +18,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\ObjectType;
 use Illuminate\JsonSchema\Types\Type;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
@@ -23,6 +26,7 @@ use Laravel\Ai\Events\PromptingAgent;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
+use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
 use Statikbe\FilamentSolaris\Factories\TextFactory;
@@ -174,6 +178,43 @@ it('fills a multi-select relationship of an item, which Filament saves by itself
     expect(array_keys(askedItems()['items']['properties']))->toBe(['text', 'examples']);
 });
 
+it('leaves out the fields of a hidden section', function () {
+    wordForm(fn (): array => [Repeater::make('words')->schema([TextInput::make('text'), Section::make('Admin')->visible(false)->schema([Grid::make()->schema([TextInput::make('secret')])])])], ['words' => []])->callAction('fill');
+
+    expect(array_keys(askedItems()['items']['properties']))->toBe(['text']);
+});
+
+it('narrows preloaded options beyond the first ones, by the key of the relation, and loads them once', function () {
+    foreach (range(1, 60) as $i) {
+        WordCategory::create(['name' => "Category {$i}"]);
+    }
+    $queries = 0;
+    wordForm(fn (): array => [Repeater::make('words')->relationship()->schema([TextInput::make('text'), Select::make('category_id')->relationship('category', 'name')->searchable()->preload()])],
+        ['words' => array_fill(0, 30, ['text' => 'x', 'category_id' => '62'])],
+        fn (AiFormAction $action): AiFormAction => $action->targetField('words')->withPreview()->targetScope('words.category_id', fn ($query) => $query->where('name', 'Category 60')), $this->list->id)
+        ->tap(function () use (&$queries): void {
+            DB::listen(function ($query) use (&$queries): void {
+                $queries += (int) str_contains($query->sql, 'word_categories');
+            });
+        })->callAction('fill');
+
+    expect(askedItems()['items']['properties']['category_id']['enum'])->toBe(['62'])->and($queries)->toBeLessThan(15);
+});
+
+it('narrows the options of a relation with a key of its own', function () {
+    WordList::resolveRelationUsing('kindCategory', fn (WordList $list) => $list->belongsTo(WordCategory::class, 'title', 'name'));
+    wordForm(fn (): array => [Select::make('title')->relationship('kindCategory', 'name')], ['title' => 'Verb'],
+        fn (AiFormAction $action): AiFormAction => $action->targetField('title')->targetScope('title', fn ($query) => $query->where('name', 'Verb')))->callAction('fill');
+
+    expect(askedItems('title')['enum'])->toBe(['Verb']);
+});
+
+it('fails before the AI call on a schema closure that gives no schema', function (string $field) {
+    $page = wordForm(fn (): array => [TextInput::make('title'), Repeater::make('words')->schema([TextInput::make('text')])], [], fn (AiFormAction $action): AiFormAction => $action->targetFields(['title', 'words'])->targetSchema($field, fn () => 'x'));
+
+    expect(fn () => $page->callAction('fill'))->toThrow(InvalidArgumentException::class, 'must return a');
+})->with(['title', 'words.text']);
+
 it('refuses item fields it cannot fill', function (string $field, string $why) {
     $page = wordForm(fn (): array => [Repeater::make('words')->schema([TextInput::make('text'), TextInput::make('off')->disabled(), FileUpload::make('file'), KeyValue::make('map')])],
         ['words' => []], fn (AiFormAction $action): AiFormAction => $action->targetField('words')->targetItemFields('words', [$field]));
@@ -189,6 +230,7 @@ it('refuses a setting for something that is not a target', function (Closure $co
 })->with([
     [fn (AiFormAction $a) => $a->targetItems('word', RepeaterWrite::Append), "targetItems('word') is not for a target field"],
     [fn (AiFormAction $a) => $a->targetItemFields('title', ['x']), "targetItemFields('title') is not for a target field"],
+    [fn (AiFormAction $a) => $a->targetHint('words.txet', 'x'), "can't fill [txet] of repeater [words]: not a field of its items"],
     [fn (AiFormAction $a) => $a->targetSchema('words.text', fn ($s) => $s->string())->targetFactory('words.text', TextFactory::class), '[words.text] has both'],
 ]);
 
@@ -271,7 +313,7 @@ it('does not call the AI for a repeater without room', function (Closure $limit)
 
     AiFormAction::assertNotCalled();
     expect($page->get('data.words'))->toHaveCount(2);
-})->with(['full' => [fn (Repeater $r) => $r->maxItems(2)], 'not addable' => [fn (Repeater $r) => $r->addable(false)], 'disabled' => [fn (Repeater $r) => $r->disabled()]]);
+})->with(['full' => [fn (Repeater $r) => $r->maxItems(2)], 'not addable' => [fn (Repeater $r) => $r->addable(false)], 'not addable, with a maximum' => [fn (Repeater $r) => $r->addable(false)->maxItems(10)], 'disabled' => [fn (Repeater $r) => $r->disabled()]]);
 
 it('leaves out a value it cannot convert and an item without any', function () {
     Exceptions::fake();
@@ -325,11 +367,71 @@ it('replaces items that are no records without one, also in a full list', functi
     expect(array_column($page->get('data.words'), 'text'))->toBe(['huis']);
 });
 
-it('does not replace items the user may not delete', function () {
+it('does not replace items the user may not delete, and says so', function () {
     $page = wordForm(fn (): array => [wordsRepeater()->deletable(false)], ['words' => []], fn (AiFormAction $action): AiFormAction => $action
         ->targetField('words')->targetItems('words', RepeaterWrite::Replace)->withPreview(), $this->list->id);
 
-    expect(fn () => $page->callAction('fill'))->toThrow(RuntimeException::class, "doesn't allow deleting");
+    $page->callAction('fill')->assertNotified("The items of 'Words' can't be replaced: you may not delete them.");
+    AiFormAction::assertNotCalled();
+});
+
+it('never writes to the repeater itself as one value', function (Closure $configure) {
+    $page = wordForm(fn (): array => [wordsRepeater()], ['words' => []], fn (AiFormAction $action): AiFormAction => $configure($action->targetField('words')), $this->list->id);
+
+    expect(fn () => $page->callAction('fill'))->toThrow(InvalidArgumentException::class, '[words] is a repeater');
+})->with([
+    [fn (AiFormAction $a) => $a->targetSchema('words', fn ($s) => $s->array())],
+    [fn (AiFormAction $a) => $a->targetFactory('words', TextFactory::class)],
+]);
+
+it('keeps the items when the AI finds none', function (bool $replace) {
+    $page = wordForm(fn (): array => [Repeater::make('words')->schema([TextInput::make('text')])], ['words' => [['text' => null]]], fn (AiFormAction $action): AiFormAction => $action
+        ->targetField('words')->targetItems('words', $replace ? RepeaterWrite::Replace : RepeaterWrite::Append));
+    $page->set('data.words.'.array_key_first($page->get('data.words')).'.text', 'mine')
+        ->callAction('fill')->assertNotified('No records were found.');
+
+    expect(array_column($page->get('data.words'), 'text'))->toBe(['mine']);
+})->with([true, false]);
+
+it('guards the items of a dictation target too', function () {
+    RepeaterFormComponent::$fields = fn (): array => [wordsRepeater()];
+    RepeaterFormComponent::$configure = fn (AiFormAction $action): AiFormAction => $action;
+    $page = Livewire::test(RepeaterFormComponent::class, ['listId' => $this->list->id])->instance();
+
+    $dictation = DictationFieldAction::make()->livewire($page)->prompt('List them.')->targetField('words')->targetItems('words', RepeaterWrite::Replace);
+
+    expect(fn () => (new ReflectionMethod($dictation, 'processTranscript'))->invoke($dictation, 'huis, boom'))->toThrow(RuntimeException::class, 'Add ->withPreview()');
+});
+
+// ── The right repeater ───────────────────────────────────────────
+
+it('fills the repeater of the item the action is in', function () {
+    $page = wordForm(fn (): array => [Repeater::make('words')->schema([
+        TextInput::make('text')->suffixAction(AiFormAction::make('inItem')->prompt('Examples.')->targetField('examples')),
+        Repeater::make('examples')->defaultItems(0)->schema([TextInput::make('sentence')]),
+    ])], ['examples' => [['sentence' => 'Een zin.']]]);
+    $page->set('data.words', ['a' => ['text' => 'a', 'examples' => []], 'b' => ['text' => 'b', 'examples' => []]])
+        ->callAction(TestAction::make('inItem')->schemaComponent('words.b.text'));
+
+    expect($page->get('data.words.a.examples'))->toBe([])
+        ->and(array_column($page->get('data.words.b.examples'), 'sentence'))->toBe(['Een zin.']);
+});
+
+it('fills the repeater of the form, not one of the same name in an item', function () {
+    $page = wordForm(fn (): array => [
+        Repeater::make('words')->schema([TextInput::make('text'), Repeater::make('examples')->defaultItems(0)->schema([TextInput::make('sentence')])]),
+        Repeater::make('examples')->defaultItems(0)->schema([TextInput::make('sentence')]),
+    ], ['examples' => [['sentence' => 'x']]], fn (AiFormAction $action): AiFormAction => $action->targetField('examples'))->callAction('fill');
+
+    expect($page->get('data.examples'))->toHaveCount(1)
+        ->and(array_values($page->get('data.words'))[0]['examples'])->toBe([]);
+});
+
+it('gives every item a key of its own, also when the app makes them from the count', function () {
+    $page = wordForm(fn (): array => [Repeater::make('words')->defaultItems(0)->schema([TextInput::make('text')])
+        ->generateUuidUsing(fn (Repeater $component): string => 'item-'.count($component->getRawState() ?? []))], ['words' => [['text' => 'a'], ['text' => 'b'], ['text' => 'c']]])->callAction('fill');
+
+    expect(array_map(fn (array $item): string => $item['text'], $page->get('data.words')))->toBe(['item-0' => 'a', 'item-1' => 'b', 'item-2' => 'c']);
 });
 
 // ── Preview ──────────────────────────────────────────────────────
@@ -452,4 +554,14 @@ it('gives the items of a source repeater with their labels, without keys and ids
         ->sourceFields(['words'])->targetField('title'), $this->list->id)->callAction('fill');
 
     AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData['words'])->toBe([['Text' => 'old1', 'Answer' => 'old1'], ['Text' => 'old2', 'Answer' => 'old2']]));
+});
+
+it('gives every field the user sees of a source repeater, also those the AI cannot fill', function () {
+    Word::query()->whereKey(1)->update(['kind' => '2027-01-01']);
+    wordForm(fn (): array => [TextInput::make('title'), Repeater::make('words')->relationship()->disabled()->schema([
+        TextInput::make('text'), DatePicker::make('kind')->label('Since'), Hidden::make('sort'),
+        TextInput::make('answer')->visible(fn (Get $get): bool => $get('text') === 'old2'),
+    ])], ['title' => 'T'], fn (AiFormAction $action): AiFormAction => $action->sourceFields(['words'])->targetField('title'), $this->list->id)->callAction('fill');
+
+    AiFormAction::assertCalledWith(fn (array $sourceData) => expect($sourceData['words'])->toBe([['Text' => 'old1', 'Since' => '2027-01-01'], ['Text' => 'old2', 'Answer' => 'old2']]));
 });

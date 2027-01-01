@@ -14,6 +14,9 @@ use Illuminate\Support\Str;
  */
 trait FillsItems
 {
+    /** @var array{0: mixed}|null the state of a new item, without the keys of items in it */
+    private ?array $blankItem = null;
+
     /** A key no item has: the place of the template among the items. */
     private const TEMPLATE_KEY = 'solaris-template';
 
@@ -65,12 +68,34 @@ trait FillsItems
         return $fields;
     }
 
+    /** Hidden itself or in a hidden section: Filament's isHidden() doesn't look around the field. */
+    protected function isHiddenInItem(Field $field): bool
+    {
+        for ($component = $field; $component !== null; $component = $component->getContainer()->getParentComponent()) {
+            if ($component instanceof Repeater && $component !== $field) {
+                return false;
+            }
+
+            if ($component->isHidden()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether items can be added at all, however many there are. */
+    protected function allowsAdding(Repeater $repeater): bool
+    {
+        return $repeater->getClone()->maxItems(null)->isAddable();
+    }
+
     /** Why the AI can't fill this item field, or null when it can. */
     protected function whyNotFilled(Field $field): ?string
     {
         return match (true) {
             $field instanceof BaseFileUpload => 'a file field',
-            $field->isHidden() => 'hidden on a new item',
+            $this->isHiddenInItem($field) => 'hidden on a new item',
             $field->isDisabled() => 'disabled',
             // A relationship field isn't dehydrated either: it saves itself.
             ! $field->isDehydrated() && ! (method_exists($field, 'getRelationshipName') && filled($field->getRelationshipName())) => 'not saved (dehydrated(false))',
@@ -93,7 +118,13 @@ trait FillsItems
         for ($i = 0; $i < $count; $i++) {
             $key = $repeater->generateUuid();
 
-            if ($key === null) {
+            if ($key !== null && array_key_exists($key, $state)) {
+                // Of the app's own making, from the items there are: show it the new ones.
+                $repeater->rawState($state);
+                $key = $repeater->generateUuid();
+            }
+
+            if ($key === null || array_key_exists($key, $state)) {
                 $state[] = [];
                 $key = array_key_last($state);
             } else {
@@ -129,9 +160,14 @@ trait FillsItems
             return $state;
         }
 
-        [$key] = $this->addItems($repeater, $state, 1);
-        $blank = $this->withoutItemKeys($repeater->getRawState()[$key]);
-        $repeater->rawState($state);
+        // Once per factory: filling an item runs the app's default() closures and hooks.
+        if ($this->blankItem === null) {
+            [$key] = $this->addItems($repeater, $state, 1);
+            $this->blankItem = [$this->withoutItemKeys($repeater->getRawState()[$key])];
+            $repeater->rawState($state);
+        }
+
+        [$blank] = $this->blankItem;
 
         return array_diff_key($state, array_filter($candidates, fn (mixed $item): bool => $this->withoutItemKeys($item) === $blank));
     }

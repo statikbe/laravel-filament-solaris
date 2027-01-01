@@ -71,7 +71,7 @@ factory, so a `Select` in an item stays limited to its options, as at the top le
 ```
 
 - On any target field, by path: `location`, `words.location`, `words.examples.rating`, and a block's field later.
-  It wins over the component's own factory.
+  It wins over the component's own factory. Not on a repeater itself: as one value it would replace the items.
 - A field with one counts as supported, so it is filled by default.
 - The preview shows the value as text, lists and objects as readable JSON. For more, write a factory.
 - Per field, not for a whole item or block: then the labels, options, sanitizers and conversion of the other
@@ -119,6 +119,9 @@ So writing is explicit, through `Enums\RepeaterWrite`:
 - New items: first all keys (`generateUuid()`) in one state update, then per item `fill()` on its child schema,
   so field defaults apply, then the AI's values as raw state. Not through `fillPartially()`: that runs
   `formatStateUsing()` on values that are form state already.
+- An answer without items changes nothing, also with `Replace`, and the user is told.
+- The checks hold for every action that fills target fields, so for `DictationFieldAction` too.
+- The repeater is the one seen from the action: in an item, that of the same item.
 - `isAddable()` and `isDeletable()` are respected. Without room the user is told so and the AI isn't called.
 - Merging happens at **write time**, against the form as it is then. Merging when the preview is
   stored would lose edits, and append twice after a refinement.
@@ -156,7 +159,7 @@ the interface split proposed in `missing-features.md` #10, so custom factories k
 - `fieldMetadata()` and `annotateFields()` cover the repeater as a whole. The annotation decorator
   already handles item templates, so per-item metadata can follow later.
 - `toPromptContext()` gives the items as a compact list with labels, without item keys or record ids.
-  This also makes a repeater usable as a source field.
+  This also makes a repeater usable as a source field: every field the user sees, also those the AI can't fill.
 
 ### 6. Tests
 

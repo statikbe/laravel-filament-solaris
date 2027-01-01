@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Concerns;
 
 use Filament\Schemas\Components\Component;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
+use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 
 /**
@@ -50,6 +51,29 @@ trait HasFormPipeline
         }
 
         return str($fieldName)->headline()->toString();
+    }
+
+    /**
+     * The form component of a field, seen from where the action is: for one
+     * inside a repeater item, the field of that item. Else any by that name.
+     */
+    protected function findFormComponent(string $field): ?Component
+    {
+        $components = collect($this->getLivewire()->getCachedSchemas())
+            ->filter()
+            ->flatMap(fn ($schema) => $schema->getFlatComponents())
+            ->all();
+
+        $resolver = app(ComponentFactoryResolver::class);
+
+        try {
+            $statePath = $this->resolveFormSchemaComponent()?->resolveRelativeStatePath($field);
+        } catch (\Throwable) {
+            $statePath = null;
+        }
+
+        return ($statePath === null ? null : $resolver->findComponentAt($components, $statePath))
+            ?? $resolver->findComponent($components, $field);
     }
 
     /**

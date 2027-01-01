@@ -11,7 +11,6 @@ use InvalidArgumentException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
-use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
 use Statikbe\FilamentSolaris\Support\TargetFactories;
 
 trait HasTargetFields
@@ -190,21 +189,35 @@ trait HasTargetFields
     }
 
     /**
+     * {@see HasFormPipeline::findFormComponent()}
+     */
+    abstract protected function findFormComponent(string $field): ?Component;
+
+    /**
      * Resolve target factories for all registered target fields.
      *
      * @return array<string, ComponentFactory>
      */
     public function resolveTargetFactories(): array
     {
-        $livewire = $this->getLivewire();
+        $targets = $this->targetFactories();
 
-        $components = collect($livewire->getCachedSchemas())
-            ->filter()
-            ->flatMap(fn ($schema) => $schema->getFlatComponents())
-            ->all();
+        $factories = [];
 
-        $resolver = app(ComponentFactoryResolver::class);
-        $targets = new TargetFactories(
+        foreach ($this->getTargetFields() as $field) {
+            $component = $this->findFormComponent($field)
+                ?? throw new RuntimeException("Component '{$field}' not found in form.");
+
+            $factories[$field] = $targets->make($component, $field)
+                ?? throw new RuntimeException('No AI factory registered for '.$component::class.'. Register one via FilamentSolaris::registerFactory(), or use targetSchema() or targetFactory().');
+        }
+
+        return $factories;
+    }
+
+    private function targetFactories(): TargetFactories
+    {
+        return new TargetFactories(
             $this->targetScopes,
             $this->targetHints,
             $this->targetFuzzyEnabled,
@@ -214,18 +227,6 @@ trait HasTargetFields
             $this->targetItemFields,
             $this->targetItemWrites,
         );
-
-        $factories = [];
-
-        foreach ($this->getTargetFields() as $field) {
-            $component = $resolver->findComponent($components, $field)
-                ?? throw new RuntimeException("Component '{$field}' not found in form.");
-
-            // resolve() says which factory is missing.
-            $factories[$field] = $targets->make($component, $field) ?? $resolver->resolve($components, $field);
-        }
-
-        return $factories;
     }
 
     /**

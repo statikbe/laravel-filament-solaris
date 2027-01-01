@@ -73,6 +73,28 @@ class SolarisNotification
         }
     }
 
+    /** The AI found no items to add to a repeater (spec 66): an answer, not an error. */
+    public static function sendNothingFound(): void
+    {
+        Notification::make()
+            ->title(filament_solaris_trans('notifications.nothing_found'))
+            ->info()
+            ->send();
+    }
+
+    /**
+     * Why the AI isn't asked for the items of a repeater.
+     *
+     * @param  'items_full'|'items_locked'  $problem
+     */
+    public static function sendItemsProblem(string $problem, string $fieldLabel): void
+    {
+        Notification::make()
+            ->title(filament_solaris_trans("notifications.{$problem}", ['field' => "'{$fieldLabel}'"]))
+            ->warning()
+            ->send();
+    }
+
     /** Items the AI gave that a repeater had no room for (spec 66). */
     public static function sendItemsDidNotFit(string $fieldLabel, int $count): void
     {

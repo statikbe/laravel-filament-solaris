@@ -3,7 +3,9 @@
 namespace Statikbe\FilamentSolaris\Support;
 
 use Closure;
+use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Components\Component;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Statikbe\FilamentSolaris\Concerns\HasTargetFields;
 use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
@@ -50,6 +52,11 @@ final readonly class TargetFactories
             return null;
         }
 
+        // As one value it would replace the items, and with them their records on save.
+        if ($component instanceof Repeater && $this->isCustom($path) && ! $factory instanceof RepeaterFactory) {
+            throw new InvalidArgumentException("[{$path}] is a repeater: use targetSchema() or targetFactory() on a field of its items, such as '{$path}.name'. Only a subclass of ".RepeaterFactory::class.' can fill the repeater itself.');
+        }
+
         if (isset($this->hints[$path])) {
             $factory->hint($this->hints[$path]);
         }
@@ -69,6 +76,20 @@ final readonly class TargetFactories
     public function isCustom(string $path): bool
     {
         return isset($this->schemas[$path]) || isset($this->factories[$path]);
+    }
+
+    /** @return array<int, string> the settings made for something in the items of this path, relative to the item */
+    public function pathsIn(string $path): array
+    {
+        $paths = array_keys([
+            ...$this->scopes, ...$this->hints, ...$this->fuzzyEnabled, ...$this->fuzzyThresholds,
+            ...$this->schemas, ...$this->factories, ...$this->itemFields, ...$this->itemWrites,
+        ]);
+
+        return array_values(array_map(
+            fn (string $inner): string => Str::after($inner, "{$path}."),
+            array_filter($paths, fn (string $inner): bool => str_starts_with($inner, "{$path}.")),
+        ));
     }
 
     /** @return array<int, string>|null the item fields to fill, relative to the item; null for every one that can be */

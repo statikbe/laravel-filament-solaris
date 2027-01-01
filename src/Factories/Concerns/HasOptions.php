@@ -3,6 +3,8 @@
 namespace Statikbe\FilamentSolaris\Factories\Concerns;
 
 use Filament\Forms\Components\Select;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Statikbe\FilamentSolaris\Concerns\HasTargetFields;
 use Statikbe\FilamentSolaris\Events\SolarisOptionMatched;
@@ -11,6 +13,12 @@ use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 
 trait HasOptions
 {
+    /** Against a select on a huge table; narrow such a one with a targetScope(). */
+    private const MAX_LOADED_OPTIONS = 10000;
+
+    /** @var array<string|int, string>|null loaded once: every item of a repeater asks for them */
+    private ?array $resolvedOptions = null;
+
     /**
      * Per-factory fuzzy override (null = fall back to config).
      */
@@ -60,21 +68,26 @@ trait HasOptions
      */
     protected function resolveOptions(): array
     {
+        return $this->resolvedOptions ??= $this->loadOptions();
+    }
+
+    /** @return array<string|int, string> */
+    private function loadOptions(): array
+    {
         $component = $this->component;
 
         if (! method_exists($component, 'getOptions')) {
             return [];
         }
 
-        /** @var array<string|int, string> $options */
-        $options = $component->getOptions();
-
-        if (empty($options) && $component instanceof Select && $component->hasRelationship()) {
-            // A searchable select loads none until the user types. A copy that preloads them
-            // does, through the field's own query: the AI may see what the user may pick.
-            $options = $component->getClone()->preload()->optionsLimit(PHP_INT_MAX)->getOptions();
+        // A searchable select loads no options until the user types, or the first ones. A copy
+        // that preloads them all does so through the field's own query: what the user may pick.
+        if ($component instanceof Select && $component->hasRelationship() && $component->isSearchable()) {
+            $component = $component->getClone()->preload()->optionsLimit(self::MAX_LOADED_OPTIONS);
         }
 
+        /** @var array<string|int, string> $options */
+        $options = $component->getOptions();
         $relationship = method_exists($component, 'getRelationship') ? $component->getRelationship() : null;
 
         if (! empty($options)) {
@@ -102,7 +115,7 @@ trait HasOptions
     }
 
     /**
-     * The keys of the related records the scope lets through.
+     * The option keys of the related records the scope lets through.
      *
      * @return array<int, string|int>
      */
@@ -110,7 +123,14 @@ trait HasOptions
     {
         $related = $relationship->getRelated();
 
-        return ($this->scope)($related->newQuery())->pluck($related->getQualifiedKeyName())->all();
+        // A relation can have a key of its own, which the options are keyed by then.
+        $key = match (true) {
+            $relationship instanceof BelongsTo => $relationship->getOwnerKeyName(),
+            $relationship instanceof BelongsToMany => $relationship->getRelatedKeyName(),
+            default => $related->getKeyName(),
+        };
+
+        return ($this->scope)($related->newQuery())->pluck($related->qualifyColumn($key))->all();
     }
 
     /**

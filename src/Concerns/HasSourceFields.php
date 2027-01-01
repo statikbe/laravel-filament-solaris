@@ -98,7 +98,7 @@ trait HasSourceFields
 
             if (isset($this->sourceScopes[$field])) {
                 $value = ($this->sourceScopes[$field])($value);
-            } elseif (is_a($factoryClass, RepeaterFactory::class, true) && ($component = $resolver->findComponent($components, $field)) !== null) {
+            } elseif (is_a($factoryClass, RepeaterFactory::class, true) && ($component = $this->findFormComponent($field)) !== null) {
                 // Its state is keyed by item and holds every attribute of a record.
                 $value = $factoryClass::make($component)->toPromptContext($value);
             }

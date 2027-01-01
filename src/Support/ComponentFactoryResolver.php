@@ -92,6 +92,27 @@ class ComponentFactoryResolver
     }
 
     /**
+     * The component whose state is at this absolute path. Two can have the same
+     * name, as the fields of a repeater's items do; not the same path.
+     *
+     * @param  array<Component>  $components
+     */
+    public function findComponentAt(array $components, string $statePath): ?Component
+    {
+        foreach ($components as $component) {
+            try {
+                if ($component->getStatePath() === $statePath) {
+                    return $component;
+                }
+            } catch (\Error|\Exception) {
+                // See findComponent().
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Find a component by state path or name.
      *
      * @param  array<Component>  $components

@@ -7,16 +7,18 @@ use Filament\Forms\Components\Repeater;
 use Filament\Schemas\Components\Component;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Providers\Tools\ProviderTool;
 use LogicException;
+use RuntimeException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
 use Statikbe\FilamentSolaris\Contracts\WritesFieldState;
-use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
 use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
@@ -28,7 +30,6 @@ use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Prompts\ViewPromptBuilder;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
-use Statikbe\FilamentSolaris\Support\ComponentFactoryResolver;
 use Statikbe\FilamentSolaris\Support\FactorySchema;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
@@ -54,6 +55,11 @@ trait HasPromptPipeline
     }
     use HasGenerationOptions;
     use HasTargetFields;
+
+    /** @var array<string, ComponentFactory>|null the checked targets, for the prompt that follows */
+    private ?array $preparedFactories = null;
+
+    private bool $answeredWithoutItems = false;
 
     protected ?PromptBuilder $promptBuilder = null;
 
@@ -362,7 +368,8 @@ trait HasPromptPipeline
      */
     protected function buildPrompt(array $sourceData, array $userInput): array
     {
-        $factories = $this->resolveTargetFactories();
+        $factories = $this->preparedFactories ?? $this->resolveTargetFactories();
+        $this->preparedFactories = null;
         $record = $this->resolveRecord();
         $locale = $this->getLocale();
         $instruction = $this->promptInstruction ?? '';
@@ -413,6 +420,10 @@ trait HasPromptPipeline
      */
     protected function runPipeline(array $sourceData, array $userInput): void
     {
+        if (! $this->prepareTargets()) {
+            return;
+        }
+
         [$prompt, $factories] = $this->buildPrompt($sourceData, $userInput);
 
         // Set here, not inside buildPipelineGenerator(), so an override of that
@@ -565,6 +576,15 @@ trait HasPromptPipeline
 
             try {
                 $formValue = $factory->toFormValue($aiValue);
+
+                // Nothing to add is no reason to empty the list.
+                if ($factory instanceof RepeaterFactory && $formValue === []) {
+                    $failedLabels[] = $this->resolveFieldLabel($fieldName);
+                    $this->answeredWithoutItems = true;
+
+                    continue;
+                }
+
                 $values[$fieldName] = $this->sanitizeFormValue($factory, $fieldName, $formValue);
                 $filledLabels[] = $this->resolveFieldLabel($fieldName);
             } catch (\Throwable $e) {
@@ -633,7 +653,7 @@ trait HasPromptPipeline
         $schemaComponent = $this->resolveFormSchemaComponent();
 
         if ($schemaComponent === null) {
-            throw new \RuntimeException('Could not resolve a form schema component. Ensure the action is attached to a form field or the Livewire component has a "form" schema.');
+            throw new RuntimeException('Could not resolve a form schema component. Ensure the action is attached to a form field or the Livewire component has a "form" schema.');
         }
 
         // Also finds a field nested in a Section or Grid next to the action's component.
@@ -658,7 +678,11 @@ trait HasPromptPipeline
             $this->callAfterFieldsWritten($values, $metadata);
         }
 
-        $this->sendResultNotifications($filledLabels, $failedLabels);
+        if ($values === [] && $this->answeredWithoutItems && count($failedLabels) === 1) {
+            SolarisNotification::sendNothingFound();
+        } else {
+            $this->sendResultNotifications($filledLabels, $failedLabels);
+        }
 
         foreach ($factories as $fieldName => $factory) {
             if ($factory instanceof RepeaterFactory && $factory->itemsThatDidNotFit() > 0) {
@@ -984,8 +1008,7 @@ trait HasPromptPipeline
         $labels = [];
 
         foreach ($this->getTargetFields() as $field) {
-            // Items that stay are not overwritten; what a write removes is in its preview.
-            if (($this->targetItemWrites[$field] ?? RepeaterWrite::Append) === RepeaterWrite::Append && $this->isRepeater($field)) {
+            if ($this->keepsItems($field)) {
                 continue;
             }
 
@@ -997,13 +1020,73 @@ trait HasPromptPipeline
         return $labels;
     }
 
-    private function isRepeater(string $field): bool
+    /** Whether the field is a repeater whose items stay, so there is no overwrite to confirm. */
+    private function keepsItems(string $field): bool
     {
-        $components = collect($this->getLivewire()->getCachedSchemas())
-            ->filter()
-            ->flatMap(fn ($schema) => $schema->getFlatComponents())
-            ->all();
+        $component = $this->findFormComponent($field);
 
-        return app(ComponentFactoryResolver::class)->findComponent($components, $field) instanceof Repeater;
+        if (! $component instanceof Repeater) {
+            return false;
+        }
+
+        $factory = $this->targetFactories()->make($component, $field);
+
+        return $factory instanceof RepeaterFactory && ! $factory->replacesItems();
+    }
+
+    /**
+     * Check the targets before the AI is asked, for every action of this
+     * pipeline. Returns false when the user was told why nothing can be filled.
+     *
+     * @throws RuntimeException|InvalidArgumentException for a setting that can't work
+     */
+    protected function prepareTargets(): bool
+    {
+        $this->validateTargetPaths();
+
+        $factories = $this->resolveTargetFactories();
+
+        foreach ($factories as $field => $factory) {
+            if ($factory instanceof SchemaFactory) {
+                // In the AI call, a schema that fails would count as a failed call.
+                $factory->responseSchema(new JsonSchemaTypeFactory);
+            }
+
+            if ($factory instanceof RepeaterFactory && ! $this->prepareItems($field, $factory)) {
+                return false;
+            }
+        }
+
+        $this->preparedFactories = $factories;
+
+        return true;
+    }
+
+    private function prepareItems(string $field, RepeaterFactory $factory): bool
+    {
+        if (! $factory->hasRoom()) {
+            SolarisNotification::sendItemsProblem('items_full', $this->resolveFieldLabel($field));
+
+            return false;
+        }
+
+        $factory->ensureFillable();
+
+        if (! $factory->replacesItems()) {
+            return true;
+        }
+
+        // The user has to see what goes: the records are deleted on save.
+        if ($factory->getComponent()->hasRelationship() && ! $this->shouldPreview()) {
+            throw new RuntimeException("Replacing the items of [{$field}] deletes their records when the form is saved. Add ->withPreview(), so the user sees which.");
+        }
+
+        if (! $factory->getComponent()->isDeletable()) {
+            SolarisNotification::sendItemsProblem('items_locked', $this->resolveFieldLabel($field));
+
+            return false;
+        }
+
+        return true;
     }
 }
