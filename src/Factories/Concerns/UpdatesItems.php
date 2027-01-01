@@ -7,6 +7,7 @@ use Filament\Forms\Components\Field;
 use Filament\Schemas\Schema;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
+use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
 use Statikbe\FilamentSolaris\Support\StrictSchema;
 use Statikbe\FilamentSolaris\Support\WriteResult;
@@ -62,11 +63,25 @@ trait UpdatesItems
             $this->targets?->isStrict()
                 ? 'Give every field of such an item: repeat the value of a field you don\'t change, null empties a field.'
                 : 'Give only the fields you change: a field you leave out keeps its value, null empties it.',
-            $this->write()->adds()
-                ? "An item without a `{$number}` is a new one."
-                : 'You can\'t add items.',
-            'The same goes for a list in an item. `'.self::READ_ONLY.'` is there for context, you can\'t change it.',
+            '`'.self::READ_ONLY.'` is there for context, you can\'t change it.',
+            ...$this->rulesForAdding(),
         ]);
+    }
+
+    /** @return list<string> a rule for this list, and for each list in its items */
+    private function rulesForAdding(): array
+    {
+        $rules = [match ($this->write()) {
+            RepeaterWrite::Update => "You can't add items to `{$this->name()}`.",
+            RepeaterWrite::UpdateAndAppend => "You can add items to `{$this->name()}`: those have no `".self::NUMBER.'`.',
+            default => "You can only add items to `{$this->name()}`: give the new ones, without the ones that are there.",
+        }];
+
+        foreach ($this->itemFactories() as $factory) {
+            $rules = [...$rules, ...($this->nested($factory)?->rulesForAdding() ?? [])];
+        }
+
+        return $rules;
     }
 
     private function changesSchema(JsonSchemaTypeFactory $schema): Type

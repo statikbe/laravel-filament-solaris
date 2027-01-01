@@ -103,12 +103,37 @@ final class StrictSchema
         return self::get($type, 'nullable') === true ? self::allowNull($type) : $type;
     }
 
-    /** With a list of values, null has to be one of them as well. */
+    /**
+     * Anthropic refuses a list of values for something that can be null, so null
+     * stands beside it. Laravel 12 can't say that: there the description has the
+     * values, and the AI isn't held to them.
+     */
     private static function allowNull(Type $type): Type
     {
         $values = self::get($type, 'enum');
 
-        return $values === null || in_array(null, $values, true) ? $type : $type->enum([...$values, null]);
+        if ($values === null) {
+            return $type;
+        }
+
+        $values = array_values(array_filter($values, fn (mixed $value): bool => $value !== null));
+        $description = self::get($type, 'description');
+
+        if (! class_exists(AnyOfType::class)) {
+            self::set($type, 'enum', null);
+
+            return $type->description(trim("{$description} One of: ".implode(', ', $values).'.'));
+        }
+
+        $only = (clone $type)->enum($values);
+        self::set($only, 'nullable', null);
+        self::set($only, 'description', null);
+
+        $either = (new AnyOfType([$only]))->nullable();
+        self::set($either, 'required', self::get($type, 'required'));
+        self::set($either, 'description', $description);
+
+        return $either;
     }
 
     /** Not inside an anyOf: the answer doesn't say which of its schemas it follows. */

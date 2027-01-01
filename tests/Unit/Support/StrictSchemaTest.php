@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\JsonSchema\Types\AnyOfType;
 use Illuminate\JsonSchema\Types\ObjectType;
 use Illuminate\JsonSchema\Types\Type;
 use Statikbe\FilamentSolaris\Support\StrictSchema;
@@ -20,6 +21,14 @@ function looseSchema(): array
     ];
 }
 
+/** As Anthropic takes it too: it refuses an enum with the type `['string', 'null']`. Laravel 12 has no anyOf. */
+function valuesOrNull(array $values): array
+{
+    return class_exists(AnyOfType::class)
+        ? ['anyOf' => [['enum' => $values, 'type' => 'string'], ['type' => 'null']]]
+        : ['description' => 'One of: '.implode(', ', $values).'.', 'type' => ['string', 'null']];
+}
+
 it('makes every property required, at every level, and optional ones nullable', function () {
     $loose = looseSchema();
     $before = (new ObjectType($loose))->toArray();
@@ -28,7 +37,7 @@ it('makes every property required, at every level, and optional ones nullable', 
     expect($strict['required'])->toBe(['name', 'note', 'kind', 'due', 'size', 'rows'])
         ->and($strict['properties']['name'])->toBe(['type' => 'string'])
         ->and($strict['properties']['note'])->toBe(['description' => 'Free text', 'type' => ['string', 'null']])
-        ->and($strict['properties']['kind']['enum'])->toBe(['a', 'b', null])
+        ->and($strict['properties']['kind'])->toBe(valuesOrNull(['a', 'b']))
         ->and($strict['properties']['size']['type'])->toBe(['object', 'null'])
         ->and($strict['properties']['size']['required'])->toBe(['w', 'h'])
         ->and($strict['properties']['rows']['items']['required'])->toBe(['x', 'y'])
@@ -70,8 +79,8 @@ it('lets every nullable list of values be null, also nested', function () {
         'c' => $s->string()->enum(['x'])->required(),
     ])))->toArray()['properties'];
 
-    expect($strict['a']['enum'])->toBe(['x', null])
-        ->and($strict['b']['items']['enum'])->toBe(['x', null])
+    expect($strict['a'])->toBe(valuesOrNull(['x']))
+        ->and($strict['b']['items'])->toBe(valuesOrNull(['x']))
         ->and($strict['c']['enum'])->toBe(['x']);
 });
 

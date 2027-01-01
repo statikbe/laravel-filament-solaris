@@ -107,7 +107,9 @@ it('gives the AI the items by number, without their ids, and asks for the change
         ->and(test()->asked['items']['required'])->toBe(['_number'])
         ->and(test()->asked['items']['properties']['text']['type'])->toBe('string')
         ->and(test()->asked['items']['properties']['answer']['type'])->toBe(['string', 'null'])
-        ->and(test()->asked['items']['properties']['kind']['enum'])->toBe(['n', 'v', null]);
+        // Not an enum with a null in it: Anthropic refuses that.
+        ->and(test()->asked['items']['properties']['kind'])->not->toHaveKey('enum')
+        ->and(json_encode(test()->asked['items']['properties']['kind']))->toContain('null')->toContain('Noun');
 });
 
 it('shows the fields the AI may not change as context, but not what the user does not see', function () {
@@ -260,7 +262,8 @@ it('changes the items of a list in an item by their own numbers', function (bool
         ['_number' => 3, 'examples' => [['_number' => 1, 'sentence' => 'Unknown.']]],
     ], wordWithExamples(), write: $adds ? RepeaterWrite::UpdateAndAppend : RepeaterWrite::Update)->callAction('fill')->call('save')->assertHasNoErrors();
 
-    expect(shownItems()[0]['examples'])->toBe([['_number' => 1, 'sentence' => 'Een hius.'], ['_number' => 2, 'sentence' => 'Het huis.']])
+    expect(test()->prompted)->toContain($adds ? 'You can add items to `words.examples`' : "You can't add items to `words.examples`")
+        ->and(shownItems()[0]['examples'])->toBe([['_number' => 1, 'sentence' => 'Een hius.'], ['_number' => 2, 'sentence' => 'Het huis.']])
         ->and(WordExample::query()->orderBy('id')->get()->map(fn ($e) => [$e->id, (int) $e->word_id, $e->sentence])->all())->toBe([
             [1, 1, 'Een huis.'], [2, 1, 'Het huis.'], [3, 2, 'Een boom.'], ...($adds ? [[4, 1, 'Nieuw.']] : []),
         ])
