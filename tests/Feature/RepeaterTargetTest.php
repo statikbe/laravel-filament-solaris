@@ -32,6 +32,7 @@ use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
 use Statikbe\FilamentSolaris\Factories\TextFactory;
+use Statikbe\FilamentSolaris\Support\UserInput;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RepeaterFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Word;
@@ -446,19 +447,19 @@ it('shows the new items in the preview, every value as text', function () {
         fn (AiFormAction $action): AiFormAction => $action->targetField('words')->withPreview())->callAction('fill');
 
     expect($page->get('solarisPreviewData.displays.words.display'))
-        ->toContain('<th>Word</th>')->toContain('&lt;img src=x onerror=alert(1)&gt;')->toContain('Noun')->toContain('note')
+        ->toMatch('~<th[^>]*>Word</th>~')->toContain('&lt;img src=x onerror=alert(1)&gt;')->toContain('Noun')->toContain('note')
         ->toContain('&lt;script&gt;x&lt;/script&gt;')
         ->not->toContain('<img')->not->toContain('<script')->not->toContain('<strong>note');
 });
 
 it('adds once after a comment, to the form as it is on accept', function () {
     AiFormActionFake::reset();
-    $page = wordForm(fn (): array => [wordsRepeater()], ['words' => [['text' => 'first']]], fn (AiFormAction $action): AiFormAction => $action
+    $page = wordForm(fn (): array => [wordsRepeater()], ['words' => [['text' => 'earliest']]], fn (AiFormAction $action): AiFormAction => $action
         ->targetField('words')->conversational(), $this->list->id);
     AiFormActionFake::getInstance()->fakeRefinement(['words' => [['text' => 'second'], ['text' => 'third']]]);
 
     $page->callAction('fill')->call('solarisRefinePreview', 'Other words');
-    expect($page->get('solarisPreviewData.displays.words.display'))->toContain('2 existing items stay.')->toContain('second')->not->toContain('first');
+    expect($page->get('solarisPreviewData.displays.words.display'))->toContain('2 existing items stay.')->toContain('second')->not->toContain('earliest');
 
     $page->set('data.words.record-1.text', 'edited meanwhile')->call('solarisAcceptPreview');
 
@@ -586,3 +587,13 @@ it('keeps what the user does not see of a source repeater away from the AI', fun
     'a block' => [['y' => ['type' => 'quote', 'data' => ['quote' => 'q', 'blockToken' => 'SECRET']]]],
     'a block type that is gone' => [['y' => ['type' => 'gone', 'data' => ['blockToken' => 'SECRET']]]],
 ]);
+
+it('does not show the questions again below the preview', function () {
+    $page = wordForm(fn (): array => [wordsRepeater()], ['words' => [['text' => 'huis']]], fn (AiFormAction $action): AiFormAction => $action->targetField('words')->withPreview()
+        ->userInput(UserInput::make()->fields([TextInput::make('topic')->label('About what?')])), $this->list->id)
+        ->mountAction('fill')->assertMountedActionModalSee('About what?')
+        ->set('mountedActions.0.data.topic', 'x')->callMountedAction();
+
+    $page->assertMountedActionModalSee('huis')->assertMountedActionModalDontSee('About what?');
+    expect($page->get('mountedActions.0.data.topic'))->toBe('x');
+});

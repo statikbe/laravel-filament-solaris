@@ -58,7 +58,7 @@ class ImageGenerationAction extends SolarisAction
                 return [];
             }
 
-            return $action->getUserInputFormSchema();
+            return $this->hiddenOncePreviewed($action->getUserInputFormSchema());
         });
 
         $this->action(function (ImageGenerationAction $action, array $data = []) {

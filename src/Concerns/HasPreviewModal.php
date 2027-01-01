@@ -3,6 +3,8 @@
 namespace Statikbe\FilamentSolaris\Concerns;
 
 use Filament\Actions\Action;
+use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Group;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Contracts\View\View;
 use Statikbe\FilamentSolaris\Support\PreviewSelection;
@@ -33,6 +35,18 @@ trait HasPreviewModal
 
         return $livewire !== null
             && property_exists($livewire, 'solarisPreviewData') && $livewire->solarisPreviewData !== null;
+    }
+
+    /**
+     * The user input fields, gone when the preview is there. In the request that
+     * made it Filament still has the schema with them, and would show them below.
+     *
+     * @param  array<Component>  $fields
+     * @return array<Component>
+     */
+    protected function hiddenOncePreviewed(array $fields): array
+    {
+        return $fields === [] ? [] : [Group::make($fields)->visible(fn (): bool => ! $this->hasPreviewData())];
     }
 
     /**

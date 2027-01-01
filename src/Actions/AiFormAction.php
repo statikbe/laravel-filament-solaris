@@ -72,7 +72,7 @@ class AiFormAction extends SolarisAction
                 return [];
             }
 
-            return $action->getUserInputFormSchema();
+            return $this->hiddenOncePreviewed($action->getUserInputFormSchema());
         });
 
         $this->action(function (AiFormAction $action, array $data = []) {

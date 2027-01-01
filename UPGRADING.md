@@ -20,6 +20,8 @@ and fills [repeaters](documentation/ai-form-action.md#repeaters).
      existing record the AI only saw the one that was selected, and with `->preload()` the first 50.
 5. **A repeater as a source field** gives its items as a list with the labels of their fields. Before it was the raw
    state, with item keys and every attribute of a record. Your own `->sourceScope()` still gets the raw state.
+6. **Rebuild your Filament theme:** the preview of a repeater uses new Tailwind classes. If you published the view
+   `components/refinement-attachments`, publish it again: attaching a file in the preview chat didn't work.
 
 ## From 0.6.x to 0.7.0
 
