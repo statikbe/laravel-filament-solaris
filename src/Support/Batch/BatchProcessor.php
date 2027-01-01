@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Files\File;
 use Statikbe\FilamentSolaris\Contracts\RejectsRow;
+use Statikbe\FilamentSolaris\Enums\FailureReason;
 
 /**
  * Execution-agnostic records-loop engine: chunk source rows, get the AI's
@@ -81,7 +82,7 @@ final class BatchProcessor
         try {
             $outcome = $this->reconcile($batch, ($this->generateResponse)($batch), $offset);
         } catch (BatchGenerationException $e) {
-            $outcome = new BatchOutcome(0, $this->markFailed($batch, $e->getMessage(), $offset, isError: true), []);
+            $outcome = new BatchOutcome(0, $this->markFailed($batch, $e, $offset));
         }
 
         if ($skipped === []) {
@@ -147,23 +148,23 @@ final class BatchProcessor
         try {
             $attrs = $callOne($row, $files, $prompt);
             if (! is_array($attrs)) {
-                throw new \UnexpectedValueException('expected a JSON object, got '.get_debug_type($attrs));
+                throw BatchGenerationException::because('expected a JSON object, got '.get_debug_type($attrs), FailureReason::Incomplete);
             }
             if ($attrs !== [] && array_is_list($attrs)) {
-                throw new \UnexpectedValueException('expected a JSON object, got a JSON list');
+                throw BatchGenerationException::because('expected a JSON object, got a JSON list', FailureReason::Incomplete);
             }
         } catch (JobInterruptedException $e) {
             // Another instance of this job is already writing: fail the job as a whole,
             // so this row is never also counted as a per-row failure.
             throw $e;
         } catch (\Throwable $e) {
-            return new BatchOutcome(0, [new FailedRecord($identifier, 'AI call error: '.$e->getMessage(), $row, isError: true)]);
+            return new BatchOutcome(0, [FailedRecord::fromAiError($identifier, 'AI call error: '.$e->getMessage(), $row, $e)]);
         }
 
         [$attrs, $metadata, $incomplete] = $this->open($attrs);
 
         if ($incomplete !== null) {
-            return new BatchOutcome(0, [new FailedRecord($identifier, $incomplete, $row)]);
+            return new BatchOutcome(0, [new FailedRecord($identifier, $incomplete, $row, kind: FailureReason::Incomplete)]);
         }
 
         [$succeeded, $failures, $hookErrors, $results] = $this->writeRows([[$identifier, $row, $attrs, $row, $identifier, $files, $metadata]]);
@@ -218,7 +219,7 @@ final class BatchProcessor
             [$attrs, $metadata, $reason] = $this->open($attrs);
 
             if ($reason !== null) {
-                $incomplete[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: $reason, input: $row);
+                $incomplete[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: $reason, input: $row, kind: FailureReason::Incomplete);
 
                 continue;
             }
@@ -245,11 +246,11 @@ final class BatchProcessor
                 $input = $lookup[(string) $id];
                 unset($lookup[(string) $id]);
             }
-            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: $failure->reason, input: $input);
+            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: $failure->reason, input: $input, kind: $failure->kind);
         }
 
         foreach ($lookup as $id => $row) {
-            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: 'no response from AI', input: $row);
+            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($id, $offset), reason: 'no response from AI', input: $row, kind: FailureReason::Incomplete);
         }
 
         return new BatchOutcome($succeeded, $failures, $discarded, $hookErrors, $results);
@@ -278,7 +279,7 @@ final class BatchProcessor
             [$attrs, $metadata, $reason] = $this->open($attrs);
 
             if ($reason !== null) {
-                $incomplete[] = new FailedRecord($identifier, $reason);
+                $incomplete[] = new FailedRecord($identifier, $reason, kind: FailureReason::Incomplete);
                 $position++;
 
                 continue;
@@ -399,7 +400,7 @@ final class BatchProcessor
     private function writeFailure(mixed $identifier, \Throwable $e, mixed $input): FailedRecord
     {
         if ($e instanceof RejectsRow) {
-            return new FailedRecord(identifier: $identifier, reason: $e->getMessage(), input: $input);
+            return new FailedRecord(identifier: $identifier, reason: $e->getMessage(), input: $input, kind: FailureReason::Message);
         }
 
         return new FailedRecord(identifier: $identifier, reason: $this->terminal->failurePrefix().$e->getMessage(), input: $input, isError: true);
@@ -443,11 +444,11 @@ final class BatchProcessor
      * @param  array<int, array<string, mixed>|Model>  $batch
      * @return array<int, FailedRecord>
      */
-    private function markFailed(array $batch, string $reason, int $offset, bool $isError = false): array
+    private function markFailed(array $batch, BatchGenerationException $e, int $offset): array
     {
         $failures = [];
         foreach ($batch as $index => $row) {
-            $failures[] = new FailedRecord(identifier: $this->runWideIdentifier($this->identifierFor($index, $row), $offset), reason: $reason, input: $row, isError: $isError);
+            $failures[] = FailedRecord::fromAiError($this->runWideIdentifier($this->identifierFor($index, $row), $offset), $e->getMessage(), $row, $e);
         }
 
         return $failures;

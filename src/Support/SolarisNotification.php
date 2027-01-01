@@ -5,28 +5,46 @@ namespace Statikbe\FilamentSolaris\Support;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Arr;
 use Laravel\Ai\Exceptions\AiException;
-use Laravel\Ai\Exceptions\ProviderOverloadedException;
-use Laravel\Ai\Exceptions\RateLimitedException;
+use Statikbe\FilamentSolaris\Enums\FailureReason;
+use Statikbe\FilamentSolaris\Support\Batch\FailureLog;
 
 class SolarisNotification
 {
     /**
-     * Handle an AI exception by reporting it and sending a danger notification.
+     * Handle an AI exception by reporting it and sending a danger notification
+     * that says what the user can do about it ({@see FailureReason}).
      */
-    public static function sendAiErrorNotification(AiException $e): void
+    public static function sendAiErrorNotification(AiException $e, ?string $actionName = null): void
     {
         report($e);
 
-        $translationKey = match (true) {
-            $e instanceof RateLimitedException => 'notifications.rate_limited',
-            $e instanceof ProviderOverloadedException => 'notifications.overloaded',
-            default => 'notifications.error',
-        };
-
         Notification::make()
-            ->title(filament_solaris_trans($translationKey))
+            ->title(static::aiErrorText($e, $actionName))
             ->danger()
             ->send();
+    }
+
+    /**
+     * What the user reads about a failed AI call. `$texts` replaces the text of a
+     * reason by another translation; an error without a text of its own gets
+     * `$general`, and is noted in the failure log.
+     *
+     * @param  array<value-of<FailureReason>, string>  $texts  translation keys by reason
+     */
+    public static function aiErrorText(AiException $e, ?string $actionName, string $general = 'notifications.error', array $texts = []): string
+    {
+        $reason = FailureReason::fromThrowable($e);
+
+        if ($reason === FailureReason::Unknown) {
+            FailureLog::noUserFacingReason(FailureReason::causeOf($e), ['action' => $actionName, 'message' => $e->getMessage()]);
+        }
+
+        $key = $texts[$reason->value] ?? match ($reason) {
+            FailureReason::Unknown, FailureReason::Other, FailureReason::Message => $general,
+            default => null,
+        };
+
+        return $key === null ? $reason->text() : (string) filament_solaris_trans($key);
     }
 
     /**
@@ -58,18 +76,14 @@ class SolarisNotification
     /**
      * Handle an AI exception for image generation.
      */
-    public static function sendImageGenerationErrorNotification(AiException $e): void
+    public static function sendImageGenerationErrorNotification(AiException $e, ?string $actionName = null): void
     {
         report($e);
 
-        $translationKey = match (true) {
-            $e instanceof RateLimitedException => 'notifications.image_generation_rate_limited',
-            $e instanceof ProviderOverloadedException => 'notifications.overloaded',
-            default => 'notifications.image_generation_error',
-        };
-
         Notification::make()
-            ->title(filament_solaris_trans($translationKey))
+            ->title(static::aiErrorText($e, $actionName, 'notifications.image_generation_error', [
+                FailureReason::RateLimited->value => 'notifications.image_generation_rate_limited',
+            ]))
             ->danger()
             ->send();
     }

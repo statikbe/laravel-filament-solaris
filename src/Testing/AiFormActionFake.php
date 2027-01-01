@@ -2,6 +2,7 @@
 
 namespace Statikbe\FilamentSolaris\Testing;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Contracts\Providers\TextProvider;
 use Laravel\Ai\Enums\Lab;
@@ -140,14 +141,13 @@ class AiFormActionFake extends SolarisFake
             );
         }
 
-        $failure = match (true) {
-            $this->shouldSimulateError() => $this->getErrorMessage(),
-            $this->shouldSimulateTimeout() => filament_solaris_trans('notifications.timeout'),
-            default => null,
-        };
+        if ($this->shouldSimulateError()) {
+            throw new AiException($this->getErrorMessage());
+        }
 
-        if ($failure !== null) {
-            throw new AiException($failure);
+        if ($this->shouldSimulateTimeout()) {
+            // As a provider's timeout arrives, so the user sees the text of one.
+            throw new AiException(filament_solaris_trans('notifications.timeout'), 0, new ConnectionException('Operation timed out'));
         }
 
         return ($call?->refinement ? $this->resolveRefinement($name) : $this->resolve($name)) ?? [];

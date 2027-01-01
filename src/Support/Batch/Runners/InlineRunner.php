@@ -4,13 +4,11 @@ namespace Statikbe\FilamentSolaris\Support\Batch\Runners;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Files\File;
 use LogicException;
 use Statikbe\FilamentSolaris\Contracts\CompletionMessage;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Events\SolarisBatchCompleted;
-use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchResult;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
@@ -21,6 +19,8 @@ use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionMessageResolver;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\FailureLog;
+use Statikbe\FilamentSolaris\Support\Batch\FailureReasons;
 use Statikbe\FilamentSolaris\Support\Batch\FieldEnvelopes;
 use Statikbe\FilamentSolaris\Support\Batch\HookError;
 use Statikbe\FilamentSolaris\Support\Batch\RowTerminal;
@@ -218,7 +218,7 @@ final class InlineRunner
         array $runData = [],
     ): BatchSummary {
         foreach ($collector->discarded() as $drop) {
-            $this->logToFailureChannel($drop->reason);
+            FailureLog::warning($drop->reason);
         }
 
         $succeeded = $collector->succeeded();
@@ -296,6 +296,12 @@ final class InlineRunner
             $this->reportFailures($actionName, $failures, $hookErrors);
         }
 
+        $reasons = FailureReasons::fromFailures($failures);
+
+        // What already failed while staging was told then.
+        ($run === null ? $reasons : $reasons->except(FailureReasons::ofRun($run, FailureReasons::STAGING_META)))
+            ->announce($actionName, $run?->id);
+
         $summary = new BatchSummary(
             actionName: $actionName,
             runId: $run?->id,
@@ -310,6 +316,7 @@ final class InlineRunner
             resultsTruncated: $resultsTruncated,
             nothingFound: $nothingFound,
             runData: $runData,
+            failureReason: $failures === [] ? null : $reasons->text(),
         );
 
         $summary = CompletionMessageResolver::apply($completionMessage, $summary);
@@ -352,33 +359,6 @@ final class InlineRunner
 
         $message = 'AiGenerateAction: '.implode(', ', $parts).' during a batched run.';
 
-        $this->logToFailureChannel($message, $context);
-    }
-
-    /**
-     * Log a batch diagnostic on the failure-logging channel (gated by
-     * `failure_logging.enabled`). Used for the aggregated manifest and for
-     * reconcile anomalies (unmatched / duplicate identifiers) — none of which
-     * are bugs, so they go here rather than to `report()`.
-     *
-     * @param  array<string, mixed>  $context
-     */
-    private function logToFailureChannel(string $message, array $context = []): void
-    {
-        $config = FilamentSolaris::config();
-
-        if (! $config->isFailureLoggingEnabled()) {
-            return;
-        }
-
-        $channel = $config->getFailureLoggingChannel();
-
-        if ($channel !== null) {
-            Log::channel($channel)->warning($message, $context);
-
-            return;
-        }
-
-        Log::warning($message, $context);
+        FailureLog::warning($message, $context);
     }
 }

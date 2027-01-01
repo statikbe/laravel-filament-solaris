@@ -926,6 +926,7 @@ class AiGenerateAction extends SolarisAction
 
         SolarisNotification::sendAiErrorNotification(
             $cause instanceof AiException ? $cause : new AiException($e->getMessage(), (int) $e->getCode(), $e),
+            $this->getName(),
         );
     }
 

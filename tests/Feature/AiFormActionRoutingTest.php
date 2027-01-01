@@ -114,7 +114,7 @@ it('fails the call with the timeout text under fakeTimeout, through the real err
     Livewire::test(PreviewFormComponent::class)
         ->fillForm(['title' => 'T', 'body' => 'B'])
         ->callAction('generateDirect')
-        ->assertNotified(filament_solaris_trans('notifications.error'));
+        ->assertNotified(filament_solaris_trans('notifications.timeout'));
 
     Event::assertDispatchedTimes(SolarisResponseFailed::class, 1);
     Event::assertDispatched(SolarisResponseFailed::class, fn (SolarisResponseFailed $e): bool => $e->exception->getMessage() === filament_solaris_trans('notifications.timeout'));

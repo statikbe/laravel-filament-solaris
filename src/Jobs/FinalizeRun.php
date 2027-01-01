@@ -18,6 +18,8 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionHandlerRunner;
 use Statikbe\FilamentSolaris\Support\Batch\CompletionMessageResolver;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\FailureLog;
+use Statikbe\FilamentSolaris\Support\Batch\FailureReasons;
 use Statikbe\FilamentSolaris\Support\Batch\Handlers\NotifyOnStagedRun;
 use Statikbe\FilamentSolaris\Support\Batch\Sinks\DatabaseBatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\SummaryResults;
@@ -75,6 +77,8 @@ class FinalizeRun implements ShouldQueue
 
         SolarisBatchCompleted::dispatch($run->id, $run->action_name, $run->succeeded, $run->failed, $run->discarded, $status);
 
+        $reasons = $this->logFailures($run);
+
         // Only a run that collected reads the results table.
         [$results, $resultsTruncated] = $run->meta['collect_results'] === true
             ? SummaryResults::fromTable($run->id)
@@ -96,6 +100,7 @@ class FinalizeRun implements ShouldQueue
             // an uncountable source, whose rows always count as succeeded or failed.
             nothingFound: $status === BatchRunStatus::Completed && $run->total === null && $run->succeeded + $run->failed === 0,
             runData: $run->meta['runData'] ?? [],
+            failureReason: $run->failed > 0 || $status === BatchRunStatus::Failed ? $reasons->text() : null,
         );
 
         $message = $run->meta['completionMessage'];
@@ -123,7 +128,34 @@ class FinalizeRun implements ShouldQueue
             ]);
         }
 
+        $this->logFailures($run);
+
         app(NotifyOnStagedRun::class)->handle($run);
+    }
+
+    /**
+     * One entry in the failure log for the whole run (spec 71), as an inline run
+     * gets: not one per row, or an outage would flood it. The rows themselves are
+     * in the failure report. A failed approve leaves out what the staging logged.
+     */
+    private function logFailures(SolarisBatchRun $run): FailureReasons
+    {
+        $reasons = FailureReasons::ofRun($run);
+        $new = $reasons->except(FailureReasons::ofRun($run, FailureReasons::STAGING_META));
+
+        if (! $new->isEmpty()) {
+            FailureLog::warning("FilamentSolaris: records failed in queued run {$run->id} of [{$run->action_name}].", [
+                'action' => $run->action_name,
+                'run' => $run->id,
+                'status' => $run->status->value,
+                'failed' => $run->status === BatchRunStatus::Staged ? $run->stagedRowCounts()['failed'] : $run->failed,
+                'reasons' => $new->toArray(),
+            ]);
+
+            $new->announce($run->action_name, $run->id);
+        }
+
+        return $reasons;
     }
 
     /**
@@ -134,14 +166,15 @@ class FinalizeRun implements ShouldQueue
     private function recordStagedFailures(SolarisBatchRun $run): void
     {
         $sink = new DatabaseBatchSink($run->id);
+        $reasons = FailureReasons::ofRun($run);
 
         $run->stagedRecords()
             ->where('status', StagedRecordStatus::Failed)
             ->orderBy('position')
             ->orderBy('id')
-            ->chunk(500, function ($rows) use ($sink): void {
+            ->chunk(500, function ($rows) use ($sink, $reasons): void {
                 $sink->record(new BatchOutcome(0, $rows->map(
-                    fn (SolarisStagedRecord $row): FailedRecord => new FailedRecord($row->position, (string) $row->reason, $row->source, $row->is_error),
+                    fn (SolarisStagedRecord $row): FailedRecord => $reasons->failedRecord($row, $row->position, $row->source),
                 )->all()));
             });
     }

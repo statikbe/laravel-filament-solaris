@@ -6,7 +6,7 @@ return [
         'rate_limited' => 'Trop de demandes IA. Veuillez patienter un instant.',
         'overloaded' => 'Le service IA est actuellement surchargé. Veuillez réessayer.',
         'error' => "Une erreur s'est produite avec la demande IA. Veuillez réessayer.",
-        'timeout' => 'La demande IA a expiré. Veuillez réessayer.',
+        'timeout' => 'Le service d\'IA a mis trop de temps à répondre. Veuillez réessayer.',
         'success' => "L'IA a rempli :fields.",
         'partial_failure' => 'Impossible de remplir :fields.|Impossible de remplir :fields.',
         'empty_source_fields' => "Veuillez d'abord remplir :fields.|Veuillez d'abord remplir :fields.",
@@ -20,8 +20,9 @@ return [
         'transcription_inserted' => 'Transcription insérée.',
         'handler_error' => 'Une erreur est survenue lors du traitement du résultat de l\'IA. Veuillez réessayer.',
         'batch_completed' => ':count enregistrements traités.',
-        'batch_partial_failure' => ':count enregistrements traités, :failed en échec — voir les logs.',
+        'batch_partial_failure' => ':count enregistrements traités, :failed en échec.',
         'batch_failed' => 'Le traitement par lot a échoué — :failed sur :count enregistrements non traités.',
+        'batch_failed_without_rows' => 'Le traitement a échoué.',
         'nothing_found' => 'Aucun enregistrement n\'a été trouvé.',
         'batch_queued' => 'Votre lot est en cours de traitement en arrière-plan…',
         'download_failures_csv' => 'Télécharger les échecs (CSV)',
@@ -30,7 +31,17 @@ return [
         'staged_ready_partial' => 'Votre revue est prête : :count lignes à revoir, :failed en échec.',
         'staging_queued' => 'Votre revue est en préparation en arrière-plan. Vous serez averti quand elle sera prête.',
         'staging_failed' => 'La préparation de la revue a échoué — :failed lignes sur :count n\'ont pas pu être préparées.',
+        'staging_failed_without_rows' => 'La préparation de la revue a échoué.',
         'open_review' => 'Ouvrir la revue',
+    ],
+
+    // Below the title of a failed run (spec 71); rate limits, overload and timeouts use the notifications above.
+    'failure_reasons' => [
+        'connection' => 'Le service d\'IA est injoignable. Veuillez réessayer plus tard.',
+        'unavailable' => 'Le service d\'IA n\'est pas disponible. Contactez votre administrateur.',
+        'incomplete' => 'L\'IA n\'a pas donné de réponse complète. Veuillez réessayer.',
+        'other' => 'Une erreur est survenue. Veuillez réessayer ou contacter votre administrateur.',
+        'mixed' => 'Des lignes ont échoué pour différentes raisons.',
     ],
 
     'actions' => [

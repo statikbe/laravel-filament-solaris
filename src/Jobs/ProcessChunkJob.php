@@ -16,6 +16,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -25,6 +26,7 @@ use Laravel\Ai\Responses\StructuredAgentResponse;
 use LogicException;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
+use Statikbe\FilamentSolaris\Enums\FailureReason;
 use Statikbe\FilamentSolaris\Events\SolarisBatchProgressed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
@@ -361,9 +363,12 @@ class ProcessChunkJob implements ShouldQueue
 
             $reason = 'job failed: '.$e->getMessage();
 
+            // Anything can fail a job; only for its timeout is it clear what the user should know.
+            $kind = $e instanceof TimeoutExceededException ? FailureReason::Timeout : FailureReason::Other;
+
             $failures = $this->rowDescriptors === []
-                ? [new FailedRecord(null, $reason, null, isError: true)]
-                : $this->failedRows($reason);
+                ? [new FailedRecord(null, $reason, null, isError: true, kind: $kind)]
+                : $this->failedRows($reason, $kind);
 
             (new DatabaseBatchSink($this->config->runId))->record(new BatchOutcome(0, $failures));
 
@@ -374,7 +379,7 @@ class ProcessChunkJob implements ShouldQueue
     }
 
     /** @return array<int, FailedRecord> */
-    private function failedRows(string $reason): array
+    private function failedRows(string $reason, FailureReason $kind): array
     {
         // A Handle run (no write terminal) keys failures run-wide, its handler class or restored closure alike.
         $runWide = $this->config->onePerCall || $this->config->handler !== null || $this->config->writeTerminal === null;
@@ -387,7 +392,7 @@ class ProcessChunkJob implements ShouldQueue
                 default => $descriptor[$this->config->identifierKey] ?? null,
             };
 
-            $failures[] = new FailedRecord($identifier, $reason, $this->describedRow($descriptor), isError: true);
+            $failures[] = new FailedRecord($identifier, $reason, $this->describedRow($descriptor), isError: true, kind: $kind);
         }
 
         return $failures;
@@ -403,7 +408,7 @@ class ProcessChunkJob implements ShouldQueue
         try {
             $response = $this->generate();
         } catch (BatchGenerationException $e) {
-            $sink->record(new BatchOutcome(0, [new FailedRecord(null, $e->getMessage(), null, isError: true)], []));
+            $sink->record(new BatchOutcome(0, [FailedRecord::fromAiError(null, $e->getMessage(), null, $e)]));
 
             return;
         }

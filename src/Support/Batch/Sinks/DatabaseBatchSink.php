@@ -10,6 +10,7 @@ use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\CollectedResult;
+use Statikbe\FilamentSolaris\Support\Batch\FailureReasons;
 use Throwable;
 
 /**
@@ -80,6 +81,8 @@ final class DatabaseBatchSink implements BatchSink
         if ($problems !== []) {
             SolarisBatchProblem::query()->insert($problems);
         }
+
+        FailureReasons::record($this->runId, $outcome->failures);
 
         // Only touch the results table when there is something to store, so runs
         // without collection keep working before its migration has been run.

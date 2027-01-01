@@ -9,14 +9,14 @@ use Filament\Notifications\Notification;
 use Illuminate\Http\UploadedFile;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
-use Laravel\Ai\Exceptions\ProviderOverloadedException;
-use Laravel\Ai\Exceptions\RateLimitedException;
 use Laravel\Ai\Files\Base64Audio;
 use Statikbe\FilamentSolaris\Actions\DictationFieldAction;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
+use Statikbe\FilamentSolaris\Enums\FailureReason;
 use Statikbe\FilamentSolaris\Enums\SolarisIcon;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
+use Statikbe\FilamentSolaris\Support\SolarisNotification;
 
 /**
  * Shared dictation plumbing for any Solaris action that records audio,
@@ -310,14 +310,11 @@ trait HandlesDictation
             function (AiException $e): void {
                 report($e);
 
-                $title = match (true) {
-                    $e instanceof RateLimitedException => filament_solaris_trans('notifications.transcription_rate_limited'),
-                    $e instanceof ProviderOverloadedException => filament_solaris_trans('notifications.transcription_overloaded'),
-                    default => filament_solaris_trans('notifications.transcription_error'),
-                };
-
                 Notification::make()
-                    ->title($title)
+                    ->title(SolarisNotification::aiErrorText($e, $this->getName(), 'notifications.transcription_error', [
+                        FailureReason::RateLimited->value => 'notifications.transcription_rate_limited',
+                        FailureReason::Overloaded->value => 'notifications.transcription_overloaded',
+                    ]))
                     ->danger()
                     ->send();
             },

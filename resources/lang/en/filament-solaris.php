@@ -6,7 +6,7 @@ return [
         'rate_limited' => 'Too many AI requests. Please wait a moment.',
         'overloaded' => 'The AI service is currently overloaded. Please try again.',
         'error' => 'Something went wrong with the AI request. Please try again.',
-        'timeout' => 'The AI request timed out. Please try again.',
+        'timeout' => 'The AI service took too long to answer. Please try again.',
         'success' => 'AI filled :fields.',
         'partial_failure' => 'Could not fill :fields.|Could not fill :fields.',
         'empty_source_fields' => 'Please fill in :fields first.|Please fill in :fields first.',
@@ -24,8 +24,9 @@ return [
         'transcription_inserted' => 'Transcription inserted.',
         'handler_error' => 'Something went wrong processing the AI result. Please try again.',
         'batch_completed' => 'Processed :count records.',
-        'batch_partial_failure' => 'Processed :count records, :failed failed — check logs.',
+        'batch_partial_failure' => 'Processed :count records, :failed failed.',
         'batch_failed' => 'The batch run failed — :failed of :count records were not processed.',
+        'batch_failed_without_rows' => 'The run failed.',
         'nothing_found' => 'No records were found.',
         'batch_queued' => 'Your batch is processing in the background…',
         'download_failures_csv' => 'Download failures (CSV)',
@@ -34,7 +35,17 @@ return [
         'staged_ready_partial' => 'Your review is ready: :count rows to review, :failed failed.',
         'staging_queued' => 'Preparing your review in the background. You will be notified when it is ready.',
         'staging_failed' => 'Preparing the review failed — :failed of :count rows could not be prepared.',
+        'staging_failed_without_rows' => 'Preparing the review failed.',
         'open_review' => 'Open the review',
+    ],
+
+    // Below the title of a failed run (spec 71); rate limits, overload and timeouts use the notifications above.
+    'failure_reasons' => [
+        'connection' => 'The AI service can\'t be reached. Please try again later.',
+        'unavailable' => 'The AI service isn\'t available. Contact your administrator.',
+        'incomplete' => 'The AI didn\'t return a complete answer. Please try again.',
+        'other' => 'Something went wrong. Please try again, or contact your administrator.',
+        'mixed' => 'Rows failed for different reasons.',
     ],
 
     'actions' => [

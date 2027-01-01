@@ -299,7 +299,7 @@ abstract class SolarisAction extends Action
             if ($onError !== null) {
                 $onError($e);
             } else {
-                SolarisNotification::sendAiErrorNotification($e);
+                SolarisNotification::sendAiErrorNotification($e, $this->getName());
             }
 
             return null;

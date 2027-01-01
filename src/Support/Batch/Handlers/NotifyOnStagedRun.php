@@ -10,6 +10,7 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Support\Batch\BatchFailureReport;
 use Statikbe\FilamentSolaris\Support\Batch\BatchReportFormat;
+use Statikbe\FilamentSolaris\Support\Batch\FailureReasons;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
 use Throwable;
 
@@ -19,7 +20,7 @@ use Throwable;
  *
  * - `Staged`: "ready for review" with the ready and failed row counts, and a
  *   link to the review page when one resolves ({@see StagedRunReviewUrl});
- * - `Failed`: "preparing the review failed", with the failure report download
+ * - `Failed`: "preparing the review failed" and why, with the failure report download
  *   actions when the run attaches one and recorded failures.
  *
  * Follows its own switch, `batch_tracking.review.notify` (on by default),
@@ -88,10 +89,13 @@ final class NotifyOnStagedRun
         $failed = $run->failed;
 
         $notification = Notification::make()
-            ->title(filament_solaris_trans('notifications.staging_failed', [
-                'count' => max((int) $run->total, $failed),
-                'failed' => $failed,
-            ]))
+            ->title($run->total === null
+                ? filament_solaris_trans('notifications.staging_failed_without_rows')
+                : filament_solaris_trans('notifications.staging_failed', [
+                    'count' => max($run->total, $failed),
+                    'failed' => $failed,
+                ]))
+            ->body(e(FailureReasons::ofRun($run)->text()))
             ->danger();
 
         if (($run->meta['attach_failure_report'] ?? true) && $run->problems()->exists()) {

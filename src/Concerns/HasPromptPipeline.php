@@ -417,7 +417,7 @@ trait HasPromptPipeline
             $result = $generator->runInline();
         } catch (AiException $e) {
             // The generator already fired SolarisResponseFailed.
-            SolarisNotification::sendAiErrorNotification($e);
+            SolarisNotification::sendAiErrorNotification($e, $this->getName());
 
             return;
         }

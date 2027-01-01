@@ -50,6 +50,7 @@ use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSummary;
 use Statikbe\FilamentSolaris\Support\Batch\FailedRecord;
+use Statikbe\FilamentSolaris\Support\Batch\FailureReasons;
 use Statikbe\FilamentSolaris\Support\Batch\FieldEnvelopes;
 use Statikbe\FilamentSolaris\Support\Batch\HandlerTerminal;
 use Statikbe\FilamentSolaris\Support\Batch\RecordsSchemaBuilder;
@@ -903,12 +904,18 @@ class AiGenerator
             throw $e;
         }
 
+        // The reasons are written to the run in the database; the caller may approve with this instance.
+        $run->refresh();
+        $reasons = FailureReasons::ofRun($run);
+
         // Every row hit the same wall (credits, auth, provider down): nothing to review.
         if (($error = $run->stagedRunError()) !== null) {
             $run->markCompleted(BatchRunStatus::Failed);
 
-            throw new BatchGenerationException($error);
+            throw $reasons->toException($error);
         }
+
+        $reasons->announce($this->sourceName, $run->id);
 
         if ($run->completeWhenNothingFound()) {
             return $run;
@@ -1328,6 +1335,8 @@ class AiGenerator
         // prompt closure only see what the staging prompt showed: the context columns.
         $context = new BatchPromptBuilder(BatchPromptBuilder::ROW_KEY, $this->contextColumns());
 
+        $failures = [];
+
         foreach ($rows->chunk($this->refineChunkSize()) as $chunk) {
             $records = $chunk->map(fn (SolarisStagedRecord $row): array => StagedRowRefinement::payload($row, $context, $guidance))->values()->all();
             $contextRows = $this->sourceRows() === null
@@ -1380,6 +1389,13 @@ class AiGenerator
             }
 
             StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance);
+
+            $failures = [...$failures, ...$answer->failed];
+        }
+
+        if ($failures !== []) {
+            FailureReasons::record($run->id, $failures);
+            $run->refresh();
         }
 
         return $run;
@@ -1492,6 +1508,7 @@ class AiGenerator
             $meta['attach_failure_report'] = $options->attachesFailureReport();
         }
         $meta['staged_total'] = $run->total;
+        $meta = self::keepStagingReasons($meta);
 
         $this->claimStagedRun($run, ['status' => BatchRunStatus::Processing, 'meta' => $meta]);
 
@@ -1505,12 +1522,13 @@ class AiGenerator
                 ->get();
 
             $run->update(['total' => $staged->count()]);
+            $stagingReasons = FailureReasons::ofRun($run, FailureReasons::STAGING_META);
 
             $summary = (new InlineRunner)->runStaged(
                 actionName: $this->sourceName,
-                chunks: (function () use ($staged, $allowedTypes): Generator {
+                chunks: (function () use ($staged, $allowedTypes, $stagingReasons): Generator {
                     foreach ($staged->chunk($this->refineChunkSize()) as $chunk) {
-                        yield $this->stagedChunk($chunk->values()->all(), $allowedTypes);
+                        yield $this->stagedChunk($chunk->values()->all(), $allowedTypes, $stagingReasons);
 
                         // Resumed once the runner wrote and recorded the chunk: a commit
                         // that throws later keeps exactly the rows it did not write.
@@ -1570,6 +1588,7 @@ class AiGenerator
         }
 
         $meta['staged_total'] = $run->total;
+        $meta = self::keepStagingReasons($meta);
         // The approver hears how the writing ended too (the run's user may be someone else).
         $approver = $this->actingUser()?->getAuthIdentifier();
         $meta['staging'] = [
@@ -1638,12 +1657,13 @@ class AiGenerator
         try {
             $terminal = $this->buildTerminal($run, sanitize: false);
             $allowedTypes = $this->allowedSourceTypes($run->meta['staging']['source_types'] ?? []);
+            $stagingReasons = FailureReasons::ofRun($run, FailureReasons::STAGING_META);
 
             // writeReconciled() never calls the response closure; it is only required by the constructor.
             $processor = new BatchProcessor('_index', static fn (): never => throw new LogicException('A queued commit makes no AI call.'), $terminal, $sink);
 
             foreach ($staged->chunk($this->refineChunkSize()) as $chunk) {
-                [$rows, $failures] = $this->stagedChunk($chunk->values()->all(), $allowedTypes);
+                [$rows, $failures] = $this->stagedChunk($chunk->values()->all(), $allowedTypes, $stagingReasons);
                 $sink->record($processor->writeReconciled($rows, $failures));
                 $recorded += $chunk->count();
 
@@ -1700,6 +1720,22 @@ class AiGenerator
     }
 
     /**
+     * Keep why rows failed while staging apart from why writing them fails (spec 71).
+     *
+     * @param  array<string, mixed>  $meta
+     * @return array<string, mixed>
+     */
+    private static function keepStagingReasons(array $meta): array
+    {
+        if (isset($meta[FailureReasons::META])) {
+            $meta[FailureReasons::STAGING_META] = $meta[FailureReasons::META];
+            unset($meta[FailureReasons::META]);
+        }
+
+        return $meta;
+    }
+
+    /**
      * Move a run out of `Staged` only if it still is — one conditional update,
      * so a second approve / discard (another tab, a double click) is refused
      * instead of writing the rows twice.
@@ -1729,9 +1765,10 @@ class AiGenerator
      *
      * @param  array<int, SolarisStagedRecord>  $chunk
      * @param  array<string, class-string<Model>>  $allowedTypes  source type => model class ({@see allowedSourceTypes()})
+     * @param  FailureReasons  $stagingReasons  why the staged rows failed
      * @return array{0: array<int, array{0: mixed, 1: array<string, mixed>|Model|null, 2: array<string, mixed>, 3: int, 4: array<int, File>, 5: array<string, array<string, mixed>>}>, 1: array<int, FailedRecord>}
      */
-    protected function stagedChunk(array $chunk, array $allowedTypes): array
+    protected function stagedChunk(array $chunk, array $allowedTypes, FailureReasons $stagingReasons): array
     {
         $models = $this->refetchStagedSources($chunk, $allowedTypes);
         $resolver = $this->destination instanceof Handle && $this->inputRows instanceof PerRowSource
@@ -1748,7 +1785,7 @@ class AiGenerator
             $identifier = $this->stagedIdentifier($staged, $input);
 
             if ($staged->status === StagedRecordStatus::Failed) {
-                $failures[] = new FailedRecord($identifier, (string) $staged->reason, $input ?? $source, $staged->is_error);
+                $failures[] = $stagingReasons->failedRecord($staged, $identifier, $input ?? $source);
 
                 continue;
             }

@@ -27,6 +27,9 @@ use Statikbe\FilamentSolaris\Support\Concerns\UnserializesWithDefaults;
  * CompletionMessage before the handlers run; null = the default title.
  *
  * `runData` (spec 70) is the run's private data ({@see AiGenerator::runData()}).
+ *
+ * `failureReason` (spec 71) says why rows failed, translated and safe to show to
+ * the user: no exception message. Null when nothing failed.
  */
 final readonly class BatchSummary
 {
@@ -53,6 +56,7 @@ final readonly class BatchSummary
         public ?string $message = null,
         public bool $nothingFound = false,
         public array $runData = [],
+        public ?string $failureReason = null,
     ) {}
 
     /** A copy carrying `$message` (the custom completion title, spec 56). */
@@ -73,6 +77,7 @@ final readonly class BatchSummary
             message: $message,
             nothingFound: $this->nothingFound,
             runData: $this->runData,
+            failureReason: $this->failureReason,
         );
     }
 

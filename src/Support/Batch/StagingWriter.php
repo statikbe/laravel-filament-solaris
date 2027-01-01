@@ -114,6 +114,8 @@ final class StagingWriter implements BatchSink, RowTerminal
                 $failure->isError,
             );
         }
+
+        FailureReasons::record($this->run->id, $outcome->failures);
     }
 
     public function afterRow(mixed $produced): void {}

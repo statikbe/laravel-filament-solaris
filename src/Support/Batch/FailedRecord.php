@@ -2,6 +2,9 @@
 
 namespace Statikbe\FilamentSolaris\Support\Batch;
 
+use Statikbe\FilamentSolaris\Enums\FailureReason;
+use Throwable;
+
 /**
  * Represents a single record the AI could not process (or that failed at write).
  * Identifier shape depends on the action mode:
@@ -19,6 +22,9 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
  * AI call, attachments or job error): it may carry internals, so the review UI
  * shows a generic text for it (spec 60). An AI-reported reason (the model's
  * own `failed[]`) or a package-worded one is not an error.
+ *
+ * $kind is what the user is told about it (spec 71), $exception the class of a
+ * failed AI call's exception.
  */
 final readonly class FailedRecord
 {
@@ -27,5 +33,13 @@ final readonly class FailedRecord
         public string $reason,
         public mixed $input = null,
         public bool $isError = false,
+        public FailureReason $kind = FailureReason::Other,
+        public ?string $exception = null,
     ) {}
+
+    /** A failed AI call: `$reason` is its message, as the developer sees it. */
+    public static function fromAiError(mixed $identifier, string $reason, mixed $input, Throwable $e): self
+    {
+        return new self($identifier, $reason, $input, true, FailureReason::fromThrowable($e), FailureReason::causeOf($e));
+    }
 }

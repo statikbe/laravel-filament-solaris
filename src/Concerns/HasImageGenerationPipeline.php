@@ -325,7 +325,7 @@ trait HasImageGenerationPipeline
             fn () => $pending->generate($provider, $model),
             $provider,
             $model,
-            fn (AiException $e) => SolarisNotification::sendImageGenerationErrorNotification($e),
+            fn (AiException $e) => SolarisNotification::sendImageGenerationErrorNotification($e, $this->getName()),
             new AiCallDescriptor(
                 name: $this->getName(),
                 prompt: $refinementMessage ?? $prompt,

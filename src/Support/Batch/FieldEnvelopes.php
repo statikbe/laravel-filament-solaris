@@ -5,6 +5,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 use Closure;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
+use Statikbe\FilamentSolaris\Enums\FailureReason;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 
 /**
@@ -99,7 +100,7 @@ final readonly class FieldEnvelopes
             }
 
             $identifier = $record[$identifierKey] ?? null;
-            $failed[] = new FailedRecord(is_scalar($identifier) ? $identifier : null, $reason);
+            $failed[] = new FailedRecord(is_scalar($identifier) ? $identifier : null, $reason, kind: FailureReason::Incomplete);
         }
 
         return [new BatchResponse($records, $failed), $metadata];

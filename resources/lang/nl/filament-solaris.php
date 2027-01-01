@@ -6,7 +6,7 @@ return [
         'rate_limited' => 'Te veel AI-verzoeken. Wacht even.',
         'overloaded' => 'De AI-dienst is momenteel overbelast. Probeer het opnieuw.',
         'error' => 'Er ging iets mis met het AI-verzoek. Probeer het opnieuw.',
-        'timeout' => 'Het AI-verzoek is verlopen. Probeer het opnieuw.',
+        'timeout' => 'De AI-dienst deed te lang over het antwoord. Probeer opnieuw.',
         'success' => 'AI heeft :fields ingevuld.',
         'partial_failure' => 'Kon :fields niet invullen.|Kon :fields niet invullen.',
         'empty_source_fields' => 'Vul eerst :fields in.|Vul eerst :fields in.',
@@ -20,8 +20,9 @@ return [
         'transcription_inserted' => 'Transcriptie ingevoegd.',
         'handler_error' => 'Er ging iets mis bij het verwerken van het AI-resultaat. Probeer het opnieuw.',
         'batch_completed' => ':count records verwerkt.',
-        'batch_partial_failure' => ':count records verwerkt, :failed mislukt — zie logs.',
+        'batch_partial_failure' => ':count records verwerkt, :failed mislukt.',
         'batch_failed' => 'De batchverwerking is mislukt — :failed van :count records niet verwerkt.',
+        'batch_failed_without_rows' => 'De verwerking is mislukt.',
         'nothing_found' => 'Er zijn geen records gevonden.',
         'batch_queued' => 'Je batch wordt op de achtergrond verwerkt…',
         'download_failures_csv' => 'Fouten downloaden (CSV)',
@@ -30,7 +31,17 @@ return [
         'staged_ready_partial' => 'Je review is klaar: :count rijen om na te kijken, :failed mislukt.',
         'staging_queued' => 'Je review wordt op de achtergrond voorbereid. Je krijgt een melding zodra ze klaar is.',
         'staging_failed' => 'Het voorbereiden van de review is mislukt — :failed van :count rijen konden niet voorbereid worden.',
+        'staging_failed_without_rows' => 'Het voorbereiden van de review is mislukt.',
         'open_review' => 'Review openen',
+    ],
+
+    // Below the title of a failed run (spec 71); rate limits, overload and timeouts use the notifications above.
+    'failure_reasons' => [
+        'connection' => 'De AI-dienst is niet bereikbaar. Probeer het later opnieuw.',
+        'unavailable' => 'De AI-dienst is niet beschikbaar. Neem contact op met je beheerder.',
+        'incomplete' => 'De AI gaf geen volledig antwoord. Probeer opnieuw.',
+        'other' => 'Er ging iets mis. Probeer opnieuw of neem contact op met je beheerder.',
+        'mixed' => 'Rijen zijn om verschillende redenen mislukt.',
     ],
 
     'actions' => [

@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Eloquent\Model;
 use Laravel\Ai\Files\Base64Image;
+use Statikbe\FilamentSolaris\Enums\FailureReason;
 use Statikbe\FilamentSolaris\Support\Batch\BatchOutcome;
 use Statikbe\FilamentSolaris\Support\Batch\BatchProcessor;
 use Statikbe\FilamentSolaris\Support\Batch\BatchSink;
@@ -140,7 +141,7 @@ it('fails only the row whose call throws', function () {
 
     expect(array_column($terminal->writes, 0))->toBe([1])
         ->and($sink->succeeded())->toBe(1)
-        ->and($sink->failures())->toEqual([new FailedRecord(0, 'AI call error: boom', ['n' => 'a'], isError: true)]);
+        ->and($sink->failures())->toEqual([new FailedRecord(0, 'AI call error: boom', ['n' => 'a'], true, FailureReason::Unknown, RuntimeException::class)]);
 });
 
 it('fails the row whose call returns a non-array', function () {

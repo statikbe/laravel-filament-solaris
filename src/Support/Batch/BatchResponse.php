@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Support\Batch;
 
 use Laravel\Ai\Responses\Data\FinishReason;
 use Laravel\Ai\Responses\StructuredAgentResponse;
+use Statikbe\FilamentSolaris\Enums\FailureReason;
 
 /**
  * Parsed structured-output response from one batched AI call.
@@ -41,7 +42,7 @@ final readonly class BatchResponse
         return new self(
             records: self::objectList($payload, self::RECORDS),
             failed: array_map(
-                fn (array $row): FailedRecord => new FailedRecord(
+                fn (array $row): FailedRecord => self::failedByAi(
                     identifier: is_scalar($row['identifier'] ?? null) ? $row['identifier'] : null,
                     reason: is_scalar($row['reason'] ?? null) ? (string) $row['reason'] : '',
                 ),
@@ -71,6 +72,11 @@ final readonly class BatchResponse
         }
 
         return self::fromArray($payload);
+    }
+
+    private static function failedByAi(mixed $identifier, string $reason): FailedRecord
+    {
+        return new FailedRecord($identifier, $reason, kind: filled($reason) ? FailureReason::Message : FailureReason::Other);
     }
 
     /** An empty answer without failures: the input held no records. */
@@ -108,6 +114,6 @@ final readonly class BatchResponse
 
     private static function malformed(string $message): BatchGenerationException
     {
-        return new BatchGenerationException('AI response error: '.$message);
+        return BatchGenerationException::because('AI response error: '.$message, FailureReason::Incomplete);
     }
 }

@@ -46,10 +46,7 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
             // "X of Y not processed" — Y is succeeded+failed (total()); discarded
             // outputs are excluded intentionally (they're a separate, AI-side counter).
             $notification = Notification::make()
-                ->title(filament_solaris_trans('notifications.batch_failed', [
-                    'count' => $summary->total(),
-                    'failed' => $summary->failed,
-                ]))
+                ->title($this->failedTitle($summary))
                 ->danger();
         } elseif ($summary->failed > 0) {
             $notification = Notification::make()
@@ -67,6 +64,8 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
                 ->title(filament_solaris_trans('notifications.batch_completed', ['count' => $summary->succeeded]))
                 ->success();
         }
+
+        $notification->body($summary->failureReason === null ? null : e($summary->failureReason));
 
         if ($withReport && $this->shouldAttachReport($summary)) {
             $runId = (string) $summary->runId;
@@ -86,6 +85,16 @@ final class NotifyOnBatchCompletion implements BatchCompletionHandler
         }
 
         return $notification;
+    }
+
+    /** Without source rows nothing was counted: "1 of 1" would only be the call itself. */
+    protected function failedTitle(BatchSummary $summary): string
+    {
+        $run = $summary->run();
+
+        return (string) ($run !== null && $run->total === null
+            ? filament_solaris_trans('notifications.batch_failed_without_rows')
+            : filament_solaris_trans('notifications.batch_failed', ['count' => $summary->total(), 'failed' => $summary->failed]));
     }
 
     protected function shouldAttachReport(BatchSummary $summary): bool
