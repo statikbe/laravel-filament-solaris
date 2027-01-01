@@ -680,7 +680,7 @@ Each refinement turn re-runs the AI with the new message appended to the convers
    php artisan migrate
    ```
    laravel/ai has no tag for its migrations, so this also publishes its config and stubs when you don't have them yet.
-2. **An authenticated user.** Conversation memory is keyed on `auth()->user()`. Without an authenticated user, the chat UI still works visually within the open modal — the AI sees prior turns *in-memory via the modal's `messages` array* — but no row is written to the conversation tables and nothing is persisted across modal opens.
+2. **An authenticated user.** Conversation memory is keyed on `auth()->user()`. Without an authenticated user, the chat still shows its earlier messages, but the AI doesn't see them: each message is answered from the prompt and the source fields alone, and nothing is stored.
 
 **Conversation lifetime.** Conversational mode persists the conversation **within a single open preview modal** only. When the user accepts (or cancels), the modal closes and the next click of the action starts a fresh conversation — the prior `agent_conversation_messages` rows remain in the DB but Solaris doesn't read them back. From the user's perspective the chat is ephemeral.
 

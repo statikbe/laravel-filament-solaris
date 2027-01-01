@@ -137,6 +137,23 @@ it('keeps the conversation a refinement started when the first call had no user'
         ->and(DB::table('agent_conversations')->count())->toBe(1);
 });
 
+it('leaves the conversation alone when the user was signed out meanwhile', function () {
+    ensureConversationTables();
+    signInConversationUser();
+    AiFormAction::fake(['summary' => 'Initial.'])->fakeRefinement(['summary' => 'Refined.']);
+
+    $component = Livewire::test(ConversationalFormComponent::class)
+        ->fillForm(['title' => 'Test', 'body' => 'Content'])
+        ->callAction('generateSummary');
+    $conversationId = $component->get('solarisPreviewData.conversationId');
+
+    auth()->forgetUser();
+    $component->call('solarisRefinePreview', 'Make it shorter');
+
+    expect($component->get('solarisPreviewData.values.summary'))->toBe('Refined.')
+        ->and(conversationMessageCount($conversationId))->toBe(2);
+});
+
 it('shows the real error notification under fakeError', function () {
     AiFormAction::fakeError('Nope');
 

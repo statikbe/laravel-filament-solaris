@@ -423,13 +423,13 @@ classDiagram
     AiGenerateAction ..> HasFieldMetadata
     AiGenerateAction ..> AiGenerator : delegates the whole engine
     HasPromptPipeline ..> HasGenerationOptions
-    HasPromptPipeline ..> AiGenerator : first call
+    HasPromptPipeline ..> AiGenerator : every AI call
 ```
 
-Both actions now make their AI call through `AiGenerator`: `AiGenerateAction` hands it the
+Both actions make their AI calls through `AiGenerator`: `AiGenerateAction` hands it the
 entire engine, while `HasPromptPipeline` (used by `AiFormAction` and `DictationFieldAction`)
-sends only the first call through it and keeps the rest Filament-side. Form write-back and
-the preview stay in the action, and `AiFormAction::refine()` still builds its own agent.
+sends its single call and the turns of the preview chat through it (`runInline()` and
+`continueConversation()`) and keeps the form write-back and the preview itself.
 
 ## Component Hierarchy
 

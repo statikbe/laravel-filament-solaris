@@ -1385,11 +1385,7 @@ class AiGenerator
             $response = $this->withAiRetries(function () use ($instruction, $schemaResolver, $prompt, $records, $run, $user, $files, $sendFiles): StructuredAgentResponse {
                 $agent = (new ConversationalSolarisAgent)->configure($instruction, [], $schemaResolver);
 
-                if ($user !== null) {
-                    $agent->continueOrStart($run->conversation_id, $user);
-                } elseif ($run->conversation_id !== null) {
-                    $agent->continue($run->conversation_id);
-                }
+                $this->joinConversation($agent, $run->conversation_id, $user);
 
                 if ($this->tools !== null) {
                     $agent->withTools($this->tools);
@@ -3831,13 +3827,7 @@ class AiGenerator
         $agent->configure($prompt, [], $schemaResolver);
 
         if ($agent instanceof ConversationalSolarisAgent) {
-            $user = $this->hasUser ? $this->user : auth()->user();
-
-            if ($user !== null) {
-                $agent->continueOrStart($conversationId, $user);
-            } elseif ($conversationId !== null) {
-                $agent->continue($conversationId);
-            }
+            $this->joinConversation($agent, $conversationId, $this->actingUser());
         }
 
         if ($this->tools !== null) {
@@ -3864,6 +3854,16 @@ class AiGenerator
         );
     }
 
+    /** Continue the conversation, or start one for the user; without either the call stands alone. */
+    private function joinConversation(ConversationalSolarisAgent $agent, ?string $conversationId, ?Authenticatable $user): void
+    {
+        if ($user !== null) {
+            $agent->continueOrStart($conversationId, $user);
+        } elseif ($conversationId !== null) {
+            $agent->continue($conversationId);
+        }
+    }
+
     /**
      * One structured agent call with timing + Solaris event dispatch. Throws
      * {@see AiException} on failure (after firing SolarisResponseFailed); the batch
@@ -3886,7 +3886,7 @@ class AiGenerator
             $this->sourceClass,
             $provider,
             $model,
-            $this->hasUser ? $this->user : auth()->user(),
+            $this->actingUser(),
             $this->livewire,
             new AiCallDescriptor(
                 name: $this->sourceName,

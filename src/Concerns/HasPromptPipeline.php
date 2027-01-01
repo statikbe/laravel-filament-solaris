@@ -814,7 +814,8 @@ trait HasPromptPipeline
 
         try {
             $answer = $generator->continueConversation(
-                $previewData['conversationId'] ?? null,
+                // Signed out meanwhile: no longer this user's conversation to read or add to.
+                auth()->user() === null ? null : $previewData['conversationId'] ?? null,
                 $message,
                 [...$generator->getAttachments(), ...$this->resolveTurnAttachments($turnAttachments)],
             );

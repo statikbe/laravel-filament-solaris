@@ -39,7 +39,7 @@ that say [why a run failed](documentation/ai-generate-action.md#completion-handl
    `$run->fieldLabel()`. Your copies keep working, without the labels.
 8. **The chat of an `AiFormAction` preview runs through `AiGenerator`**, like the first call. Only subclasses
    notice: overrides of `configureAgent()`, `applyGenerationOptions()` and `resolveAiCallParams()` (removed)
-   and of `executeAiCall()` no longer affect it. Override `buildPipelineGenerator()`, which now counts for the
+   and of `executeAiCall()` and `resolveAttachmentsForTurn()` no longer affect it. Override `buildPipelineGenerator()`, which now counts for the
    chat too.
 
 ## From 0.5.x to 0.6.0

@@ -1,6 +1,6 @@
 # 72 — The preview chat through `AiGenerator` (0.7)
 
-> **Status:** Implemented. Agreed with Sten, 2027-01-01.
+> **Status:** Merged, not released. Agreed with Sten, 2027-01-01.
 > **Context:** the last AI call the form side makes by itself ([39](39-conversational-preview-exploration.md),
 > [48](48-aiformaction-routing.md)). Done before repeaters ([66](66-repeater-target-fields.md)), so they have one
 > call path to work with.
@@ -19,7 +19,8 @@ AiGenerator::make()->…->continueConversation($conversationId, 'Make it shorter
 - Refused on a batch run, like `conversational()`.
 - It doesn't check whose conversation it is; the docs say so.
 - `AiFormAction` calls it with the generator of `buildPipelineGenerator()`, so an override of that method now
-  counts for the chat too. For the user nothing changes, files included: the action's own go along every turn.
+  counts for the chat too. For the user nothing changes, files included: the action's own go along every turn. Someone signed out
+  in the middle of a chat no longer continues it, as before.
 - Removed, as nothing calls them any more: `configureAgent()`, `resolveAiCallParams()` and
   `applyGenerationOptions()` (all protected).
 
