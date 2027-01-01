@@ -102,7 +102,7 @@ sequenceDiagram
         User->>Modal: type a follow-up message
         Modal->>LW: solarisRefinePreview(message)
         LW->>Action: refine(message, turnAttachments)
-        Action->>AI: continue conversation + new message
+        Action->>AI: AiGenerator::continueConversation(id, message)
         AI-->>Action: refined structured response
         Action->>LW: update solarisPreviewData + append turn
         LW->>Modal: re-render preview (loop)

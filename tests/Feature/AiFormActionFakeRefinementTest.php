@@ -7,13 +7,12 @@ use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiFormAction;
-use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Events\SolarisResponseFailed;
 use Statikbe\FilamentSolaris\Events\SolarisResponseReceived;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
-use Statikbe\FilamentSolaris\Tests\Fixtures\ApplyOptionsAiFormAction;
-use Statikbe\FilamentSolaris\Tests\Fixtures\ApplyOptionsFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ConversationalFormComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\CustomGeneratorAiFormAction;
+use Statikbe\FilamentSolaris\Tests\Fixtures\CustomGeneratorFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\PreviewFormComponent;
 
 beforeEach(function () {
@@ -159,19 +158,15 @@ it('warns about empty source fields under the fake, as without it', function () 
     $fake->assertNotCalled();
 });
 
-it('applies a subclass applyGenerationOptions() override on a refinement turn', function () {
-    ApplyOptionsAiFormAction::$appliedTo = [];
+it('uses a subclass\'s buildPipelineGenerator() for a refinement turn too', function () {
+    CustomGeneratorAiFormAction::$builds = 0;
     AiFormAction::fake(['summary' => 'Initial.'])->fakeRefinement(['summary' => 'Refined.']);
 
-    $component = Livewire::test(ApplyOptionsFormComponent::class)
+    $component = Livewire::test(CustomGeneratorFormComponent::class)
         ->fillForm(['title' => 'Test', 'body' => 'Content'])
-        ->callAction('generateWithOptionsOverride');
-
-    // The first call runs through AiGenerator, not the override.
-    expect(ApplyOptionsAiFormAction::$appliedTo)->toBe([]);
-
-    $component->call('solarisRefinePreview', 'Make it shorter');
+        ->callAction('refineCustom')
+        ->call('solarisRefinePreview', 'Make it shorter');
 
     expect($component->get('solarisPreviewData.values.summary'))->toBe('Refined.')
-        ->and(ApplyOptionsAiFormAction::$appliedTo)->toBe([ConversationalSolarisAgent::class]);
+        ->and(CustomGeneratorAiFormAction::$builds)->toBe(2);
 });

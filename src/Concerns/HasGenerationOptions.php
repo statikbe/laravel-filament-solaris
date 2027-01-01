@@ -4,7 +4,6 @@ namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
-use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 
@@ -81,13 +80,5 @@ trait HasGenerationOptions
             maxSteps: $maxSteps,
             topP: $topP !== null ? (float) $topP : null,
         );
-    }
-
-    /**
-     * Push the resolved options onto the agent (no-op for any option resolved to null).
-     */
-    protected function applyGenerationOptions(SolarisAgent $agent): void
-    {
-        $this->resolveGenerationOptions()->applyTo($agent);
     }
 }

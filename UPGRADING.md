@@ -6,7 +6,8 @@
 [fixed attributes](documentation/ai-generate-action.md#fixed-attributes--fixedattributes) on created
 records, queued class handlers without source rows,
 [field labels](documentation/ai-generate-action.md#field-labels--fieldlabels) in the review, and notifications
-that say [why a run failed](documentation/ai-generate-action.md#completion-handlers). There is no new migration.
+that say [why a run failed](documentation/ai-generate-action.md#completion-handlers). `AiGenerator` can
+[continue a conversation](documentation/ai-generator.md#conversational-calls). There is no new migration.
 
 1. **Check closure `->queued()` calls on `forModel()` handlers without `->sourceRecords()`.** When the
    closure returns true, the run is now queued if the handler is a class. Before, it silently ran
@@ -36,6 +37,10 @@ that say [why a run failed](documentation/ai-generate-action.md#completion-handl
    one entry per run, and missing credits or a wrong API key are `report()`ed.
 7. **If you published the review views** (`review/row`, `review/problem`): they get `$run` and use
    `$run->fieldLabel()`. Your copies keep working, without the labels.
+8. **The chat of an `AiFormAction` preview runs through `AiGenerator`**, like the first call. Only subclasses
+   notice: overrides of `configureAgent()`, `applyGenerationOptions()` and `resolveAiCallParams()` (removed)
+   and of `executeAiCall()` no longer affect it. Override `buildPipelineGenerator()`, which now counts for the
+   chat too.
 
 ## From 0.5.x to 0.6.0
 

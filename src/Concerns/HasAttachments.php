@@ -188,11 +188,22 @@ trait HasAttachments
     {
         return array_merge(
             $this->resolveAttachments($userInput),
+            $this->resolveTurnAttachments($turnAttachments),
+        );
+    }
+
+    /**
+     * The files supplied with one refinement turn.
+     *
+     * @param  array<string, mixed>  $turnAttachments  Livewire `[uuid => TemporaryUploadedFile]` shape.
+     * @return array<int, File>
+     */
+    protected function resolveTurnAttachments(array $turnAttachments): array
+    {
+        return FileUploadFactory::toAttachments(
             // Any request can fill this property: only uploads count, never a path.
-            FileUploadFactory::toAttachments(
-                array_filter($turnAttachments, fn (mixed $file): bool => $file instanceof UploadedFile),
-                $this->resolveAttachmentDisk(),
-            ),
+            array_filter($turnAttachments, fn (mixed $file): bool => $file instanceof UploadedFile),
+            $this->resolveAttachmentDisk(),
         );
     }
 

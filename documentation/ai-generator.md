@@ -98,6 +98,22 @@ $result = AiGenerator::make()
     ->runInline();
 ```
 
+Send the next message with `continueConversation()`, on a generator built like the first:
+
+```php
+$next = $generator()->continueConversation($result->conversationId, 'Make it shorter');
+
+$next->data['reply'];   // the whole answer again
+```
+
+- It is stored in the same conversation, for the same user. Run laravel/ai's conversation migrations first
+  (see [the requirements](ai-form-action.md#conversational-refinement)). Without a user the first call
+  stores nothing, so there is no id to continue with.
+- A third argument takes files for this message. The conversation has the earlier ones: the generator's
+  `attachments()` are not sent again.
+- **Check whose conversation it is** before you use an id that came from a request: Solaris doesn't.
+- An AI error throws an `AiException`, as in `runInline()`.
+
 Conversational mode only applies to a single call. Combining it with a batch run (`inputRows()` / `resultsTo()`) throws an `InvalidArgumentException`.
 
 ## Schemas from a model and sanitizers

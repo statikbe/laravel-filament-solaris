@@ -348,9 +348,7 @@ it('applies temperature, maxTokens, maxSteps, and topP to the agent', function (
 
     $agent = new SolarisAgent;
 
-    $ref = new ReflectionMethod($action, 'applyGenerationOptions');
-    $ref->setAccessible(true);
-    $ref->invoke($action, $agent);
+    (new ReflectionMethod($action, 'resolveGenerationOptions'))->invoke($action)->applyTo($agent);
 
     expect($agent->temperature())->toBe(0.9)
         ->and($agent->maxTokens())->toBe(2000)

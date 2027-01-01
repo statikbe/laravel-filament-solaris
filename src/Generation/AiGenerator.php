@@ -350,12 +350,27 @@ class AiGenerator
      */
     public function attachments(array $attachments): static
     {
-        $this->attachments = array_map(
-            static fn (mixed $file): mixed => $file instanceof UploadedFile ? UploadedAttachment::make($file) : $file,
-            $attachments,
-        );
+        $this->attachments = self::toFiles($attachments);
 
         return $this;
+    }
+
+    /** @return array<int, File> */
+    public function getAttachments(): array
+    {
+        return $this->attachments;
+    }
+
+    /**
+     * @param  array<int, File|UploadedFile>  $files
+     * @return array<int, File>
+     */
+    private static function toFiles(array $files): array
+    {
+        return array_map(
+            static fn (mixed $file): mixed => $file instanceof UploadedFile ? UploadedAttachment::make($file) : $file,
+            $files,
+        );
     }
 
     /**
@@ -856,6 +871,26 @@ class AiGenerator
         }
 
         return $this->runSingleStructuredCall();
+    }
+
+    /**
+     * One more turn of a {@see conversational()} single call (spec 72): `$message`
+     * is sent with the conversation so far, this generator's prompt and schema
+     * apply again. The result is a whole new answer.
+     *
+     * It doesn't check whose conversation it is: never take the id from a request.
+     *
+     * @param  string|null  $conversationId  {@see GenerationResult::$conversationId}; null starts a conversation
+     * @param  array<int, File|UploadedFile>  $files  for this message; the conversation has the earlier ones, so ->attachments() are not sent again
+     *
+     * @throws AiException
+     */
+    public function continueConversation(?string $conversationId, string $message, array $files = []): GenerationResult
+    {
+        $this->conversational = true;
+        $this->validateRun(queued: false, options: null);
+
+        return $this->runSingleStructuredCall($message, $conversationId, self::toFiles($files));
     }
 
     /**
@@ -3776,13 +3811,21 @@ class AiGenerator
         return $this->wrapFields($resolver);
     }
 
-    protected function runSingleStructuredCall(): GenerationResult
+    /**
+     * The one call without rows: the prompt, or `$message` as the next turn of a
+     * conversation ({@see continueConversation()}).
+     *
+     * @param  array<int, File>  $files  with the message
+     */
+    protected function runSingleStructuredCall(?string $message = null, ?string $conversationId = null, array $files = []): GenerationResult
     {
         $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
 
         $schemaResolver = $this->resolveSingleCallSchemaResolver();
 
-        SolarisPromptLogger::logPrompt($prompt, $schemaResolver);
+        if ($message === null) {
+            SolarisPromptLogger::logPrompt($prompt, $schemaResolver);
+        }
 
         $agent = $this->conversational ? new ConversationalSolarisAgent : new SolarisAgent;
         $agent->configure($prompt, [], $schemaResolver);
@@ -3791,7 +3834,9 @@ class AiGenerator
             $user = $this->hasUser ? $this->user : auth()->user();
 
             if ($user !== null) {
-                $agent->forUser($user);
+                $agent->continueOrStart($conversationId, $user);
+            } elseif ($conversationId !== null) {
+                $agent->continue($conversationId);
             }
         }
 
@@ -3803,7 +3848,9 @@ class AiGenerator
 
         SolarisPromptLogger::logAgentSchema($agent);
 
-        $response = $this->callAgent($agent, $prompt);
+        $response = $message === null
+            ? $this->callAgent($agent, $prompt)
+            : $this->callAgent($agent, $message, $files, refinement: true);
 
         $raw = $response->toArray();
 
@@ -3824,7 +3871,7 @@ class AiGenerator
      *
      * @param  ?array<int, File>  $attachments  the call's files; null = the run-level ->attachments()
      * @param  array<int, array<string, mixed>|Model>  $rows  the rows the call is about (see {@see AiCallDescriptor})
-     * @param  bool  $refinement  a refine turn on a staged run (see {@see refine()})
+     * @param  bool  $refinement  a refine turn on a staged run ({@see refine()}) or a continued conversation
      */
     protected function callAgent(SolarisAgent $agent, string $prompt, ?array $attachments = null, array $rows = [], bool $refinement = false): StructuredAgentResponse
     {

@@ -2,11 +2,20 @@
 
 use Illuminate\Foundation\Auth\User;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Ai\Exceptions\AiException;
+use Laravel\Ai\Files\Base64Document;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
+use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Sanitizers\StripTagsSanitizer;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 beforeEach(function () {
     // Persisting a conversation for a user needs laravel/ai's conversation tables.
@@ -76,4 +85,70 @@ it('ignores the agent class when the single-call seam is set', function () {
         ->runInline();
 
     expect($result->data)->toBe(['t' => 'seam']);
+});
+
+// ── Continuing (spec 72) ─────────────────────────────────────────
+
+function continuedGenerator(): AiGenerator
+{
+    return AiGenerator::make()
+        ->prompt('Draft a reply.')
+        ->schema(fn ($schema) => ['reply' => $schema->string()])
+        ->attachments([new Base64Document(base64_encode('first'), 'text/plain')])
+        ->conversational();
+}
+
+function continuingUser(int $id = 1): User
+{
+    return (new User)->forceFill(['id' => $id]);
+}
+
+it('continues a conversation with a message and its own files', function () {
+    $user = continuingUser();
+    AiGenerator::fake(['_message' => 'Done.', 'reply' => 'Short.']);
+
+    $first = continuedGenerator()->forUser($user)->runInline();
+    $next = continuedGenerator()->forUser($user)->continueConversation(
+        $first->conversationId,
+        'Make it shorter',
+        [new Base64Document(base64_encode('second'), 'text/plain')],
+    );
+
+    expect($next->data)->toBe(['_message' => 'Done.', 'reply' => 'Short.'])
+        ->and($next->conversationId)->toBe($first->conversationId)
+        ->and(DB::table('agent_conversation_messages')->where('conversation_id', $first->conversationId)->count())->toBe(4);
+
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->prompt === 'Make it shorter'
+        && $prompt->agent->instructions() === 'Draft a reply.'
+        && $prompt->attachments->map(fn ($file): string => $file->content())->all() === ['second']);
+});
+
+it('starts a conversation when there is none to continue', function () {
+    AiGenerator::fake(['reply' => 'Hi.']);
+
+    expect(continuedGenerator()->forUser(continuingUser())->continueConversation(null, 'Say hi')->conversationId)->toBeString();
+});
+
+it('continues a conversation without a user', function () {
+    AiGenerator::fake(['reply' => 'Hi.']);
+    $id = continuedGenerator()->forUser(continuingUser())->runInline()->conversationId;
+
+    $result = continuedGenerator()->forUser(null)->continueConversation($id, 'And now?');
+
+    expect($result->data)->toBe(['reply' => 'Hi.'])
+        ->and(DB::table('agent_conversation_messages')->where('conversation_id', $id)->count())->toBe(4);
+});
+
+it('sanitizes a continued answer and throws what the call throws', function () {
+    AiGenerator::fake(['reply' => '<b>Hi</b>']);
+    expect(continuedGenerator()->sanitize(new StripTagsSanitizer)->forUser(null)->continueConversation(null, 'x')->data['reply'])->toBe('Hi');
+
+    AiGeneratorFake::reset();
+    AiGenerator::fakeError('down');
+    expect(fn () => continuedGenerator()->forUser(null)->continueConversation(null, 'x'))->toThrow(AiException::class, 'down');
+});
+
+it('does not continue a conversation on a batch run', function () {
+    expect(fn () => AiGenerator::make()->forModel(SeedCategory::class)->inputRows(Rows::extract())->resultsTo(Create::records())->continueConversation(null, 'x'))
+        ->toThrow(InvalidArgumentException::class, 'only supported on a single call');
 });

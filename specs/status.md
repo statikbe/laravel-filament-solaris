@@ -11,8 +11,8 @@
 
 | | |
 |---|---|
-| Suite | 2975 Pest tests (2027-01-01), PHPStan level 5 |
-| Numbered specs | 71 in `specs/` |
+| Suite | 2980 Pest tests (2027-01-01), PHPStan level 5 |
+| Numbered specs | 72 in `specs/` |
 | Release | 0.6.0 (2026-12-31), on GitHub and Packagist |
 | In use | Manabi (photo import with review, since 0.5.1) |
 
@@ -66,6 +66,7 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 | **0.5.2** ✅ | Extract an unknown number of records (F2), uploads in `AiGenerator` (F11), docs publish tag (F3) | [68](68-extract-records-and-uploads.md), released |
 | **0.6** ✅ | Show the attachment in the review (F9) and delete files when a review closes (F7); design together | [69](69-files-in-the-review.md), released |
 | **0.7** | Private run data (F5), queue a class handler without source rows from `AiGenerateAction` (F4), fixed attributes on created records (F6) | [70](70-run-data-queued-handlers-fixed-attributes.md), merged, not released |
+| | The preview chat through `AiGenerator` | [72](72-continue-conversation.md), implemented |
 | | Labels for schema fields (F8), a reason in the failure notification (F10) | [71](71-field-labels-and-failure-reasons.md), merged, not released |
 | **0.8** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
 | **Later** | Repeater as a target field | [66](66-repeater-target-fields.md), proposal |
@@ -91,7 +92,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 |---|---|---|
 | `AiGenerator` owns single + batch, inline + queued (specs 36–38) | ✅ merged | The action is a thin translator; `ProcessChunkJob` shares `RecordWriter` / `RecordsSchemaBuilder` with the inline path |
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
-| Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ merged + pushed (2026-11-23) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` is unchanged |
+| Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ merged + pushed (2026-11-23) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` followed in [spec 72](72-continue-conversation.md) |
 | Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
 | Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🔧 in slices | Approach A + staged-write-on-approve settled. Slice 1 = spec 59 (generate side), slice 2 = spec 60 (review page + queued staging), then the review UX round and spec 61. Next: hand editing, guidance re-run, one-row review, the form side |
 | Review generated rows before writing ([spec 59](59-review-generated-rows.md)) | ✅ merged + pushed | `AiGenerateAction::withPreview()` / `->previewSlideOver()`; headless `stageInline()` / `refine()` / `commit()` / `discard()`; `solaris_staged_records`; `ReviewStagedRun` component + `HostsStagedReview`; staged pruning window. Browser-checked 2026-12-07/09 in `../filament4-tester` |

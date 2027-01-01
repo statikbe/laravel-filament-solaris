@@ -10,11 +10,8 @@ use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Providers\Tools\ProviderTool;
-use Laravel\Ai\Responses\StructuredAgentResponse;
 use LogicException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
-use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
-use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
@@ -25,13 +22,11 @@ use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Prompts\ViewPromptBuilder;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
-use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\FactorySchema;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\PreviewSelection;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
-use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 
 /**
  * Text-generation pipeline plumbing for Solaris actions.
@@ -473,19 +468,6 @@ trait HasPromptPipeline
     }
 
     /**
-     * Resolve the provider, model, and timeout for the AI call.
-     *
-     * @return array{provider: Lab|array|string|null, model: ?string, timeout: ?int}
-     */
-    protected function resolveAiCallParams(): array
-    {
-        return [
-            ...$this->resolveProviderAndModel(),
-            'timeout' => $this->resolveTimeout(),
-        ];
-    }
-
-    /**
      * Apply AI results to the form, or store for preview.
      *
      * @param  array<string, mixed>  $aiResponse
@@ -517,32 +499,6 @@ trait HasPromptPipeline
     protected function resolvePipelineTools(): ?iterable
     {
         return $this->pipelineTools !== null ? $this->evaluate($this->pipelineTools) : null;
-    }
-
-    /**
-     * Configure the agent's prompt, schema and tools (refinement turns). With
-     * field metadata on, every target field's schema is wrapped in a
-     * {value, ...metadata} envelope.
-     *
-     * @param  array<string, ComponentFactory>  $factories
-     */
-    protected function configureAgent(SolarisAgent $agent, string $prompt, array $factories): void
-    {
-        $tools = $this->resolvePipelineTools();
-
-        if ($tools !== null) {
-            $agent->withTools($tools);
-        }
-
-        $metadata = $this->getFieldMetadata();
-
-        if ($metadata === null) {
-            $agent->configure($prompt, $factories);
-
-            return;
-        }
-
-        $agent->configure($prompt, [], $metadata->wrap(FactorySchema::resolver($factories)));
     }
 
     /**
@@ -839,8 +795,9 @@ trait HasPromptPipeline
     }
 
     /**
-     * Run a refinement turn: one conversational call continuing the preview's
-     * conversation (the test fakes answer it through laravel/ai).
+     * Run a refinement turn: continue the preview's conversation through
+     * {@see AiGenerator::continueConversation()}, on the same generator as the
+     * first call ({@see buildPipelineGenerator()}).
      *
      * @param  array<string, mixed>  $previewData
      * @param  array<string, mixed>  $turnAttachments
@@ -852,57 +809,31 @@ trait HasPromptPipeline
 
         [$prompt, $factories] = $this->buildPrompt($sourceData, $userInput);
 
-        $agent = new ConversationalSolarisAgent;
-        $this->configureAgent($agent, $prompt, $factories);
+        $generator = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput)
+            ->callDetails($userInput, $sourceData);
 
-        $this->applyGenerationOptions($agent);
+        try {
+            $answer = $generator->continueConversation(
+                $previewData['conversationId'] ?? null,
+                $message,
+                [...$generator->getAttachments(), ...$this->resolveTurnAttachments($turnAttachments)],
+            );
+        } catch (AiException $e) {
+            // The generator already fired SolarisResponseFailed.
+            SolarisNotification::sendAiErrorNotification($e, $this->getName());
 
-        $user = auth()->user();
-
-        if ($user !== null) {
-            // No id when the first call ran without a user: start one instead.
-            $agent->continueOrStart($previewData['conversationId'] ?? null, $user);
-        }
-
-        SolarisPromptLogger::logAgentSchema($agent);
-
-        $attachments = $this->resolveAttachmentsForTurn($userInput, $turnAttachments);
-
-        $callParams = $this->resolveAiCallParams();
-
-        /** @var StructuredAgentResponse|null $response */
-        $response = $this->executeAiCall(
-            fn () => $agent->prompt($message, $attachments, ...array_values($callParams)),
-            $callParams['provider'],
-            $callParams['model'],
-            descriptor: new AiCallDescriptor(
-                name: $this->getName(),
-                userInput: $userInput,
-                sourceData: $sourceData,
-                prompt: $message,
-                provider: $callParams['provider'],
-                model: $callParams['model'],
-                timeout: $callParams['timeout'],
-                options: $this->resolveGenerationOptions(),
-                refinement: true,
-            ),
-        );
-
-        if ($response === null) {
             return;
         }
 
-        $aiResponse = $response->toArray();
-
         // Keep the conversation this turn ran in (a new one when the preview
         // had none), so the next turn continues it.
-        $conversationId = $response->conversationId ?? $previewData['conversationId'] ?? null;
-        $this->getLivewire()->solarisPreviewData = [...$this->getLivewire()->solarisPreviewData, 'conversationId' => $conversationId];
+        $this->getLivewire()->solarisPreviewData = [
+            ...$this->getLivewire()->solarisPreviewData,
+            'conversationId' => $answer->conversationId ?? $previewData['conversationId'] ?? null,
+        ];
 
-        SolarisPromptLogger::logResponse($aiResponse, $conversationId);
-
-        $result = $this->transformResponse($aiResponse, $factories);
-        $this->updatePreviewData($result, $factories, $aiResponse);
+        $result = $this->transformResponse($answer->data, $factories);
+        $this->updatePreviewData($result, $factories, $answer->data);
     }
 
     /**

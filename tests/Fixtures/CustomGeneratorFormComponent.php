@@ -6,9 +6,12 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\FormsComponent;
 use Filament\Schemas\Schema;
+use Statikbe\FilamentSolaris\Concerns\InteractsWithSolarisPreview;
 
 class CustomGeneratorFormComponent extends FormsComponent
 {
+    use InteractsWithSolarisPreview;
+
     /** @var array<string, mixed> */
     public array $data = [];
 
@@ -43,5 +46,14 @@ class CustomGeneratorFormComponent extends FormsComponent
     public function render(): string
     {
         return '<div>{{ $this->form }}</div>';
+    }
+
+    public function refineCustomAction(): CustomGeneratorAiFormAction
+    {
+        return CustomGeneratorAiFormAction::make('refineCustom')
+            ->sourceFields(['title', 'body'])
+            ->targetField('summary')
+            ->prompt('Summarize.')
+            ->conversational();
     }
 }

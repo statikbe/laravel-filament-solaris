@@ -117,7 +117,7 @@ function failRows(array $failures): void
 /** @return array{0: string, 1: ?string} the last notification's title and text */
 function lastTold(): array
 {
-    $data = test()->user->fresh()->notifications()->get()->last()->data;
+    $data = test()->user->fresh()->notifications()->reorder('rowid')->get()->last()->data;
 
     return [$data['title'], $data['body']];
 }
