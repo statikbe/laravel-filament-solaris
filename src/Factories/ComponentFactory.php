@@ -53,6 +53,20 @@ abstract class ComponentFactory implements ComponentFactoryContract
     }
 
     /**
+     * The same factory for this field in another item of its repeater, which can
+     * have rules of its own.
+     *
+     * @internal
+     */
+    public function forItem(Component $component): static
+    {
+        $factory = clone $this;
+        $factory->component = $component;
+
+        return $factory;
+    }
+
+    /**
      * Get the Filament component this factory wraps.
      */
     public function getComponent(): Component

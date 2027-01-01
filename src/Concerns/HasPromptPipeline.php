@@ -578,7 +578,7 @@ trait HasPromptPipeline
             }
 
             try {
-                $formValue = $factory->toFormValue($aiValue);
+                $formValue = $factory->mapValues($factory->toFormValue($aiValue), $fieldName, $this->applySanitizer(...));
 
                 if ($factory->changesNothing($formValue)) {
                     $unchangedLabels[] = $this->resolveFieldLabel($fieldName);
@@ -586,7 +586,7 @@ trait HasPromptPipeline
                     continue;
                 }
 
-                $values[$fieldName] = $factory->mapValues($formValue, $fieldName, $this->applySanitizer(...));
+                $values[$fieldName] = $formValue;
                 $filledLabels[] = $this->resolveFieldLabel($fieldName);
             } catch (\Throwable $e) {
                 // Route via report() so the app's exception tracker

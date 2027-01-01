@@ -45,6 +45,7 @@ With `Update` nothing is added, even if the prompt asks for it.
 - Per item the fields it may change, and the other fields the user sees as read-only context. Otherwise
   `targetItemFields('words', ['example'])` would ask for an example without showing the word. What spec 66 keeps
   from the AI in a source repeater stays out here too: hidden fields, passwords and files.
+- The options of a field in that item, when they differ from those of a new one.
 - Untouched blank items are left out.
 - Nested repeaters are numbered within their own item.
 
@@ -63,6 +64,9 @@ Only the items it changes, each with its number and the changed fields.
 
 - With [`strictSchema()`](73-strict-schema-and-provider-options.md) a field can't be left out. The AI is then
   asked to repeat the values it doesn't change, and `null` still means empty.
+- Required, hidden, disabled and options are those of the item itself, not of a new one. A value that is no longer an
+  option stays when the AI repeats it; an option of another item is ignored.
+- In the preview chat each answer replaces the earlier one, and the prompt says so.
 - A `->simple()` repeater has objects with a number and a value here, instead of plain values.
 - A nested repeater follows the same mode, matched by number, unless `targetItems('words.examples', …)` sets
   another. `Replace` is refused there: the preview wouldn't show which records go.
@@ -133,3 +137,9 @@ General code doesn't ask which class a factory is (Sten, 2027-01-01). These meth
 - `UpdateAndAppend` with and without room; `Update` with an item without a number.
 - Tampered preview data: unknown keys and fields.
 - On all CI combinations: Laravel 12 and 13, oldest and newest versions.
+
+## Known limit
+
+With `->generateUuidUsing(false)` items have numbers as keys. When the user deletes the last item while a preview is
+open and adds another, that one gets the same key. A change to a field that is empty in both is then written to the new
+item.

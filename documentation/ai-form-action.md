@@ -88,7 +88,8 @@ AiFormAction::make('words')
 - **Settings of an item field** go by path: `->targetHint('words.answer', …)`, `->targetScope('words.category_id', …)`,
   `->sanitizeField('words.text', …)`. An item field without a sanitizer of its own takes that of its repeater, then
   the action's.
-- A closure on an item field that reads another one (`$get('kind')`) sees a new, empty item when the AI is asked.
+- A closure on an item field that reads another one (`$get('kind')`) sees a new, empty item when the AI is asked for
+  new items.
 
 **Replacing the items**
 
@@ -114,7 +115,12 @@ whatever the prompt asks.
 
 - **Fields the AI may not change** are sent as context: those you leave out of `->targetItemFields()` and disabled ones.
   So it can write an example without being allowed to touch the word. Hidden fields, passwords and files are not sent.
+- **Each item keeps its own rules:** what is required, hidden or disabled in it, and its options. An option that is gone
+  from the list stays as long as the AI repeats it. Options of a select with `->relationship()` are loaded once, as
+  those of a new item.
 - **Emptying a field:** the AI can, unless the field is required.
+- **Rich text** is sent as HTML, with its formatting and with the settings of custom blocks in it. Leave the field out of
+  `->targetItemFields()` when those hold something the AI shouldn't see.
 - **With [`->strictSchema()`](configuration.md#strict-schemas--strictschema)** the AI has to repeat the values it doesn't
   change. That costs more output, and it can change one by mistake. Use `->withPreview()` with it.
 - **`->withPreview()`** is optional. It shows the old and the new value of each changed field. What the user does to the

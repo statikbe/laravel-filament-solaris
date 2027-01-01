@@ -89,6 +89,43 @@ final class StrictSchema
         return self::allowNull((clone $type)->nullable());
     }
 
+    /**
+     * The only values the type allows, or those in its list; null for any.
+     *
+     * @return array<int, mixed>|null
+     */
+    public static function allowedValues(Type $type): ?array
+    {
+        return self::get($type, 'enum') ?? ($type instanceof ArrayType && self::get($type, 'items') !== null
+            ? self::get(self::get($type, 'items'), 'enum')
+            : null);
+    }
+
+    /**
+     * The type with more {@see allowedValues()}, if it has a list of them.
+     *
+     * @param  array<int, mixed>  $values
+     */
+    public static function alsoAllow(Type $type, array $values): Type
+    {
+        $allowed = self::allowedValues($type);
+
+        if ($allowed === null || $values === []) {
+            return $type;
+        }
+
+        $type = clone $type;
+        $allowed = array_values(array_unique([...$allowed, ...$values], SORT_REGULAR));
+
+        if (self::get($type, 'enum') !== null) {
+            return $type->enum($allowed);
+        }
+
+        self::set($type, 'items', (clone self::get($type, 'items'))->enum($allowed));
+
+        return $type;
+    }
+
     private static function convertType(Type $type): Type
     {
         $type = clone $type;

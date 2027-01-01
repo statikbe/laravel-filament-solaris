@@ -1,5 +1,7 @@
 <?php
 
+use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
@@ -9,6 +11,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\ObjectType;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\Events\PromptingAgent;
@@ -19,6 +22,7 @@ use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Testing\AiFormActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\RepeaterFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\Word;
+use Statikbe\FilamentSolaris\Tests\Fixtures\WordCategory;
 use Statikbe\FilamentSolaris\Tests\Fixtures\WordExample;
 use Statikbe\FilamentSolaris\Tests\Fixtures\WordList;
 
@@ -242,6 +246,118 @@ it('sanitizes changed and added values, each by its own path', function () {
 
     expect(array_column($page->get('data.words'), 'text'))->toBe(['HUIS', 'boom', 'lopen', 'KAT'])
         ->and($page->get('data.words.record-1.answer'))->toBe('x');
+});
+
+// ── Each item by its own rules ───────────────────────────────────
+
+/** A list without records: these items, and the AI's answer on them. Returns the items after it. */
+function changeItems(array $fields, array $items, array $answer, ?Closure $configure = null, RepeaterWrite $write = RepeaterWrite::Update, ?Closure $repeater = null): array
+{
+    $page = updateForm($answer, configure: $configure, write: $write, repeater: fn () => ($repeater ?? fn (Repeater $r): Repeater => $r)(Repeater::make('words')->schema($fields)))
+        ->fillForm(['words' => $items])->callAction('fill')->assertHasNoErrors();
+
+    return array_values($page->get('data.words'));
+}
+
+it('keeps an option that is gone when the AI repeats it', function (Field $field, mixed $state, mixed $answer, mixed $after, bool $strict) {
+    expect(changeItems([TextInput::make('text'), $field], ['a' => ['text' => 'hius', 'kind' => $state]], [['_number' => 1, 'text' => 'huis', 'kind' => $answer]], fn (AiFormAction $action): AiFormAction => $action->strictSchema($strict)))
+        ->toBe([['text' => 'huis', 'kind' => $after]])
+        // Strict: it has to be possible to repeat it.
+        ->and(json_encode(test()->asked['items']['properties']['kind']))->toContain('"old"');
+})->with([
+    'a list' => [fn () => CheckboxList::make('kind')->options(['a' => 'A', 'b' => 'B']), ['a', 'old'], ['a', 'old'], ['a', 'old']],
+    'a list with one more' => [fn () => Select::make('kind')->multiple()->options(['a' => 'A', 'b' => 'B']), ['a', 'old'], ['a', 'old', 'b'], ['a', 'b', 'old']],
+    'a list with one less' => [fn () => Select::make('kind')->multiple()->options(['a' => 'A', 'b' => 'B']), ['a', 'old'], ['old'], ['old']],
+    // `old` is in the label of another option, which it would be taken for.
+    'a select' => [fn () => Select::make('kind')->options(['g' => 'Gold']), 'old', 'old', 'old'],
+])->with([true, false]);
+
+it('gives the options of the item itself, and refuses those of another', function (string $answer, string $after) {
+    $items = changeItems([
+        TextInput::make('kind'),
+        Select::make('text')->options(fn (Get $get): array => $get('kind') === 'n' ? ['de' => 'De', 'het' => 'Het'] : ['inf' => 'Infinitive']),
+    ], ['a' => ['kind' => 'n', 'text' => 'de'], 'b' => ['kind' => 'v', 'text' => 'inf']], [['_number' => 1, 'text' => $answer]]);
+
+    expect($items[0]['text'])->toBe($after)
+        ->and(shownItems()[0]['_options']['text'])->toContain('het (Het)')
+        ->and(shownItems()[1])->not->toHaveKey('_options')
+        ->and(json_encode(test()->asked['items']['properties']['text']))->toContain('"inf"')->toContain('"het"');
+})->with([['het', 'het'], ['inf', 'de']]);
+
+it('goes by what is required and visible in the item', function () {
+    $fields = [
+        TextInput::make('kind'),
+        TextInput::make('text')->required(fn (Get $get): bool => $get('kind') === 'n'),
+        TextInput::make('answer')->visible(fn (Get $get): bool => $get('kind') === 'n'),
+    ];
+
+    expect(changeItems($fields, ['a' => ['kind' => 'n', 'text' => 'x', 'answer' => 'h'], 'b' => ['kind' => 'v', 'text' => 'y', 'answer' => 'secret']], [
+        ['_number' => 1, 'text' => null, 'answer' => 'new'], ['_number' => 2, 'text' => null, 'answer' => 'new'],
+    ], fn (AiFormAction $action): AiFormAction => $action->targetItemFields('words', ['text', 'answer'])))->toBe([
+        ['kind' => 'n', 'text' => 'x', 'answer' => 'new'], ['kind' => 'v', 'text' => null, 'answer' => 'secret'],
+    ])->and(test()->prompted)->not->toContain('secret');
+});
+
+it('leaves a disabled field alone that has a schema of its own', function () {
+    expect(changeItems([TextInput::make('kind'), TextInput::make('text')->disabled(fn (Get $get): bool => $get('kind') === 'n')->dehydrated()],
+        ['a' => ['kind' => 'n', 'text' => 'locked'], 'b' => ['kind' => 'v', 'text' => 'open']],
+        [['_number' => 1, 'text' => 'x'], ['_number' => 2, 'text' => 'x']],
+        fn (AiFormAction $action): AiFormAction => $action->targetSchema('words.text', fn ($schema) => $schema->string())))
+        ->toBe([['kind' => 'n', 'text' => 'locked'], ['kind' => 'v', 'text' => 'x']]);
+});
+
+it('keeps an item that it empties while it adds another', function () {
+    expect(changeItems([TextInput::make('text')], ['a' => ['text' => 'one'], 'b' => ['text' => 'two']], [['_number' => 1, 'text' => null], ['text' => 'new']], write: RepeaterWrite::UpdateAndAppend))
+        ->toBe([['text' => null], ['text' => 'two'], ['text' => 'new']]);
+});
+
+it('writes a field that another change disables, and does not blame the user', function () {
+    $items = changeItems([TextInput::make('kind'), TextInput::make('text')->disabled(fn (Get $get): bool => $get('kind') === 'v')->dehydrated()],
+        ['a' => ['kind' => 'n', 'text' => 'x']], [['_number' => 1, 'kind' => 'v', 'text' => 'y']]);
+
+    expect($items)->toBe([['kind' => 'v', 'text' => 'y']]);
+});
+
+it('sees no change in a value that is sanitized back to what it was', function () {
+    updateForm([['_number' => 1, 'text' => '<b>hius</b>']], configure: fn (AiFormAction $action): AiFormAction => $action->sanitize(fn (mixed $value): string => strip_tags((string) $value)))
+        ->callAction('fill')->assertNotified("The AI found nothing to fill or change in 'Words'.");
+});
+
+it('calls the hook of the repeater once, also when nothing can be added', function (Closure $limit) {
+    $calls = 0;
+    changeItems([TextInput::make('text')], ['a' => ['text' => 'one']], [['_number' => 1, 'text' => 'uno'], ['text' => 'new']], write: RepeaterWrite::UpdateAndAppend,
+        repeater: function (Repeater $repeater) use (&$calls, $limit): Repeater {
+            return $limit($repeater)->afterStateUpdated(function () use (&$calls): void {
+                $calls++;
+            });
+        });
+
+    // And once by fillForm().
+    expect($calls)->toBe(2);
+})->with([[fn (Repeater $r) => $r], [fn (Repeater $r) => $r->addable(false)], [fn (Repeater $r) => $r->maxItems(1)]]);
+
+it('shows two read-only fields with the same label', function () {
+    changeItems([TextInput::make('text'), TextInput::make('a')->label('Note')->disabled(), TextInput::make('b')->label('Note')->disabled()], ['x' => ['text' => 't', 'a' => 'A', 'b' => 'B']], []);
+
+    expect(shownItems()[0]['_read_only'])->toBe(['Note' => 'A', 'Note (b)' => 'B']);
+});
+
+it('loads related options once for all items', function () {
+    Schema::create('word_categories', function ($table) {
+        $table->id();
+        $table->string('name');
+    });
+    Schema::table('words', fn ($table) => $table->foreignId('category_id')->nullable());
+    WordCategory::create(['name' => 'Noun']);
+    Word::query()->insert(array_fill(0, 30, ['list_id' => $this->list->id, 'text' => 'x', 'category_id' => 1]));
+    $page = updateForm([['_number' => 1, 'text' => 'huis']], [TextInput::make('text'), Select::make('category_id')->relationship('category', 'name')->searchable()->preload()]);
+    $queries = 0;
+    DB::listen(function ($query) use (&$queries): void {
+        $queries += (int) str_contains($query->sql, 'limit 10000');
+    });
+    $page->callAction('fill');
+
+    expect($queries)->toBe(1);
 });
 
 // ── Lists in items ───────────────────────────────────────────────

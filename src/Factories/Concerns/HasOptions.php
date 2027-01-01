@@ -3,6 +3,7 @@
 namespace Statikbe\FilamentSolaris\Factories\Concerns;
 
 use Filament\Forms\Components\Select;
+use Filament\Schemas\Components\Component;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -69,6 +70,18 @@ trait HasOptions
     protected function resolvedFuzzyThreshold(): float
     {
         return $this->fuzzyThreshold ?? FilamentSolaris::config()->getOptionFuzzyThreshold();
+    }
+
+    /** Related records are loaded once for all items; other options can depend on a field of the item. */
+    public function forItem(Component $component): static
+    {
+        $factory = parent::forItem($component);
+
+        if (! method_exists($component, 'hasRelationship') || ! $component->hasRelationship()) {
+            $factory->resolvedOptions = null;
+        }
+
+        return $factory;
     }
 
     /** The keys as strings, as the schema lists them. */

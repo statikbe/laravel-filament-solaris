@@ -68,7 +68,7 @@ class RepeaterFactory extends ComponentFactory
     public function responseSchema(JsonSchemaTypeFactory $schema): Type
     {
         if ($this->write()->updates()) {
-            return $this->changesSchema($schema);
+            return $this->changesSchema($schema, $this->startingPoint()['state'] ?? []);
         }
 
         $types = array_map(fn (ComponentFactory $factory): Type => $factory->responseSchema($schema), $this->itemFactories());
@@ -158,11 +158,14 @@ class RepeaterFactory extends ComponentFactory
             : $this->addNewItems(array_values($formValue));
     }
 
-    /** @param  list<mixed>  $items */
-    private function addNewItems(array $items): WriteResult
+    /**
+     * @param  list<mixed>  $items
+     * @param  array<array-key, mixed>|null  $kept  the items that stay, by key; default: all but the blank ones
+     */
+    private function addNewItems(array $items, ?array $kept = null): WriteResult
     {
         $repeater = $this->repeater();
-        $kept = $this->keptItems();
+        $kept = $kept === null ? $this->keptItems() : array_intersect_key($repeater->getRawState() ?? [], $kept);
 
         // Nothing to add is no reason to empty the list. A list in a new item only loses its blank one.
         if ($items === [] && $this->replacesItems()) {
@@ -333,11 +336,23 @@ class RepeaterFactory extends ComponentFactory
             $value = $this->isForThePrompt($component) ? $this->contextOfField($component, $field, $this->stateIn($state, $field)) : null;
 
             if ($value !== null) {
-                $context[$this->labelOf($component, $field)] = $value;
+                $context[$this->keyFor($component, $field, $context)] = $value;
             }
         }
 
         return $context;
+    }
+
+    /**
+     * The label of a field, with its name when another one has the same label.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    private function keyFor(Field $component, string $field, array $context): string
+    {
+        $label = $this->labelOf($component, $field);
+
+        return array_key_exists($label, $context) ? "{$label} ({$field})" : $label;
     }
 
     /** Null for nothing to show. */
@@ -561,7 +576,9 @@ class RepeaterFactory extends ComponentFactory
         }
 
         $chosen = $this->targets?->itemFields($this->path);
-        $fields = $this->fieldsOf($this->itemTemplate($this->repeater()));
+        $fields = $this->write()->updates()
+            ? $this->fieldsOfAnyItem()
+            : $this->fieldsOf($this->itemTemplate($this->repeater()));
         $factories = [];
 
         foreach ($chosen ?? array_keys($fields) as $field) {
