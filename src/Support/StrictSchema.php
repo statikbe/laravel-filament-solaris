@@ -96,9 +96,9 @@ final class StrictSchema
      */
     public static function allowedValues(Type $type): ?array
     {
-        return self::get($type, 'enum') ?? ($type instanceof ArrayType && self::get($type, 'items') !== null
-            ? self::get(self::get($type, 'items'), 'enum')
-            : null);
+        $items = $type instanceof ArrayType ? self::get($type, 'items') : null;
+
+        return self::get($type, 'enum') ?? ($items === null ? null : self::get($items, 'enum'));
     }
 
     /**

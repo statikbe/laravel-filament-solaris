@@ -663,8 +663,9 @@ trait HasPromptPipeline
         // Of changed items the user hears how many, instead of that the field was filled.
         foreach ($results as $fieldName => $result) {
             if ($result->changed !== null) {
-                $filledLabels = array_values(array_diff($filledLabels, [$this->resolveFieldLabel($fieldName)]));
-                SolarisNotification::sendItemsChanged($this->resolveFieldLabel($fieldName), $result);
+                $label = $this->resolveFieldLabel($fieldName);
+                $filledLabels = array_values(array_diff($filledLabels, [$label]));
+                SolarisNotification::sendItemsChanged($label, $result);
             }
         }
 

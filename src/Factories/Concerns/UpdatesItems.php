@@ -13,7 +13,6 @@ use Statikbe\FilamentSolaris\Factories\RepeaterFactory;
 use Statikbe\FilamentSolaris\Support\StrictSchema;
 use Statikbe\FilamentSolaris\Support\WriteResult;
 use Throwable;
-use UnexpectedValueException;
 
 /**
  * Changing the items a repeater has (spec 74), for {@see RepeaterFactory}.
@@ -22,6 +21,8 @@ use UnexpectedValueException;
  * then `['changed' => [item key => [field => ['from' => …, 'to' => …]]], 'added'
  * => [item, …]]`. A nested repeater has such a value of its own instead of from
  * and to, or a list of new items when it only adds.
+ *
+ * @phpstan-type ExistingItem array{key: string|int, values: array<string, mixed>, allowed: array<string, array<int, mixed>>}
  */
 trait UpdatesItems
 {
@@ -38,7 +39,7 @@ trait UpdatesItems
     /** @var array<string, array<int, mixed>> */
     private array $usualValues = [];
 
-    /** @var array{prompt: string, state: list<array{key: string|int, values: array<string, mixed>, allowed: array<string, array<int, mixed>>}>}|null */
+    /** @var array{prompt: string, state: list<ExistingItem>}|null */
     private ?array $startingPoint = null;
 
     public function startingPoint(): ?array
@@ -92,7 +93,7 @@ trait UpdatesItems
         return $rules;
     }
 
-    /** @param  list<array{key: string|int, values: array<string, mixed>, allowed: array<string, array<int, mixed>>}>  $existing */
+    /** @param  list<ExistingItem>  $existing */
     private function changesSchema(JsonSchemaTypeFactory $schema, array $existing): Type
     {
         $strict = $this->targets?->isStrict() ?? false;
@@ -145,7 +146,7 @@ trait UpdatesItems
      * The items as they are now: with their keys and the state of the fields the
      * AI can change, and as the AI sees them. Without untouched blank ones.
      *
-     * @return array{0: list<array{key: string|int, values: array<string, mixed>, allowed: array<string, array<int, mixed>>}>, 1: list<array<string, mixed>>}
+     * @return array{0: list<ExistingItem>, 1: list<array<string, mixed>>}
      */
     private function readExisting(): array
     {
@@ -184,39 +185,54 @@ trait UpdatesItems
                 continue;
             }
 
+            $key = $this->answerKey($field);
             $value = $this->stateIn($item, $field);
             $canChange = $this->canChange($component, $field);
             $nested = $canChange ? $this->nested($this->itemFactories()[$field]) : null;
 
             if ($nested?->write()->updates()) {
                 // That of this item, not of the template.
-                [$values[$field], $shown[$this->answerKey($field)]] = $this->nested($this->factoryInItem($component, $field))?->readExisting() ?? [[], []];
+                [$values[$field], $shown[$key]] = $this->nested($this->factoryInItem($component, $field))?->readExisting() ?? [[], []];
 
                 continue;
             }
 
-            if ($canChange) {
-                $values[$field] = $nested === null ? $value : null;
+            // What a list has is context as well when the AI can only add to it.
+            if (! $canChange || $nested !== null) {
+                if ($canChange) {
+                    $values[$field] = null;
+                }
+
+                $context = $this->contextOfField($component, $field, $value);
+
+                if ($context !== null) {
+                    $readOnly[$this->keyFor($component, $field, $readOnly)] = $context;
+                }
+
+                continue;
             }
 
-            if ($canChange && $nested === null) {
-                $factory = $this->factoryInItem($component, $field);
-                $shown[$this->answerKey($field)] = $current = $factory->toAiValue($value);
+            $factory = $this->factoryInItem($component, $field);
+            $current = $factory->toAiValue($value);
+            $values[$field] = $value;
+            $shown[$key] = $current;
 
-                $type = $factory->responseSchema(new JsonSchemaTypeFactory);
-                $own = StrictSchema::allowedValues($type);
+            $type = $factory->responseSchema(new JsonSchemaTypeFactory);
+            $own = StrictSchema::allowedValues($type);
 
-                if ($own !== null) {
-                    $usual = $this->usualValues($field);
-                    $more = array_values(array_diff([...$own, ...$this->listOf($current)], $usual));
-                    $allowed += $more === [] ? [] : [$field => $more];
+            if ($own === null) {
+                continue;
+            }
 
-                    if ($own !== $usual) {
-                        $options[$this->answerKey($field)] = $type->toArray()['description'] ?? $own;
-                    }
-                }
-            } elseif (($context = $this->contextOfField($component, $field, $value)) !== null) {
-                $readOnly[$this->keyFor($component, $field, $readOnly)] = $context;
+            $usual = $this->usualValues($field);
+            $more = array_values(array_diff([...$own, ...$this->listOf($current)], $usual));
+
+            if ($more !== []) {
+                $allowed[$field] = $more;
+            }
+
+            if ($own !== $usual) {
+                $options[$key] = $type->toArray()['description'] ?? $own;
             }
         }
 
@@ -290,20 +306,16 @@ trait UpdatesItems
     }
 
     /**
-     * @param  list<array{key: string|int, values: array<string, mixed>, allowed: array<string, array<int, mixed>>}>  $existing
+     * @param  list<ExistingItem>  $existing
      * @return array{changed: array<array-key, array<string, mixed>>, added: list<array<string, mixed>>}|array{} empty when nothing changes
      */
     private function toChanges(mixed $aiValue, array $existing): array
     {
-        if (! is_array($aiValue)) {
-            throw new UnexpectedValueException('expected a list of items, got '.get_debug_type($aiValue));
-        }
-
         $changed = [];
         $new = [];
         $seen = [];
 
-        foreach ($aiValue as $answer) {
+        foreach ($this->answeredItems($aiValue) as $answer) {
             $number = is_array($answer) ? $answer[self::NUMBER] ?? null : null;
 
             if ($number === null) {
@@ -358,11 +370,11 @@ trait UpdatesItems
             }
 
             try {
-                if ($nested === null) {
-                    $change = $this->changeOf($factory, $values[$field], $answer[$key]);
-                } else {
-                    $change = $nested->write()->updates() ? $nested->toChanges($answer[$key], $values[$field]) : $nested->toNewItems($answer[$key]);
-                }
+                $change = match (true) {
+                    $nested === null => $this->changeOf($factory, $values[$field], $answer[$key]),
+                    $nested->write()->updates() => $nested->toChanges($answer[$key], $values[$field]),
+                    default => $nested->toNewItems($answer[$key]),
+                };
 
                 if ($change !== []) {
                     $changes[$field] = $change;
@@ -391,7 +403,8 @@ trait UpdatesItems
         if ($allowed !== null && is_array($to) && is_array($answer) && is_array($from)) {
             // For the same reason: options that are gone stay when the AI repeats them.
             $known = $this->listOf($factory->toAiValue($to));
-            $to = [...$to, ...array_filter($from, fn (mixed $value): bool => in_array((string) $value, $answer) && ! in_array((string) $value, $known))];
+            $repeated = array_map(strval(...), array_filter($answer, is_scalar(...)));
+            $to = [...$to, ...array_filter($from, fn (mixed $value): bool => in_array((string) $value, $repeated, true) && ! in_array((string) $value, $known, true))];
         } elseif ($allowed !== null && array_diff($this->listOf($factory->toAiValue($to)), $allowed) !== []) {
             // An option of another item.
             return [];
@@ -457,14 +470,14 @@ trait UpdatesItems
         }
 
         // Not without new items: it drops the blank ones.
-        $result = $new === [] ? new WriteResult : $this->addNewItems($new, $kept);
+        $addition = $new === [] ? new WriteResult : $this->addNewItems($new, $kept);
 
         // Adding calls it itself.
         if ($changed > 0 && ($new === [] || ! $this->allowsAdding($repeater))) {
             $repeater->callAfterStateUpdated();
         }
 
-        return new WriteResult($changed, $result->added, $skipped, $didNotFit + $result->didNotFit);
+        return new WriteResult($changed, $addition->added, $skipped, $didNotFit + $addition->didNotFit);
     }
 
     /**
@@ -514,7 +527,6 @@ trait UpdatesItems
     private function mapChanges(array $formValue, string $path, Closure $change): array
     {
         $factories = $this->itemFactories();
-
         $changed = [];
 
         foreach ($formValue['changed'] ?? [] as $key => $changes) {
@@ -571,10 +583,11 @@ trait UpdatesItems
                 }
 
                 $factory = $this->factoryInItem($component, $field);
+                $nested = $this->nested($factory);
                 $label = $this->labelOf($component, $field);
 
-                $fields[] = $this->nested($factory) !== null
-                    ? ['label' => $label, 'items' => $this->nested($factory)->previewOf($change)]
+                $fields[] = $nested !== null
+                    ? ['label' => $label, 'items' => $nested->previewOf($change)]
                     : ['label' => $label, 'from' => $this->textOf($factory, $change['from']), 'to' => $this->textOf($factory, $change['to'])];
             }
 

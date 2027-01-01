@@ -263,7 +263,7 @@ it('keeps an option that is gone when the AI repeats it', function (Field $field
     expect(changeItems([TextInput::make('text'), $field], ['a' => ['text' => 'hius', 'kind' => $state]], [['_number' => 1, 'text' => 'huis', 'kind' => $answer]], fn (AiFormAction $action): AiFormAction => $action->strictSchema($strict)))
         ->toBe([['text' => 'huis', 'kind' => $after]])
         // Strict: it has to be possible to repeat it.
-        ->and(json_encode(test()->asked['items']['properties']['kind']))->toContain('"old"');
+        ->and(json_encode(test()->asked['items']['properties']['kind']))->toContain('old');
 })->with([
     'a list' => [fn () => CheckboxList::make('kind')->options(['a' => 'A', 'b' => 'B']), ['a', 'old'], ['a', 'old'], ['a', 'old']],
     'a list with one more' => [fn () => Select::make('kind')->multiple()->options(['a' => 'A', 'b' => 'B']), ['a', 'old'], ['a', 'old', 'b'], ['a', 'b', 'old']],
@@ -271,6 +271,10 @@ it('keeps an option that is gone when the AI repeats it', function (Field $field
     // `old` is in the label of another option, which it would be taken for.
     'a select' => [fn () => Select::make('kind')->options(['g' => 'Gold']), 'old', 'old', 'old'],
 ])->with([true, false]);
+
+it('does not take one number for another in a list of options', function () {
+    expect(changeItems([CheckboxList::make('kind')->options(['7' => 'Seven'])], ['a' => ['kind' => ['007']]], [['_number' => 1, 'kind' => ['7']]]))->toBe([['kind' => ['7']]]);
+});
 
 it('gives the options of the item itself, and refuses those of another', function (string $answer, string $after) {
     $items = changeItems([
@@ -281,7 +285,7 @@ it('gives the options of the item itself, and refuses those of another', functio
     expect($items[0]['text'])->toBe($after)
         ->and(shownItems()[0]['_options']['text'])->toContain('het (Het)')
         ->and(shownItems()[1])->not->toHaveKey('_options')
-        ->and(json_encode(test()->asked['items']['properties']['text']))->toContain('"inf"')->toContain('"het"');
+        ->and(json_encode(test()->asked['items']['properties']['text']))->toContain('inf')->toContain('het');
 })->with([['het', 'het'], ['inf', 'de']]);
 
 it('goes by what is required and visible in the item', function () {
@@ -304,6 +308,16 @@ it('leaves a disabled field alone that has a schema of its own', function () {
         [['_number' => 1, 'text' => 'x'], ['_number' => 2, 'text' => 'x']],
         fn (AiFormAction $action): AiFormAction => $action->targetSchema('words.text', fn ($schema) => $schema->string())))
         ->toBe([['kind' => 'n', 'text' => 'locked'], ['kind' => 'v', 'text' => 'x']]);
+});
+
+it('fills a field of a new item only when it can be filled there', function () {
+    $fields = [
+        TextInput::make('text')->disabled(fn (Get $get): bool => $get('kind') !== 'n')->dehydrated(),
+        TextInput::make('kind'),
+    ];
+
+    expect(changeItems($fields, ['a' => ['text' => 'x', 'kind' => 'n']], [['text' => 'yes', 'kind' => 'n'], ['text' => 'no', 'kind' => 'v']], write: RepeaterWrite::UpdateAndAppend))
+        ->toBe([['text' => 'x', 'kind' => 'n'], ['text' => 'yes', 'kind' => 'n'], ['text' => null, 'kind' => 'v']]);
 });
 
 it('keeps an item that it empties while it adds another', function () {

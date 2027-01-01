@@ -103,13 +103,17 @@ class RepeaterFactory extends ComponentFactory
     /** @return list<array<string, mixed>> */
     private function toNewItems(mixed $aiValue): array
     {
-        if (! is_array($aiValue)) {
-            throw new UnexpectedValueException('expected a list of items, got '.get_debug_type($aiValue));
-        }
-
-        $items = array_map($this->toItem(...), array_values($aiValue));
+        $items = array_map($this->toItem(...), array_values($this->answeredItems($aiValue)));
 
         return array_values(array_filter($items, fn (array $item): bool => array_filter($item, filled(...)) !== []));
+    }
+
+    /** @return array<array-key, mixed> */
+    private function answeredItems(mixed $aiValue): array
+    {
+        return is_array($aiValue)
+            ? $aiValue
+            : throw new UnexpectedValueException('expected a list of items, got '.get_debug_type($aiValue));
     }
 
     public function changesNothing(mixed $formValue): bool
@@ -263,7 +267,12 @@ class RepeaterFactory extends ComponentFactory
 
         foreach ($this->itemFactories() as $factory) {
             $nested = $this->nested($factory);
-            $nested === null ? $factory->responseSchema(new JsonSchemaTypeFactory) : $nested->ensureFillable();
+
+            if ($nested !== null) {
+                $nested->ensureFillable();
+            } else {
+                $factory->responseSchema(new JsonSchemaTypeFactory);
+            }
         }
     }
 
@@ -519,20 +528,30 @@ class RepeaterFactory extends ComponentFactory
             return;
         }
 
-        $allowed = $this->itemFactories();
+        $components = array_intersect_key($this->fieldsOf($item), $values, $this->itemFactories());
 
-        foreach ($this->fieldsOf($item) as $field => $component) {
-            if (! array_key_exists($field, $values) || ! isset($allowed[$field])) {
-                continue;
-            }
+        // An update also fills fields a blank item can't have: only if this one can, by itself or by its other values.
+        $now = $this->write()->updates() ? array_filter($components, $this->canChange(...), ARRAY_FILTER_USE_BOTH) : $components;
+        $this->writeFields($now, $values);
+        $this->writeFields(array_filter(array_diff_key($components, $now), $this->canChange(...), ARRAY_FILTER_USE_BOTH), $values);
+    }
 
+    /**
+     * @param  array<string, Field>  $components
+     * @param  array<string, mixed>  $values
+     */
+    private function writeFields(array $components, array $values): void
+    {
+        foreach ($components as $field => $component) {
             // Made again: this one is for the field of this item, not of the template.
             $factory = $this->factoryFor($component, $field);
             $nested = $this->nested($factory);
 
-            $nested === null
-                ? $factory?->writeState($values[$field], $this->setterOf($component))
-                : $nested->addNewItems(array_values($values[$field]));
+            if ($nested !== null) {
+                $nested->addNewItems(array_values($values[$field]));
+            } else {
+                $factory?->writeState($values[$field], $this->setterOf($component));
+            }
         }
     }
 
