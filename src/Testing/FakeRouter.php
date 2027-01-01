@@ -21,6 +21,8 @@ use RuntimeException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Agents\ConversationalSolarisAgent;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
+use Statikbe\FilamentSolaris\Agents\StrictConversationalSolarisAgent;
+use Statikbe\FilamentSolaris\Agents\StrictSolarisAgent;
 use Statikbe\FilamentSolaris\Support\AiCallContext;
 use Statikbe\FilamentSolaris\Support\HandlerInvocations;
 
@@ -50,7 +52,12 @@ final class FakeRouter
     /**
      * The Solaris agent classes that are always faked together.
      */
-    public const AGENT_CLASSES = [SolarisAgent::class, ConversationalSolarisAgent::class];
+    public const AGENT_CLASSES = [
+        SolarisAgent::class,
+        ConversationalSolarisAgent::class,
+        StrictSolarisAgent::class,
+        StrictConversationalSolarisAgent::class,
+    ];
 
     /**
      * The laravel/ai fake state the router reads or clears; laravel/ai has no

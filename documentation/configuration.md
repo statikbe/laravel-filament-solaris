@@ -184,6 +184,7 @@ Defaults for text-generation AI calls. When a value is `null`, the `laravel/ai` 
     'default_max_tokens' => null,    // int, hard cap on output tokens
     'default_max_steps' => null,     // int, max tool-call steps
     'default_top_p' => null,         // float, nucleus sampling
+    'default_strict_schema' => false, // the provider has to follow the response schema, see below
 ],
 ```
 
@@ -222,13 +223,46 @@ Provider, model, and timeout are each resolved with a priority chain (highest wi
 3. Config `ai.default_timeout`
 4. laravel/ai default (60s)
 
-**Generation options (`temperature`, `max_tokens`, `max_steps`, `top_p`):**
-1. Action-level `->temperature()` / `->maxTokens()` / `->maxSteps()` / `->topP()`
+**Generation options (`temperature`, `max_tokens`, `max_steps`, `top_p`, `strict_schema`):**
+1. Action-level `->temperature()` / `->maxTokens()` / `->maxSteps()` / `->topP()` / `->strictSchema()`
 2. Preset-level method on the preset object (e.g. `SummaryPreset::make()->temperature(0.3)`)
-3. Config `preset_providers[PresetClass]` `temperature` / `max_tokens` / `max_steps` / `top_p`
-4. Config `ai.default_temperature` / `ai.default_max_tokens` / `ai.default_max_steps` / `ai.default_top_p`
+3. Config `preset_providers[PresetClass]` `temperature` / `max_tokens` / `max_steps` / `top_p` / `strict_schema`
+4. Config `ai.default_temperature` / `ai.default_max_tokens` / `ai.default_max_steps` / `ai.default_top_p` / `ai.default_strict_schema`
 5. Agent PHP attributes (`#[Temperature]`, `#[MaxTokens]`, `#[MaxSteps]`, `#[TopP]`) — read by laravel/ai
 6. Provider default
+
+### Strict schemas: `->strictSchema()`
+
+Solaris sends the structure of the answer it wants with every call. Some providers treat it as a hint: OpenAI
+leaves out nested lists or returns more items than allowed. With `->strictSchema()` they have to follow it.
+
+```php
+AiGenerateAction::make('import')->strictSchema();                            // also on AiFormAction and AiGenerator
+SummaryPreset::make()->strictSchema();                                       // on a preset
+'ai' => ['default_strict_schema' => true],                                   // everywhere
+```
+
+- It has effect with OpenAI, xAI, Mistral, Groq, OpenRouter and OpenAI-compatible providers. Others ignore it.
+- **It is off by default**, because not every model supports it. OpenAI also refuses some schema keywords in
+  strict mode; the call then fails, with the reason in the [failure log](#failure-logging).
+- Strict mode has no optional fields, so the AI answers those with null when it has nothing for them, and Solaris
+  leaves them out. Your code sees what it sees without it.
+- **On `->updateRecords()` the AI can't empty a nullable column in strict mode:** null means "no answer", and the
+  column keeps its value.
+- It makes the structure right, not the content: a small model can still return an empty list.
+
+### Provider options: `->providerOptions()`
+
+For a setting of the provider's own API that Solaris has no method for:
+
+```php
+->providerOptions(['openai' => ['reasoning' => ['effort' => 'low']]])
+```
+
+- By laravel/ai driver name, so a failover never sends one provider's options to another. Another key throws.
+- On `AiFormAction`, `AiGenerateAction` (both also take a closure) and `AiGenerator`. Plain values only.
+- They are merged over what laravel/ai sends, unchecked, so they can break the request. Use the setters that exist
+  (`->temperature()`, `->maxTokens()`, …) where there is one.
 
 ## Transcription Defaults
 
@@ -530,7 +564,7 @@ Route specific preset types to different providers, models, and timeouts. Useful
 ],
 ```
 
-All keys are optional: `provider`, `model`, `timeout`, `temperature`, `max_tokens`, `max_steps`, `top_p`. Each is overridden by the matching action-level setter (`->provider()`, `->timeout()`, `->temperature()`, etc.) or by a preset-level setter on the preset object.
+All keys are optional: `provider`, `model`, `timeout`, `temperature`, `max_tokens`, `max_steps`, `top_p`, `strict_schema`. Each is overridden by the matching action-level setter (`->provider()`, `->timeout()`, `->temperature()`, etc.) or by a preset-level setter on the preset object.
 
 ## Per-Panel Configuration (Plugin)
 
@@ -563,7 +597,7 @@ Available setters (every Tier-1/2 config key has one):
 
 - **Provider/model/timeout:** `defaultProvider()`, `defaultModel()`, `defaultTimeout()`
 - **Queue:** `queue()`, `queueConnection()` (default queue and connection of queued runs)
-- **Text-gen options:** `defaultTemperature()`, `defaultMaxTokens()`, `defaultMaxSteps()`, `defaultTopP()`
+- **Text-gen options:** `defaultTemperature()`, `defaultMaxTokens()`, `defaultMaxSteps()`, `defaultTopP()`, `defaultStrictSchema()`
 - **Transcription:** `defaultTranscriptionProvider()`, `defaultTranscriptionModel()`, `defaultTranscriptionTimeout()`, `enableRichEditorToolbarButton()`
 - **Image generation:** `defaultImageProvider()`, `defaultImageModel()`, `defaultImageTimeout()`, `defaultImageSize()`, `defaultImageQuality()`, `defaultImageDisk()`, `defaultImageDirectory()`, `defaultImageVisibility()`
 - **Option matching:** `optionFuzzyMatching()`, `optionFuzzyThreshold()`, `optionFuzzyMinLength()`

@@ -402,6 +402,11 @@ class FilamentSolarisConfig
         return $value !== null ? (float) $value : null;
     }
 
+    public function getDefaultStrictSchema(): bool
+    {
+        return (bool) $this->resolveConfig('ai.default_strict_schema');
+    }
+
     /**
      * Get the default transcription provider.
      *
@@ -512,7 +517,7 @@ class FilamentSolarisConfig
      * Merges the current panel's plugin preset entry (if any) on top of the
      * global config entry so an app can supplement, not just replace.
      *
-     * @return array{provider: Lab|array|string|null, model: ?string, timeout: ?int, temperature: ?float, max_tokens: ?int, max_steps: ?int, top_p: ?float}
+     * @return array{provider: Lab|array|string|null, model: ?string, timeout: ?int, temperature: ?float, max_tokens: ?int, max_steps: ?int, top_p: ?float, strict_schema: ?bool}
      */
     public function getPresetProvider(string $presetClass): array
     {
@@ -529,6 +534,7 @@ class FilamentSolarisConfig
             'max_tokens' => isset($config['max_tokens']) ? (int) $config['max_tokens'] : null,
             'max_steps' => isset($config['max_steps']) ? (int) $config['max_steps'] : null,
             'top_p' => isset($config['top_p']) ? (float) $config['top_p'] : null,
+            'strict_schema' => isset($config['strict_schema']) ? (bool) $config['strict_schema'] : null,
         ];
     }
 

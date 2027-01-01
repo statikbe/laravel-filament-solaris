@@ -12,6 +12,7 @@ use Statikbe\FilamentSolaris\Contracts\RowHandler;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\Concerns\UnserializesWithDefaults;
+use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\Metadata\ClosureFieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 
@@ -96,6 +97,7 @@ final readonly class BatchRunConfig
      * @param  class-string<RetryDecider>|null  $handlerRetryWhen
      * @param  array<string, mixed>  $runData
      * @param  array<string, mixed>  $fixedAttributes
+     * @param  array<string, array<string, mixed>>  $providerOptions
      */
     public function __construct(
         public string $actionName,
@@ -140,5 +142,12 @@ final readonly class BatchRunConfig
         public bool $extract = false,
         public array $runData = [],
         public array $fixedAttributes = [],
+        public bool $strictSchema = false,
+        public array $providerOptions = [],
     ) {}
+
+    public function generationOptions(): GenerationOptions
+    {
+        return new GenerationOptions($this->temperature, $this->maxTokens, $this->maxSteps, $this->topP, $this->strictSchema, $this->providerOptions);
+    }
 }

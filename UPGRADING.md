@@ -1,5 +1,14 @@
 # Upgrading
 
+## From 0.7.x to 0.8.0
+
+0.8.0 adds [strict schemas](documentation/configuration.md#strict-schemas--strictschema) and
+[provider options](documentation/configuration.md#provider-options--provideroptions). Both are off until you
+use them.
+
+1. **If you published the config**, add `'default_strict_schema' => false` to the `ai` block when you want to set
+   it there. Without it the default is off.
+
 ## From 0.6.x to 0.7.0
 
 0.7.0 adds [run data](documentation/ai-generate-action.md#run-data--rundata),

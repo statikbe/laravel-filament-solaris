@@ -149,6 +149,11 @@ class FilamentSolarisPlugin implements Plugin
         return $this->override('ai.default_top_p', (float) $topP);
     }
 
+    public function defaultStrictSchema(bool $strict = true): static
+    {
+        return $this->override('ai.default_strict_schema', $strict);
+    }
+
     // ──────────────────────────────────────────────────────────────
     //  Transcription
     // ──────────────────────────────────────────────────────────────
@@ -325,6 +330,7 @@ class FilamentSolarisPlugin implements Plugin
         ?int $maxTokens = null,
         ?int $maxSteps = null,
         float|int|null $topP = null,
+        ?bool $strictSchema = null,
     ): static {
         $entry = array_filter([
             'provider' => $provider,
@@ -334,6 +340,7 @@ class FilamentSolarisPlugin implements Plugin
             'max_tokens' => $maxTokens,
             'max_steps' => $maxSteps,
             'top_p' => $topP !== null ? (float) $topP : null,
+            'strict_schema' => $strictSchema,
         ], fn (mixed $value): bool => $value !== null);
 
         $this->overrides['preset_providers'][$presetClass] = $entry;

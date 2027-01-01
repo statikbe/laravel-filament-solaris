@@ -335,9 +335,40 @@ class AiGenerator
         return $this;
     }
 
+    /** Replaces earlier options; {@see strictSchema()} and {@see providerOptions()} stay when these don't have them. */
     public function options(GenerationOptions $options): static
     {
-        $this->options = $options;
+        $this->options = $options->with(
+            $options->strictSchema ?? $this->options->strictSchema,
+            $options->providerOptions ?: $this->options->providerOptions,
+        );
+
+        return $this;
+    }
+
+    /**
+     * Make the provider follow the response schema to the letter (spec 73):
+     * OpenAI and others treat it as a hint otherwise. Default: the config's
+     * `ai.default_strict_schema`. Not every model supports it. Updating records,
+     * the AI can't empty a nullable column then.
+     */
+    public function strictSchema(bool $strict = true): static
+    {
+        $this->options = $this->options->with($strict, $this->options->providerOptions);
+
+        return $this;
+    }
+
+    /**
+     * Options of the provider's own API, by laravel/ai driver name, e.g.
+     * `['openai' => ['reasoning' => ['effort' => 'low']]]`. Passed on as they are,
+     * over what laravel/ai sends; after a failover only that provider's own.
+     *
+     * @param  array<string, array<string, mixed>>  $options  plain values
+     */
+    public function providerOptions(array $options): static
+    {
+        $this->options = $this->options->with($this->options->strictSchema, $options);
 
         return $this;
     }
@@ -686,7 +717,7 @@ class AiGenerator
     {
         $properties = $this->resolveSingleCallSchemaResolver();
 
-        return $this->fieldMetadata === null || $properties === null ? null : FieldEnvelopes::for($this->fieldMetadata, $properties);
+        return $this->fieldMetadata === null || $properties === null ? null : FieldEnvelopes::for($this->fieldMetadata, $properties, $this->callOptions()->strictSchema === true);
     }
 
     /**
@@ -1383,15 +1414,13 @@ class AiGenerator
             $sendFiles = $this->refineNeedsFiles($run, $user);
 
             $response = $this->withAiRetries(function () use ($instruction, $schemaResolver, $prompt, $records, $run, $user, $files, $sendFiles): StructuredAgentResponse {
-                $agent = (new ConversationalSolarisAgent)->configure($instruction, [], $schemaResolver);
+                $agent = SolarisAgent::withOptions($this->callOptions(), conversational: true)->configure($instruction, [], $schemaResolver);
 
                 $this->joinConversation($agent, $run->conversation_id, $user);
 
                 if ($this->tools !== null) {
                     $agent->withTools($this->tools);
                 }
-
-                $this->options->applyTo($agent);
 
                 return $this->callAgent($agent, $prompt, $sendFiles ? $files : [], $records, refinement: true);
             })();
@@ -2769,7 +2798,7 @@ class AiGenerator
         $this->prompt($config->prompt ?? '')
             ->provider($batch->provider, $batch->model)
             ->timeout($batch->timeout)
-            ->options(new GenerationOptions($batch->temperature, $batch->maxTokens, $batch->maxSteps, $batch->topP))
+            ->options($batch->generationOptions())
             ->eventSource($batch->actionName, $batch->actionClass)
             ->attachments(self::configFiles($config))
             ->runData($batch->runData);
@@ -3253,6 +3282,8 @@ class AiGenerator
             extract: $this->inputRows instanceof ExtractedRows,
             runData: $this->runData,
             fixedAttributes: $this->fixedAttributes(),
+            strictSchema: $this->callOptions()->strictSchema === true,
+            providerOptions: $this->options->providerOptions,
         );
     }
 
@@ -3438,13 +3469,11 @@ class AiGenerator
             $instruction = (string) $instruction;
             $files = [...array_values($this->attachments), ...$rowFiles];
 
-            $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
+            $agent = SolarisAgent::withOptions($this->callOptions())->configure($instruction, [], $schemaResolver);
 
             if ($this->tools !== null) {
                 $agent->withTools($this->tools);
             }
-
-            $this->options->applyTo($agent);
 
             return $this->callAgent($agent, $instruction, $files, [$row])->toArray();
         };
@@ -3558,13 +3587,11 @@ class AiGenerator
         return function (array $batch) use ($schemaResolver, $userInput): BatchResponse {
             $instruction = $this->promptWithoutSourceRows($userInput);
 
-            $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
+            $agent = SolarisAgent::withOptions($this->callOptions())->configure($instruction, [], $schemaResolver);
 
             if ($this->tools !== null) {
                 $agent->withTools($this->tools);
             }
-
-            $this->options->applyTo($agent);
 
             try {
                 $response = $this->callAgent($agent, $instruction);
@@ -3593,13 +3620,11 @@ class AiGenerator
             [$instruction, $rows] = $promptBuilder->buildWithRows($this->prompt, $batch, $userInput);
             $instruction = $this->withMetadataPrompt($instruction);
 
-            $agent = (new SolarisAgent)->configure($instruction, [], $schemaResolver);
+            $agent = SolarisAgent::withOptions($this->callOptions())->configure($instruction, [], $schemaResolver);
 
             if ($this->tools !== null) {
                 $agent->withTools($this->tools);
             }
-
-            $this->options->applyTo($agent);
 
             try {
                 $response = $this->callAgent($agent, $instruction, null, $rows);
@@ -3823,18 +3848,14 @@ class AiGenerator
             SolarisPromptLogger::logPrompt($prompt, $schemaResolver);
         }
 
-        $agent = $this->conversational ? new ConversationalSolarisAgent : new SolarisAgent;
+        $agent = SolarisAgent::withOptions($this->callOptions(), $this->conversational);
         $agent->configure($prompt, [], $schemaResolver);
 
-        if ($agent instanceof ConversationalSolarisAgent) {
-            $this->joinConversation($agent, $conversationId, $this->actingUser());
-        }
+        $this->joinConversation($agent, $conversationId, $this->actingUser());
 
         if ($this->tools !== null) {
             $agent->withTools($this->tools);
         }
-
-        $this->options->applyTo($agent);
 
         SolarisPromptLogger::logAgentSchema($agent);
 
@@ -3854,9 +3875,22 @@ class AiGenerator
         );
     }
 
-    /** Continue the conversation, or start one for the user; without either the call stands alone. */
-    private function joinConversation(ConversationalSolarisAgent $agent, ?string $conversationId, ?Authenticatable $user): void
+    /** The options with the config's default for strict schemas, as the provider and timeout have theirs. */
+    private function callOptions(): GenerationOptions
     {
+        return $this->options->with(
+            $this->options->strictSchema ?? FilamentSolaris::config()->getDefaultStrictSchema(),
+            $this->options->providerOptions,
+        );
+    }
+
+    /** Continue the conversation, or start one for the user; without either the call stands alone. */
+    private function joinConversation(SolarisAgent $agent, ?string $conversationId, ?Authenticatable $user): void
+    {
+        if (! $agent instanceof ConversationalSolarisAgent) {
+            return;
+        }
+
         if ($user !== null) {
             $agent->continueOrStart($conversationId, $user);
         } elseif ($conversationId !== null) {
@@ -3881,7 +3915,7 @@ class AiGenerator
         $timeout = $this->resolveTimeout();
 
         return AiCaller::call(
-            fn (): StructuredAgentResponse => $agent->prompt($prompt, $files, $provider, $model, $timeout),
+            fn (): StructuredAgentResponse => $agent->readAnswer($agent->prompt($prompt, $files, $provider, $model, $timeout)),
             $this->sourceName,
             $this->sourceClass,
             $provider,

@@ -468,11 +468,8 @@ class ProcessChunkJob implements ShouldQueue
 
     private function makeAgent(): SolarisAgent
     {
-        $agent = (new SolarisAgent)->configure($this->prompt, [], $this->schemaResolver());
-        $agent->withTemperature($this->config->temperature)
-            ->withMaxTokens($this->config->maxTokens)
-            ->withMaxSteps($this->config->maxSteps)
-            ->withTopP($this->config->topP);
+        $agent = SolarisAgent::withOptions($this->config->generationOptions())
+            ->configure($this->prompt, [], $this->schemaResolver());
 
         if ($this->tools !== null) {
             $agent->withTools($this->tools);
@@ -520,7 +517,7 @@ class ProcessChunkJob implements ShouldQueue
         $config = $this->config;
 
         return AiCaller::call(
-            fn (): StructuredAgentResponse => $agent->prompt($this->prompt, $files, $config->provider, $config->model, $config->timeout),
+            fn (): StructuredAgentResponse => $agent->readAnswer($agent->prompt($this->prompt, $files, $config->provider, $config->model, $config->timeout)),
             $config->actionName,
             $config->actionClass,
             $config->provider,
@@ -693,7 +690,7 @@ class ProcessChunkJob implements ShouldQueue
     {
         $metadata = $this->fieldMetadata();
 
-        return $metadata === null ? null : FieldEnvelopes::for($metadata, $this->perRowSchema(...));
+        return $metadata === null ? null : FieldEnvelopes::for($metadata, $this->perRowSchema(...), $this->config->strictSchema);
     }
 
     /**

@@ -25,11 +25,13 @@ final readonly class FieldEnvelopes
     /**
      * @param  array<int, string>  $fields  the response schema's fields (unwrapped)
      * @param  array<int, string>  $required  the fields a record must have a value for
+     * @param  bool  $strict  the schema was strict (spec 73): the AI had to answer every field, so null is no answer for one that isn't required
      */
     public function __construct(
         public FieldMetadata $metadata,
         public array $fields,
         public array $required,
+        public bool $strict = false,
     ) {}
 
     /**
@@ -37,7 +39,7 @@ final readonly class FieldEnvelopes
      *
      * @param  Closure(JsonSchemaTypeFactory): array<string, Type>  $properties
      */
-    public static function for(FieldMetadata $metadata, Closure $properties): self
+    public static function for(FieldMetadata $metadata, Closure $properties, bool $strict = false): self
     {
         $schema = new JsonSchemaTypeFactory;
         $map = $properties($schema);
@@ -47,6 +49,7 @@ final readonly class FieldEnvelopes
             $metadata,
             array_map('strval', array_keys($map)),
             array_values(array_map('strval', is_array($required) ? $required : [])),
+            $strict,
         );
     }
 
@@ -65,8 +68,12 @@ final readonly class FieldEnvelopes
             static fn (string $field): bool => ($unwrapped->values[$field] ?? null) === null,
         ));
 
+        $values = $this->strict
+            ? array_filter($unwrapped->values, fn (mixed $value, string $key): bool => $value !== null || ! in_array($key, $this->fields, true), ARRAY_FILTER_USE_BOTH)
+            : $unwrapped->values;
+
         return [
-            $unwrapped->values,
+            $values,
             $unwrapped->metadata,
             $missing === [] ? null : 'incomplete answer: missing '.implode(', ', $missing),
         ];

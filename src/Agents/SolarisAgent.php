@@ -7,15 +7,19 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\Type;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Contracts\HasTools;
 use Laravel\Ai\Contracts\Tool;
+use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Promptable;
 use Laravel\Ai\Providers\Tools\ProviderTool;
+use Laravel\Ai\Responses\StructuredAgentResponse;
 use Statikbe\FilamentSolaris\Contracts\ComponentFactory;
 use Statikbe\FilamentSolaris\Support\FactorySchema;
+use Statikbe\FilamentSolaris\Support\GenerationOptions;
 
-class SolarisAgent implements Agent, HasStructuredOutput, HasTools
+class SolarisAgent implements Agent, HasProviderOptions, HasStructuredOutput, HasTools
 {
     use Promptable;
 
@@ -35,6 +39,28 @@ class SolarisAgent implements Agent, HasStructuredOutput, HasTools
     protected ?int $maxSteps = null;
 
     protected ?float $topP = null;
+
+    /** @var array<string, array<string, mixed>> by laravel/ai driver name */
+    protected array $providerOptions = [];
+
+    /** The agent for a call with these options: the strict one when they ask for it. */
+    public static function withOptions(GenerationOptions $options, bool $conversational = false): self
+    {
+        $agent = match (true) {
+            $conversational && $options->strictSchema === true => new StrictConversationalSolarisAgent,
+            $conversational => new ConversationalSolarisAgent,
+            $options->strictSchema === true => new StrictSolarisAgent,
+            default => new self,
+        };
+
+        return $options->applyTo($agent);
+    }
+
+    /** The response as the caller reads it. */
+    public function readAnswer(StructuredAgentResponse $response): StructuredAgentResponse
+    {
+        return $response;
+    }
 
     /**
      * Configure the agent for a specific AI call.
@@ -92,6 +118,24 @@ class SolarisAgent implements Agent, HasStructuredOutput, HasTools
         $this->topP = $topP;
 
         return $this;
+    }
+
+    /** @param  array<string, array<string, mixed>>  $options  by laravel/ai driver name */
+    public function withProviderOptions(array $options): static
+    {
+        $this->providerOptions = $options;
+
+        return $this;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * Only the called provider's own: after a failover that is another one.
+     */
+    public function providerOptions(Lab|string $provider): array
+    {
+        return $this->providerOptions[$provider instanceof Lab ? $provider->value : $provider] ?? [];
     }
 
     /**

@@ -277,6 +277,9 @@ return [
     | be overridden per-action (->temperature(), ->maxTokens(), ->maxSteps(),
     | ->topP()) or per-preset (Preset::make()->temperature()).
     |
+    | `default_strict_schema` makes OpenAI and others follow the response schema
+    | instead of treating it as a hint (->strictSchema()). Not every model can.
+    |
     */
 
     'ai' => [
@@ -287,6 +290,7 @@ return [
         'default_max_tokens' => null,
         'default_max_steps' => null,
         'default_top_p' => null,
+        'default_strict_schema' => false, // the provider has to follow the response schema
     ],
 
     /*
@@ -346,6 +350,7 @@ return [
     |       'max_tokens' => 256,
     |       'max_steps' => 1,
     |       'top_p' => 1.0,
+    |       'strict_schema' => true,
     |   ],
     |
     */

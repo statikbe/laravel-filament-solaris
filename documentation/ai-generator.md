@@ -43,6 +43,8 @@ The setters shared by single calls and batch runs:
 | `provider(string\|array\|Lab\|null, ?string $model)` | a provider, or a failover list; falls back to `ai.default_provider` / `ai.default_model` |
 | `timeout(?int)` | seconds; falls back to `ai.default_timeout` |
 | `options(GenerationOptions)` | `temperature`, `maxTokens`, `maxSteps`, `topP` (`Statikbe\FilamentSolaris\Support\GenerationOptions`) |
+| `strictSchema(bool)` | the provider has to follow the schema; falls back to `ai.default_strict_schema` ([details](configuration.md#strict-schemas--strictschema)) |
+| `providerOptions(array)` | settings of the provider's own API, by driver name ([details](configuration.md#provider-options--provideroptions)) |
 | `attachments(array)` | laravel/ai `File`s or `UploadedFile`s (a Livewire upload included) sent with every call; an upload's type is detected from its contents, then the browser's type, then the extension |
 | `tools(?iterable)` | laravel/ai tools |
 | `forUser(?Authenticatable)` | the acting user: conversation participant, run owner, review access |

@@ -230,10 +230,10 @@ trait HasPromptPipeline
      * Resolve text-generation options for this pipeline call.
      *
      * Resolution chain per option (highest to lowest priority):
-     * 1. Action ->temperature() / ->maxTokens() / ->maxSteps() / ->topP()
+     * 1. Action ->temperature() / ->maxTokens() / ->maxSteps() / ->topP() / ->strictSchema()
      * 2. Preset ->temperature() / ... method
-     * 3. Config preset_providers[class].{temperature|max_tokens|max_steps|top_p}
-     * 4. Config default_{temperature|max_tokens|max_steps|top_p}
+     * 3. Config preset_providers[class].{temperature|max_tokens|max_steps|top_p|strict_schema}
+     * 4. Config default_{temperature|max_tokens|max_steps|top_p|strict_schema}
      * 5. null (laravel/ai falls back to its own attribute defaults)
      */
     protected function resolveGenerationOptions(): GenerationOptions
@@ -267,6 +267,11 @@ trait HasPromptPipeline
             maxTokens: $maxTokens,
             maxSteps: $maxSteps,
             topP: $topP !== null ? (float) $topP : null,
+            strictSchema: $this->evaluate($this->strictSchema)
+                ?? $preset?->getStrictSchema()
+                ?? $presetConfig['strict_schema']
+                ?? $config->getDefaultStrictSchema(),
+            providerOptions: $this->evaluate($this->providerOptions) ?? [],
         );
     }
 

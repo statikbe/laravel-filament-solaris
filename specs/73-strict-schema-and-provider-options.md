@@ -1,6 +1,6 @@
 # 73 — Strict schemas and provider options (0.8)
 
-> **Status:** Approved by Sten, 2027-01-01. Not built yet.
+> **Status:** Implemented, not merged. Approved by Sten, 2027-01-01.
 > **Context:** found in the spike for [66](66-repeater-target-fields.md). Built first: nested repeaters need it.
 
 ---
@@ -33,7 +33,7 @@ field that isn't there.
 - So on `->updateRecords()` the AI can't empty a nullable column in strict mode: null means "no answer" and
   the column keeps its value. The docs say so.
 - A field you made `required()->nullable()` yourself keeps its null.
-- Nested objects and lists the same.
+- Nested objects and lists the same, and a field in a metadata envelope: there an empty value counts as well.
 
 **Not on by default:** some models don't support it, and OpenAI refuses some schema keywords in it. Such a
 refusal is an AI error like any other, in the failure log with its message.
@@ -74,5 +74,8 @@ refusal is an AI error like any other, in the failure log with its message.
   batch format.
 - An update run leaves a column alone on null, and empties it without strict.
 - The request has `strict: true` on each path, and the options of the right provider only.
-- By hand: the spike's five cases again on OpenAI, Anthropic and Gemini, and one `forModel()` batch on OpenAI.
+- By hand (done): the spike's five cases again on OpenAI, Anthropic and Gemini, and one `forModel()` batch on OpenAI.
 - `configuration.md`, both action pages, `ai-generator.md`.
+
+**Result of the check by hand:** all accepted in strict mode. OpenAI's default model filled nested lists in every
+try with it and left them out in every try without; its smallest model returned them empty.

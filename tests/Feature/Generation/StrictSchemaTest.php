@@ -1,0 +1,273 @@
+<?php
+
+use Illuminate\Foundation\Auth\User;
+use Illuminate\Http\Client\Request;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Livewire\Livewire;
+use Statikbe\FilamentSolaris\Actions\AiFormAction;
+use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
+use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Queued;
+use Statikbe\FilamentSolaris\Generation\Rows;
+use Statikbe\FilamentSolaris\Generation\Update;
+use Statikbe\FilamentSolaris\Prompts\Presets\SummaryPreset;
+use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\GenerationOptions;
+use Statikbe\FilamentSolaris\Tests\Fixtures\ConversationalFormComponent;
+use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
+
+/* Spec 73, seen from the request laravel/ai sends to OpenAI. */
+
+beforeEach(function () {
+    foreach (solarisMigrationFiles() as $file) {
+        $migration = include $file;
+        $migration->down();
+        $migration->up();
+    }
+
+    Schema::dropIfExists('seed_categories');
+    Schema::create('seed_categories', function ($table) {
+        $table->id();
+        $table->string('name');
+        $table->string('slug')->nullable();
+        $table->text('description')->nullable();
+        $table->timestamps();
+    });
+
+    if (! Schema::hasTable('job_batches')) {
+        foreach (glob(dirname(__DIR__, 3).'/vendor/orchestra/testbench-core/laravel/migrations/*_create_jobs_table.php') as $file) {
+            (include $file)->up();
+        }
+    }
+
+    if (! Schema::hasTable('agent_conversations')) {
+        (require __DIR__.'/../../../vendor/laravel/ai/database/migrations/2026_01_11_000001_create_agent_conversations_table.php')->up();
+    }
+
+    config()->set('queue.default', 'sync');
+    config()->set('queue.batching.database', config('database.default'));
+    config()->set('filament-solaris.batch_tracking.review.notify', false);
+    config()->set('ai.default', 'openai');
+    config()->set('ai.providers.openai.key', 'test');
+    config()->set('ai.providers.anthropic.key', 'test');
+});
+
+afterEach(function () {
+    Schema::dropIfExists('seed_categories');
+    foreach (solarisMigrationFiles() as $file) {
+        (include $file)->down();
+    }
+});
+
+/** OpenAI answers every call with this. */
+function openAiAnswers(array $answer): void
+{
+    Http::fake(['api.openai.com/*' => Http::response([
+        'id' => 'resp_1',
+        'model' => 'gpt-test',
+        'status' => 'completed',
+        'output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => json_encode($answer)]]]],
+        'usage' => ['input_tokens' => 1, 'output_tokens' => 1],
+    ])]);
+}
+
+/** Every object of a schema, with what it requires. */
+function unrequiredProperties(array $schema): array
+{
+    $missing = array_diff(array_keys($schema['properties'] ?? []), $schema['required'] ?? []);
+
+    foreach ([...($schema['properties'] ?? []), ...(isset($schema['items']) ? [$schema['items']] : [])] as $child) {
+        $missing = [...$missing, ...unrequiredProperties($child)];
+    }
+
+    return array_values($missing);
+}
+
+/** Without the call laravel/ai makes for the title of a new conversation. @return list<array<string, mixed>> */
+function structuredRequests(): array
+{
+    return Http::recorded()->map(fn (array $pair): array => $pair[0]->data())->filter(fn (array $data): bool => isset($data['text']))->values()->all();
+}
+
+function strictGenerator(): AiGenerator
+{
+    return AiGenerator::make()->provider('openai', 'gpt-test')->prompt('Go.')
+        ->forModel(SeedCategory::class)->only(['name', 'description'])
+        ->forUser((new User)->forceFill(['id' => 1]))
+        ->strictSchema()
+        ->providerOptions(['openai' => ['reasoning' => ['effort' => 'low']], 'anthropic' => ['thinking' => ['type' => 'enabled']]]);
+}
+
+it('sends a strict schema and the provider\'s own options on every path', function (Closure $run) {
+    openAiAnswers([
+        '_message' => 'ok', 'name' => 'A', 'description' => null, 'summary' => 'S',
+        'records' => [['_index' => 0, '_row' => 1, 'name' => 'A', 'description' => null]], 'failed' => null,
+    ]);
+
+    $run();
+
+    $requests = structuredRequests();
+    expect($requests)->not->toBeEmpty();
+
+    foreach ($requests as $request) {
+        expect($request['text']['format']['strict'])->toBeTrue()
+            ->and(unrequiredProperties($request['text']['format']['schema']))->toBe([])
+            ->and($request['reasoning'])->toBe(['effort' => 'low'])
+            ->and($request)->not->toHaveKey('thinking');
+    }
+})->with([
+    'a single call' => [fn () => strictGenerator()->runInline()],
+    'a batch' => [fn () => strictGenerator()->inputRows(Rows::from([['a' => 1]]))->resultsTo(Create::records())->runInline()],
+    'one call per row' => [fn () => strictGenerator()->inputRows(Rows::from([['a' => 1]])->onePerCall())->resultsTo(Create::records())->runInline()],
+    'from scratch' => [fn () => strictGenerator()->inputRows(Rows::extract())->resultsTo(Create::records())->runInline()],
+    'field metadata' => [fn () => strictGenerator()->fieldMetadata()->inputRows(Rows::extract())->resultsTo(Create::records())->runInline()],
+    'the queue' => [fn () => strictGenerator()->inputRows(Rows::from([['a' => 1]]))->resultsTo(Create::records())->runQueued(Queued::make())],
+    'the queue, one call per row' => [fn () => strictGenerator()->inputRows(Rows::from([['a' => 1]])->onePerCall())->resultsTo(Create::records())->runQueued()],
+    'a queued staging' => [fn () => strictGenerator()->inputRows(Rows::from([['a' => 1]]))->resultsTo(Create::records())->stageQueued()],
+    'a comment turn on a run rebuilt from its config' => [function () {
+        $run = strictGenerator()->inputRows(Rows::from([['a' => 1]]))->resultsTo(Create::records())->stageInline();
+        $run->stagedRecords()->sole()->addDraftComment('Again');
+        AiGenerator::fromStagedRun($run)->forUser((new User)->forceFill(['id' => 1]))->refine($run);
+        expect(structuredRequests())->toHaveCount(2);
+    }],
+    'a continued conversation' => [fn () => strictGenerator()->continueConversation(null, 'Shorter')],
+]);
+
+it('gives the caller the answer as without strict mode', function () {
+    openAiAnswers(['name' => 'A', 'description' => null]);
+
+    $result = strictGenerator()->runInline();
+
+    expect($result->data)->toBe(['name' => 'A'])
+        ->and($result->response->toArray())->toBe(['name' => 'A']);
+});
+
+it('keeps a column on null in strict mode, and empties it without', function (bool $strict, bool $queued) {
+    $category = SeedCategory::create(['name' => 'Old', 'description' => 'Keep me']);
+    openAiAnswers(['records' => [['id' => $category->id, 'name' => 'New', 'description' => null]], 'failed' => []]);
+
+    $generator = strictGenerator()->strictSchema($strict)->inputRows(Rows::from(SeedCategory::all()))->resultsTo(Update::records());
+    $queued ? $generator->runQueued() : $generator->runInline();
+
+    expect($category->fresh())->name->toBe('New')->description->toBe($strict ? 'Keep me' : null);
+})->with([true, false])->with([true, false]);
+
+it('keeps a column on a null value with field metadata too', function (bool $queued, mixed $answer) {
+    $category = SeedCategory::create(['name' => 'Old', 'description' => 'Keep me']);
+    openAiAnswers(['records' => [['id' => $category->id, 'name' => ['value' => 'New', 'evidence' => 'verbatim'], 'description' => $answer]], 'failed' => []]);
+
+    $generator = strictGenerator()->fieldMetadata()->inputRows(Rows::from(SeedCategory::all()))->resultsTo(Update::records());
+    $queued ? $generator->runQueued() : $generator->runInline();
+
+    expect($category->fresh())->name->toBe('New')->description->toBe('Keep me');
+})->with([true, false])->with(['no envelope' => [null], 'an empty one' => [['value' => null, 'evidence' => 'derived']]]);
+
+it('is off by default, and takes the default from the config', function () {
+    openAiAnswers(['name' => 'A']);
+    $generator = fn (): AiGenerator => AiGenerator::make()->provider('openai', 'gpt-test')->prompt('Go.')
+        ->schema(fn (JsonSchemaTypeFactory $s): array => ['name' => $s->string()->required()]);
+
+    $generator()->runInline();
+    config()->set('filament-solaris.ai.default_strict_schema', true);
+    $generator()->runInline();
+    $generator()->strictSchema(false)->runInline();
+
+    expect(Http::recorded()->map(fn (array $pair): bool => $pair[0]['text']['format']['strict'])->all())->toBe([false, true, false]);
+});
+
+it('sends only the options of the provider that answers after a failover', function () {
+    Http::fake([
+        'api.openai.com/*' => Http::response([], 503),
+        'api.anthropic.com/*' => Http::response(['id' => 'm', 'model' => 'claude-test', 'stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => '{"name":"A"}']], 'usage' => ['input_tokens' => 1, 'output_tokens' => 1]]),
+    ]);
+
+    strictGenerator()
+        ->provider(['openai' => 'gpt-test', 'anthropic' => 'claude-test'])
+        ->providerOptions(['openai' => ['reasoning' => ['effort' => 'low']], 'anthropic' => ['service_tier' => 'auto']])
+        ->runInline();
+
+    $request = Http::recorded()->last()[0];
+    expect($request->url())->toContain('anthropic')
+        ->and($request['service_tier'])->toBe('auto')
+        ->and($request->data())->not->toHaveKey('reasoning');
+});
+
+it('runs the chat of a form action strictly', function () {
+    config()->set('filament-solaris.ai.default_strict_schema', true);
+    openAiAnswers(['_message' => null, 'summary' => 'S']);
+
+    $component = Livewire::test(ConversationalFormComponent::class)
+        ->fillForm(['title' => 'T', 'body' => 'B'])
+        ->callAction('generateSummary')
+        ->call('solarisRefinePreview', 'Shorter');
+
+    expect(Http::recorded())->toHaveCount(2)
+        ->and(Http::recorded()->every(fn (array $pair): bool => $pair[0]['text']['format']['strict']))->toBeTrue()
+        // A message the AI left out gets the default one.
+        ->and($component->get('solarisPreviewData.messages.2.content'))->toBe(filament_solaris_trans('conversation.refined_message'));
+});
+
+it('keeps both settings when other options are set later', function () {
+    openAiAnswers(['name' => 'A']);
+
+    strictGenerator()->options(new GenerationOptions(maxTokens: 50))->runInline();
+
+    Http::assertSent(fn (Request $request): bool => $request['text']['format']['strict'] && $request['max_output_tokens'] === 50 && $request['reasoning'] === ['effort' => 'low']);
+});
+
+it('refuses provider options it cannot pass on', function (array $options, string $message) {
+    expect(fn () => AiGenerator::make()->providerOptions($options))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'not by provider' => [['reasoning' => ['effort' => 'low']], '`reasoning` is not a laravel/ai driver'],
+    'no list of options' => [['openai' => 'low'], '`openai` is not a laravel/ai driver with an array of options'],
+    'a closure' => [['openai' => ['x' => fn () => 1]], 'openai.x is a Closure'],
+]);
+
+it('accepts a driver of the app\'s own', function () {
+    config()->set('ai.providers.house', ['driver' => 'house-llm']);
+
+    expect(AiGenerator::make()->providerOptions(['house-llm' => ['a' => 1]]))->toBeInstanceOf(AiGenerator::class);
+});
+
+it('reads a job stored without the settings as off', function () {
+    $properties = get_object_vars(makeRunConfig('run-1'));
+    unset($properties['strictSchema'], $properties['providerOptions']);
+    $old = 'O:'.strlen(BatchRunConfig::class).':"'.BatchRunConfig::class.'"'.substr(serialize($properties), 1);
+
+    expect(unserialize($old)->generationOptions())->strictSchema->toBeFalse()->providerOptions->toBe([]);
+});
+
+it('resolves strict schemas on an action: itself, its preset, the preset\'s config, the default', function () {
+    $resolve = function (?bool $action, ?bool $preset, ?bool $presetConfig, bool $default): ?bool {
+        config()->set('filament-solaris.ai.default_strict_schema', $default);
+        config()->set('filament-solaris.preset_providers', [SummaryPreset::class => array_filter(['strict_schema' => $presetConfig], fn ($v) => $v !== null)]);
+        $instance = AiFormAction::make('x')->preset(SummaryPreset::make()->strictSchema($preset));
+        $instance = $action === null ? $instance : $instance->strictSchema(fn (): bool => $action);
+
+        return (new ReflectionMethod($instance, 'resolveGenerationOptions'))->invoke($instance)->strictSchema;
+    };
+
+    expect($resolve(false, true, true, true))->toBeFalse()
+        ->and($resolve(null, true, false, false))->toBeTrue()
+        ->and($resolve(null, null, true, false))->toBeTrue()
+        ->and($resolve(null, null, null, true))->toBeTrue()
+        ->and($resolve(null, null, null, false))->toBeFalse();
+});
+
+it('passes both settings from a generate action on', function () {
+    $action = AiGenerateAction::make('x')->strictSchema()->providerOptions(fn (): array => ['openai' => ['a' => 1]]);
+
+    expect((new ReflectionMethod($action, 'resolveGenerationOptions'))->invoke($action))
+        ->strictSchema->toBeTrue()
+        ->providerOptions->toBe(['openai' => ['a' => 1]]);
+});
+
+it('takes the default from the plugin', function () {
+    $plugin = FilamentSolarisPlugin::make()->defaultStrictSchema()->presetProvider(SummaryPreset::class, strictSchema: false);
+
+    expect($plugin->getOverride('ai.default_strict_schema'))->toBeTrue();
+});

@@ -247,6 +247,8 @@ On a preset:
 ->preset(SummaryPreset::make()->temperature(0.3)->maxTokens(512))
 ```
 
+`->strictSchema()` makes the provider follow the response schema to the letter, and `->providerOptions()` passes on settings of its own API: see [Strict schemas](configuration.md#strict-schemas--strictschema) and [Provider options](configuration.md#provider-options--provideroptions).
+
 Resolution chain per option (highest wins): action → preset → config `preset_providers[class]` → config `default_*` → `laravel/ai` default. See [Configuration](configuration.md) for the package-wide `default_temperature` / `default_max_tokens` / `default_max_steps` / `default_top_p` keys.
 
 ## Closure Support

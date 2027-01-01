@@ -63,7 +63,7 @@ SummaryPreset::make()
     ->maxTokens(500)
 ```
 
-`->maxSteps()` and `->topP()` are available too. Presets can also get a provider from config (`preset_providers`, see [Configuration › Per-Preset Provider Overrides](configuration.md#per-preset-provider-overrides)).
+`->maxSteps()`, `->topP()` and `->strictSchema()` are available too. Presets can also get a provider from config (`preset_providers`, see [Configuration › Per-Preset Provider Overrides](configuration.md#per-preset-provider-overrides)).
 
 ## Custom Presets
 

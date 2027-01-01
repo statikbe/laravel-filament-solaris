@@ -27,6 +27,37 @@ trait HasGenerationOptions
 
     protected float|int|Closure|null $topP = null;
 
+    protected bool|Closure|null $strictSchema = null;
+
+    /** @var array<string, array<string, mixed>>|Closure */
+    protected array|Closure $providerOptions = [];
+
+    /**
+     * Make the provider follow the response schema to the letter (spec 73):
+     * OpenAI and others treat it as a hint otherwise. Not every model supports
+     * it. Updating records, the AI can't empty a nullable column then.
+     */
+    public function strictSchema(bool|Closure $strict = true): static
+    {
+        $this->strictSchema = $strict;
+
+        return $this;
+    }
+
+    /**
+     * Options of the provider's own API, by laravel/ai driver name, e.g.
+     * `['openai' => ['reasoning' => ['effort' => 'low']]]`. Passed on as they are,
+     * over what laravel/ai sends; after a failover only that provider's own.
+     *
+     * @param  array<string, array<string, mixed>>|Closure  $options
+     */
+    public function providerOptions(array|Closure $options): static
+    {
+        $this->providerOptions = $options;
+
+        return $this;
+    }
+
     public function temperature(float|int|Closure|null $temperature): static
     {
         $this->temperature = $temperature;
@@ -60,7 +91,7 @@ trait HasGenerationOptions
      *
      * Default chain per option (highest to lowest):
      * 1. Action setter
-     * 2. Config default_{temperature|max_tokens|max_steps|top_p}
+     * 2. Config default_{temperature|max_tokens|max_steps|top_p|strict_schema}
      * 3. null (laravel/ai falls back to its own attribute defaults)
      *
      * Consumers with richer chains (e.g. preset-aware) override this.
@@ -79,6 +110,8 @@ trait HasGenerationOptions
             maxTokens: $maxTokens,
             maxSteps: $maxSteps,
             topP: $topP !== null ? (float) $topP : null,
+            strictSchema: $this->evaluate($this->strictSchema) ?? $config->getDefaultStrictSchema(),
+            providerOptions: $this->evaluate($this->providerOptions) ?? [],
         );
     }
 }

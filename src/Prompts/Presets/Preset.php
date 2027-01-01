@@ -26,6 +26,8 @@ abstract class Preset extends AbstractPromptBuilder
 
     protected ?float $presetTopP = null;
 
+    protected ?bool $presetStrictSchema = null;
+
     /**
      * Create a new preset instance.
      */
@@ -96,6 +98,13 @@ abstract class Preset extends AbstractPromptBuilder
         return $this;
     }
 
+    public function strictSchema(?bool $strict = true): static
+    {
+        $this->presetStrictSchema = $strict;
+
+        return $this;
+    }
+
     public function getTemperature(): ?float
     {
         return $this->presetTemperature;
@@ -109,6 +118,11 @@ abstract class Preset extends AbstractPromptBuilder
     public function getMaxSteps(): ?int
     {
         return $this->presetMaxSteps;
+    }
+
+    public function getStrictSchema(): ?bool
+    {
+        return $this->presetStrictSchema;
     }
 
     public function getTopP(): ?float
