@@ -71,15 +71,17 @@ Proposed 2026-12-30, after using 0.5 in Manabi. "F" numbers are the findings in
 | **0.8** | Strict schemas and provider options | [73](73-strict-schema-and-provider-options.md), merged, not released |
 | | Repeater as a target field, nested ones included | [66](66-repeater-target-fields.md), merged, not released |
 | | Updating existing repeater items in place | [74](74-update-repeater-items.md), merged, not released |
+| | Presets on the generate side | [75](75-presets-on-the-generate-side.md), in progress |
 | **0.9** | Text-to-speech: a queued action and a headless call that store to a disk or media collection, with usage events and fakes. `AiCaller` does not report `AudioResponse` usage today | none yet |
 | **Later** | Translatable fields: translate from one locale to another with the Lara Zeus locale switcher; JSON columns in `forModel()` | none yet |
 | | Builder / content blocks; builds on specs 66 and 74 | 66 §7 only |
+| | Reopening an earlier preview chat, when someone needs it: whose chat it is, and what if the record changed | none yet |
 | | `AiGenerator`: ask the rows and the destination instead of checking their class (about 50 checks) | none yet |
 | | Setup: an install command (config, migrations, theme `@source` check) | none yet |
 | | Docs: `retry_after` and worker timeouts against AI timeouts and retry waits | none yet |
 
-**Open (Sten):** where the form side of spec 39 (step 4) goes. It was next before 1.0, while small
-breaking changes are still allowed; this table does not place it yet.
+**Order (Sten, 2027-01-01):** presets, then the class checks in `AiGenerator`, text-to-speech, Builder. The form
+side of spec 39 is done with specs 72 and 75.
 
 ---
 
@@ -96,7 +98,7 @@ generation is callable from a controller, a listener, a command or a queue worke
 | `AiGenerator` owns single + batch, inline + queued (specs 36–38) | ✅ merged | The action is a thin translator; `ProcessChunkJob` shares `RecordWriter` / `RecordsSchemaBuilder` with the inline path |
 | Sanitizers — parity port 1 ([spec 40](40-sanitizers.md)) | ✅ merged | Closed the stored-XSS gap on record write-back; `AiFormAction` moved onto the same `Sanitizer` abstraction |
 | Route `AiFormAction`'s AI call through the service ([spec 48](48-aiformaction-routing.md)) | ✅ merged + pushed (2026-11-23) | `HasPromptPipeline` builds an `AiGenerator` and calls `runInline()`; the form fake runs through the single-call seam; `conversational()` single calls cover the conversational arm. Removed protected `runFakePipeline()` / `createAgent()` (see CHANGELOG). `refine()` followed in [spec 72](72-continue-conversation.md) |
-| Presets on the generate side — parity port 2 | queued | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
+| Presets on the generate side — parity port 2 | in progress, [spec 75](75-presets-on-the-generate-side.md) | Spec 35 Part A, postponed out of spec 40. `tools()` already exists on the service |
 | Conversational + preview as shared capabilities ([spec 39](39-conversational-preview-exploration.md)) | 🔧 in slices | Approach A + staged-write-on-approve settled. Slice 1 = spec 59 (generate side), slice 2 = spec 60 (review page + queued staging), then the review UX round and spec 61. Next: hand editing, guidance re-run, one-row review, the form side |
 | Review generated rows before writing ([spec 59](59-review-generated-rows.md)) | ✅ merged + pushed | `AiGenerateAction::withPreview()` / `->previewSlideOver()`; headless `stageInline()` / `refine()` / `commit()` / `discard()`; `solaris_staged_records`; `ReviewStagedRun` component + `HostsStagedReview`; staged pruning window. Browser-checked 2026-12-07/09 in `../filament4-tester` |
 | Review page, queued staging, configurators ([spec 60](60-review-page-and-queued-staging.md)) | ✅ merged + pushed | `StagedRunConfigurator` (`configure()` / `canReview()`) via `->reviewUsing()`; encrypted `StagedRunConfig` + `fromStagedRun()` / `stagedRunOptions()` with a fail-closed restore check; `stageQueued()` + `Staging` + ready notification (`batch_tracking.review.notify`); queued approve (`CommitStagedChunkJob`, `commit()` returns `BatchSummary\|SolarisBatchRun`); plugin `->reviews()` index + review page, tenant-bound; queued previews on the action; tools on plain queued runs via a configurator. Browser-checked 2026-12-07/09 in `../filament4-tester`. Next slices: hand editing, re-run with guidance, one-at-a-time review, the form side of 39 |
