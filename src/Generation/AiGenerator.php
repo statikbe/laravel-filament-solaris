@@ -187,6 +187,9 @@ class AiGenerator
     /** @var array<string, mixed> set by {@see runData()} */
     protected array $runData = [];
 
+    /** @var array<string, string> {@see fieldLabels()} */
+    protected array $fieldLabels = [];
+
     /** @var array<string, mixed>|null those of the run this generator was rebuilt from or is refining; null: the destination's */
     protected ?array $storedFixedAttributes = null;
 
@@ -424,6 +427,20 @@ class AiGenerator
     public function getRunData(): array
     {
         return $this->runData;
+    }
+
+    /**
+     * What the review calls the fields, e.g. `['name' => __('company.name')]`
+     * (spec 71): in place of a heading made from the field's name. The AI never
+     * sees them. Stored when the run is staged, so in the language it is now.
+     *
+     * @param  array<string, string|\Stringable>  $labels  by field name; a field without one keeps its heading
+     */
+    public function fieldLabels(array $labels): static
+    {
+        $this->fieldLabels = array_filter(array_map(strval(...), $labels), filled(...));
+
+        return $this;
     }
 
     public function forLivewire(?object $livewire): static
@@ -1969,7 +1986,7 @@ class AiGenerator
      * they are missed when the stored config cannot be read ({@see fixedAttributesOf()}).
      *
      * @param  array<int, array<string, mixed>|Model>|null  $rows
-     * @return array{columns: array<int, string>, source_types: array<int, string>, identified_by: string, fixed_attributes?: true}
+     * @return array{columns: array<int, string>, source_types: array<int, string>, identified_by: string, fixed_attributes?: true, labels?: array<string, string>}
      */
     protected function stagingMeta(?array $rows): array
     {
@@ -1989,6 +2006,7 @@ class AiGenerator
             // row position, or an Update's record key — so a screen can number them like the review.
             'identified_by' => $this->destination instanceof Update ? self::IDENTIFIED_BY_KEY : self::IDENTIFIED_BY_POSITION,
             ...($this->fixedAttributes() === [] ? [] : ['fixed_attributes' => true]),
+            ...($this->fieldLabels === [] ? [] : ['labels' => $this->fieldLabels]),
         ];
     }
 

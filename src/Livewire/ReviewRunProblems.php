@@ -310,6 +310,7 @@ class ReviewRunProblems extends Component implements HasActions, HasSchemas, Has
             ->modalWidth(Width::ThreeExtraLarge)
             ->modalContent(fn (SolarisBatchProblem $record): View => view('filament-solaris::review.problem', [
                 'problem' => $record,
+                'run' => $this->run(),
                 'kind' => $this->kindLabel($record->type),
             ]))
             ->modalSubmitAction(false)

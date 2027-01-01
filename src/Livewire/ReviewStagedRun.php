@@ -35,7 +35,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\HtmlString;
-use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
@@ -826,7 +825,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
     protected function proposedColumn(string $column): TextColumn
     {
         return TextColumn::make('proposed.'.$column)
-            ->label(Str::headline($column))
+            ->label($this->run()->fieldLabel($column))
             ->state(fn (SolarisStagedRecord $record): ?string => static::displayValue($record->proposed[$column] ?? null))
             ->limit(self::TRUNCATE_AT)
             ->tooltip(function (TextColumn $component): ?string {
@@ -985,6 +984,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             ->viewData(fn (): array => [
                 'part' => $part,
                 'record' => $record,
+                'run' => $this->run(),
                 'columns' => $this->columns(),
                 'badges' => $this->metadataBadges($record),
                 'files' => $part === 'source' ? $this->fileLinks() : [],
@@ -1090,7 +1090,7 @@ class ReviewStagedRun extends Component implements HasActions, HasSchemas, HasTa
             default => $this->readOnlyField($field, $value),
         };
 
-        $component->label(Str::headline($field));
+        $component->label($this->run()->fieldLabel($field));
 
         if ($kind !== null && $kind !== StagedRowEditor::BOOLEAN && $editor->isRequired($field)) {
             $component->markAsRequired()->required(fn (): bool => $enforceRequired && $this->savingEdits());

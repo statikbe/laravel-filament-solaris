@@ -2,6 +2,7 @@
     use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 
     /** @var \Statikbe\FilamentSolaris\Models\SolarisStagedRecord $record */
+    /** @var \Statikbe\FilamentSolaris\Models\SolarisBatchRun $run */
     $source = $record->source ?? [];
     $proposed = $record->proposed ?? [];
     $proposedKeys = array_values(array_unique([...$columns, ...array_keys($proposed)]));
@@ -40,7 +41,7 @@
                 <dl class="flex flex-col gap-2 text-sm">
                     @foreach ($source as $key => $value)
                         <div>
-                            <dt class="font-medium text-gray-500 dark:text-gray-400">{{ \Illuminate\Support\Str::headline((string) $key) }}</dt>
+                            <dt class="font-medium text-gray-500 dark:text-gray-400">{{ $run->fieldLabel((string) $key) }}</dt>
                             <dd class="whitespace-pre-line break-words">{{ ReviewStagedRun::displayValue($value) ?? '—' }}</dd>
                         </div>
                     @endforeach
@@ -74,7 +75,7 @@
                     @foreach ($proposedKeys as $key)
                         <div>
                             <dt class="font-medium text-gray-500 dark:text-gray-400">
-                                {{ \Illuminate\Support\Str::headline((string) $key) }}
+                                {{ $run->fieldLabel((string) $key) }}
                                 @if ($badges[$key] ?? null)
                                     {{ $badges[$key] }}
                                 @endif
@@ -125,7 +126,7 @@
                             <dl class="flex flex-col gap-1">
                                 @foreach ($entry['changes'] ?? [] as $field => [$old, $new])
                                     <div class="flex flex-wrap gap-1">
-                                        <dt class="font-medium">{{ \Illuminate\Support\Str::headline((string) $field) }}:</dt>
+                                        <dt class="font-medium">{{ $run->fieldLabel((string) $field) }}:</dt>
                                         <dd class="break-words">
                                             <span class="text-gray-500 line-through dark:text-gray-400">{{ ReviewStagedRun::displayValue($old) ?? filament_solaris_trans('review.row.empty_value') }}</span>
                                             →
@@ -170,7 +171,7 @@
                             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                                 {{ ($entry['changed'] ?? []) === []
                                     ? filament_solaris_trans('review.row.nothing_changed')
-                                    : filament_solaris_trans('review.row.changed_fields', ['fields' => implode(', ', array_map(fn ($f) => \Illuminate\Support\Str::headline((string) $f), $entry['changed']))]) }}
+                                    : filament_solaris_trans('review.row.changed_fields', ['fields' => implode(', ', array_map(fn ($f) => $run->fieldLabel((string) $f), $entry['changed']))]) }}
                             </p>
                         @endif
 

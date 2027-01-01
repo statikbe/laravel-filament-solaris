@@ -2,6 +2,7 @@
     use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 
     /** @var \Statikbe\FilamentSolaris\Models\SolarisBatchProblem $problem */
+    /** @var \Statikbe\FilamentSolaris\Models\SolarisBatchRun $run */
     $input = $problem->input ?? [];
 @endphp
 
@@ -27,7 +28,7 @@
             <dl class="flex flex-col gap-2 text-sm">
                 @foreach ($input as $key => $value)
                     <div>
-                        <dt class="font-medium text-gray-500 dark:text-gray-400">{{ \Illuminate\Support\Str::headline((string) $key) }}</dt>
+                        <dt class="font-medium text-gray-500 dark:text-gray-400">{{ $run->fieldLabel((string) $key) }}</dt>
                         <dd class="whitespace-pre-line break-words">{{ ReviewStagedRun::displayValue($value) ?? '—' }}</dd>
                     </div>
                 @endforeach

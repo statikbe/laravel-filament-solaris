@@ -6,6 +6,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Statikbe\FilamentSolaris\Enums\BatchRunStatus;
 use Statikbe\FilamentSolaris\Enums\StagedRecordStatus;
@@ -132,6 +133,12 @@ class SolarisBatchRun extends Model
     public function stagedRecords(): HasMany
     {
         return $this->hasMany(SolarisStagedRecord::class, 'batch_run_id');
+    }
+
+    /** A field's name as the review shows it: its `->fieldLabels()` label (spec 71), else the name as a heading. */
+    public function fieldLabel(string $field): string
+    {
+        return $this->meta['staging']['labels'][$field] ?? Str::headline($field);
     }
 
     /**

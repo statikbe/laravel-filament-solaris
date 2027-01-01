@@ -128,6 +128,9 @@ class AiGenerateAction extends SolarisAction
     /** @var array<string, mixed>|Closure */
     protected array|Closure $fixedAttributes = [];
 
+    /** @var array<string, string>|Closure */
+    protected array|Closure $fieldLabels = [];
+
     /** @var array<string> */
     protected array $promptContextColumns = [];
 
@@ -420,6 +423,20 @@ class AiGenerateAction extends SolarisAction
     public function runData(array|Closure $data): static
     {
         $this->runData = $data;
+
+        return $this;
+    }
+
+    /**
+     * What the review calls the generated fields (spec 71), in place of a heading
+     * made from the field's name; the AI never sees them. A closure gets
+     * Filament's injection plus `$userInput` and runs once, when the run starts.
+     *
+     * @param  array<string, string>|Closure  $labels  see {@see AiGenerator::fieldLabels()}
+     */
+    public function fieldLabels(array|Closure $labels): static
+    {
+        $this->fieldLabels = $labels;
 
         return $this;
     }
@@ -867,7 +884,7 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * Set ->runData() and ->fixedAttributes() on a new run. Not for a refine or
+     * Set ->runData(), ->fixedAttributes() and ->fieldLabels() on a new run. Not for a refine or
      * commit of a staged run: that uses the values stored with it, and on a
      * later request the closures could give others.
      *
@@ -876,6 +893,7 @@ class AiGenerateAction extends SolarisAction
     protected function applyRunValues(AiGenerator $generator, Create|Update|Handle $destination, array $userInput): void
     {
         $generator->runData($this->resolveRunValues('runData', $this->runData, $userInput));
+        $generator->fieldLabels($this->resolveRunValues('fieldLabels', $this->fieldLabels, $userInput));
 
         if ($destination instanceof Create) {
             $destination->fixedAttributes($this->resolveRunValues('fixedAttributes', $this->fixedAttributes, $userInput));

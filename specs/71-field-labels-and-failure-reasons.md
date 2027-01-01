@@ -31,7 +31,7 @@ AiGenerator::make()->fieldLabels([…])
 - A field without a label keeps the current heading. A label for an unknown field is ignored, as with
   `columnHint()`.
 - Used wherever the review shows a field name: table, row window (source row too, when it has the same
-  key), metadata, edit form and its validation errors, "changed fields".
+  key), edit form and its validation errors, "changed fields".
 - The CSV / XLSX report keeps the real names.
 - Never sent to the AI.
 - Resolved once, when the run starts, and stored readable in `meta.staging.labels`: the reviewer sees the
