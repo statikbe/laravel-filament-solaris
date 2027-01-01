@@ -8,6 +8,8 @@ use them.
 
 1. **If you published the config**, add `'default_strict_schema' => false` to the `ai` block when you want to set
    it there. Without it the default is off.
+2. **Tests that fake `SolarisAgent` themselves** (`SolarisAgent::fake()`) don't catch calls with a strict schema:
+   those use `StrictSolarisAgent`. Solaris's own fakes catch both.
 
 ## From 0.6.x to 0.7.0
 

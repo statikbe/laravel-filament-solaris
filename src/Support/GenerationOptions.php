@@ -36,8 +36,8 @@ final readonly class GenerationOptions
         PlainValues::assert($providerOptions, 'providerOptions()');
 
         foreach ($providerOptions as $provider => $options) {
-            if (! is_array($options) || ! self::isDriver($provider)) {
-                throw new InvalidArgumentException("providerOptions() takes options by provider, as ['openai' => [...]]; `{$provider}` is not a laravel/ai driver with an array of options.");
+            if (! is_array($options) || ! self::isProvider($provider)) {
+                throw new InvalidArgumentException("providerOptions() takes options by provider, as ['openai' => [...]]; `{$provider}` is not a laravel/ai driver (or an OpenAI-compatible connection) with an array of options.");
             }
         }
     }
@@ -61,10 +61,16 @@ final readonly class GenerationOptions
             ->withProviderOptions($this->providerOptions);
     }
 
-    /** One of laravel/ai's, or of a provider the app configured with its own driver. */
-    private static function isDriver(int|string $name): bool
+    /**
+     * A driver of laravel/ai or of the app's own, or the connection of a driver
+     * that laravel/ai asks options for by connection: one app can have several.
+     */
+    private static function isProvider(int|string $name): bool
     {
+        $connections = (array) config('ai.providers', []);
+
         return Lab::tryFrom((string) $name) !== null
-            || in_array($name, array_column((array) config('ai.providers', []), 'driver'), true);
+            || in_array($name, array_column($connections, 'driver'), true)
+            || in_array($connections[$name]['driver'] ?? null, [Lab::OpenAICompatible->value, Lab::OpenResponses->value], true);
     }
 }

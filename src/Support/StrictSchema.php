@@ -28,18 +28,24 @@ final class StrictSchema
         return array_map(function (Type $property): Type {
             $type = self::convertType($property);
 
-            if (self::get($property, 'required') !== true) {
-                $type->required()->nullable();
-                $enum = self::get($type, 'enum');
-
-                // The value has to be in the list as well.
-                if ($enum !== null && ! in_array(null, $enum, true)) {
-                    $type->enum([...$enum, null]);
-                }
-            }
-
-            return $type;
+            return self::get($property, 'required') === true ? $type : self::allowNull($type->required()->nullable());
         }, $properties);
+    }
+
+    /**
+     * The properties with the optional ones required and nullable themselves, so
+     * {@see clean()} leaves their nulls: for a call where null is an answer, not
+     * the lack of one. Only these, not what they contain.
+     *
+     * @param  array<string, Type>  $properties
+     * @return array<string, Type>
+     */
+    public static function expectAll(array $properties): array
+    {
+        return array_map(
+            fn (Type $property): Type => self::get($property, 'required') === true ? $property : (clone $property)->required()->nullable(),
+            $properties,
+        );
     }
 
     /**
@@ -79,7 +85,15 @@ final class StrictSchema
             default => null,
         };
 
-        return $type;
+        return self::get($type, 'nullable') === true ? self::allowNull($type) : $type;
+    }
+
+    /** With a list of values, null has to be one of them as well. */
+    private static function allowNull(Type $type): Type
+    {
+        $values = self::get($type, 'enum');
+
+        return $values === null || in_array(null, $values, true) ? $type : $type->enum([...$values, null]);
     }
 
     /** Not inside an anyOf: the answer doesn't say which of its schemas it follows. */

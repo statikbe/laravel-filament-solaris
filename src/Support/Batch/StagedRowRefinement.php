@@ -102,9 +102,10 @@ final class StagedRowRefinement
      * @param  array<int, string>  $required  the fields a ready row must have
      * @param  array<int|string, array<string, array<string, mixed>>>|null  $metadata  with field metadata on (spec 61): each returned record's metadata by row id, replacing an updated row's; null leaves it alone
      * @param  string|null  $guidance  the message sent to all rows (spec 64): part of each row's comment, its history entry marked `scope: all`
+     * @param  bool  $strict  the schema was strict (spec 73): the AI had to answer every field, so null for one the row has no value for is no answer
      * @return list<FailedRecord> the rows that failed
      */
-    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = [], ?array $metadata = null, ?string $guidance = null): array
+    public static function apply(array $rows, BatchResponse $response, int $turn, ?SanitizerExecutor $sanitizers, string $sentAt, array $columns, array $required = [], ?array $metadata = null, ?string $guidance = null, bool $strict = false): array
     {
         $byId = [];
         foreach ($rows as $row) {
@@ -122,6 +123,11 @@ final class StagedRowRefinement
                 $row = $byId[(string) $id];
                 // A field the reviewer set by hand (spec 63) keeps its value, whatever the AI returns for it.
                 $fields = array_diff_key(array_intersect_key($record, array_flip($columns)), array_flip($row->edited_fields ?? []));
+
+                if ($strict) {
+                    $fields = array_filter($fields, fn (mixed $value, string $field): bool => $value !== null || isset($row->proposed[$field]), ARRAY_FILTER_USE_BOTH);
+                }
+
                 $answers[(string) $id] = self::answer($row, $fields, $required);
 
                 if ($answers[(string) $id][0] === self::FAILED) {

@@ -74,6 +74,7 @@ use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\PlainValues;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
+use Statikbe\FilamentSolaris\Support\StrictSchema;
 use Statikbe\FilamentSolaris\Support\UploadedAttachment;
 use Statikbe\FilamentSolaris\Support\UserInputUploads;
 use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
@@ -335,7 +336,7 @@ class AiGenerator
         return $this;
     }
 
-    /** Replaces earlier options; {@see strictSchema()} and {@see providerOptions()} stay when these don't have them. */
+    /** Replaces earlier options; {@see StrictSchema()} and {@see providerOptions()} stay when these don't have them. */
     public function options(GenerationOptions $options): static
     {
         $this->options = $options->with(
@@ -712,12 +713,16 @@ class AiGenerator
         return $this->fieldMetadata?->wrap($properties) ?? $properties;
     }
 
-    /** What opens each returned record; null without field metadata. */
-    protected function fieldEnvelopes(): ?FieldEnvelopes
+    /**
+     * What opens each returned record; null without field metadata.
+     *
+     * @param  bool|null  $strict  whether null is no answer; null = as the schema is sent
+     */
+    protected function fieldEnvelopes(?bool $strict = null): ?FieldEnvelopes
     {
         $properties = $this->resolveSingleCallSchemaResolver();
 
-        return $this->fieldMetadata === null || $properties === null ? null : FieldEnvelopes::for($this->fieldMetadata, $properties, $this->callOptions()->strictSchema === true);
+        return $this->fieldMetadata === null || $properties === null ? null : FieldEnvelopes::for($this->fieldMetadata, $properties, $strict ?? $this->callOptions()->strictSchema === true);
     }
 
     /**
@@ -1379,13 +1384,15 @@ class AiGenerator
 
         $this->runOptions = $options;
 
+        $strict = $this->callOptions()->strictSchema === true;
         $rowProperties = $this->wrapFields($propertiesResolver);
         $schemaResolver = fn (JsonSchemaTypeFactory $schema): array => (new RecordsSchemaBuilder)->buildFromProperties(
             $schema,
-            $rowProperties($schema),
+            // A turn returns a row with all its fields: null empties one, as the reviewer asked.
+            $strict ? StrictSchema::expectAll($rowProperties($schema)) : $rowProperties($schema),
             BatchPromptBuilder::ROW_KEY,
         );
-        $envelopes = $this->fieldEnvelopes();
+        $envelopes = $this->fieldEnvelopes(strict: false);
 
         $columns = $this->schemaColumns($propertiesResolver);
         $required = $this->requiredColumns($propertiesResolver);
@@ -1414,13 +1421,8 @@ class AiGenerator
             $sendFiles = $this->refineNeedsFiles($run, $user);
 
             $response = $this->withAiRetries(function () use ($instruction, $schemaResolver, $prompt, $records, $run, $user, $files, $sendFiles): StructuredAgentResponse {
-                $agent = SolarisAgent::withOptions($this->callOptions(), conversational: true)->configure($instruction, [], $schemaResolver);
-
+                $agent = $this->makeAgent($instruction, $schemaResolver, conversational: true);
                 $this->joinConversation($agent, $run->conversation_id, $user);
-
-                if ($this->tools !== null) {
-                    $agent->withTools($this->tools);
-                }
 
                 return $this->callAgent($agent, $prompt, $sendFiles ? $files : [], $records, refinement: true);
             })();
@@ -1446,7 +1448,7 @@ class AiGenerator
                 [$answer, $metadata] = $envelopes->openResponse($answer, BatchPromptBuilder::ROW_KEY);
             }
 
-            $failures = StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance);
+            $failures = StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance, $strict);
 
             // Per chunk: a later call may throw. The next one saves this instance's meta, so it needs them too.
             if ($failures !== []) {
@@ -3469,11 +3471,7 @@ class AiGenerator
             $instruction = (string) $instruction;
             $files = [...array_values($this->attachments), ...$rowFiles];
 
-            $agent = SolarisAgent::withOptions($this->callOptions())->configure($instruction, [], $schemaResolver);
-
-            if ($this->tools !== null) {
-                $agent->withTools($this->tools);
-            }
+            $agent = $this->makeAgent($instruction, $schemaResolver);
 
             return $this->callAgent($agent, $instruction, $files, [$row])->toArray();
         };
@@ -3587,11 +3585,7 @@ class AiGenerator
         return function (array $batch) use ($schemaResolver, $userInput): BatchResponse {
             $instruction = $this->promptWithoutSourceRows($userInput);
 
-            $agent = SolarisAgent::withOptions($this->callOptions())->configure($instruction, [], $schemaResolver);
-
-            if ($this->tools !== null) {
-                $agent->withTools($this->tools);
-            }
+            $agent = $this->makeAgent($instruction, $schemaResolver);
 
             try {
                 $response = $this->callAgent($agent, $instruction);
@@ -3620,11 +3614,7 @@ class AiGenerator
             [$instruction, $rows] = $promptBuilder->buildWithRows($this->prompt, $batch, $userInput);
             $instruction = $this->withMetadataPrompt($instruction);
 
-            $agent = SolarisAgent::withOptions($this->callOptions())->configure($instruction, [], $schemaResolver);
-
-            if ($this->tools !== null) {
-                $agent->withTools($this->tools);
-            }
+            $agent = $this->makeAgent($instruction, $schemaResolver);
 
             try {
                 $response = $this->callAgent($agent, $instruction, null, $rows);
@@ -3848,14 +3838,8 @@ class AiGenerator
             SolarisPromptLogger::logPrompt($prompt, $schemaResolver);
         }
 
-        $agent = SolarisAgent::withOptions($this->callOptions(), $this->conversational);
-        $agent->configure($prompt, [], $schemaResolver);
-
+        $agent = $this->makeAgent($prompt, $schemaResolver, $this->conversational);
         $this->joinConversation($agent, $conversationId, $this->actingUser());
-
-        if ($this->tools !== null) {
-            $agent->withTools($this->tools);
-        }
 
         SolarisPromptLogger::logAgentSchema($agent);
 
@@ -3873,6 +3857,14 @@ class AiGenerator
             conversationId: $response->conversationId,
             response: $response,
         );
+    }
+
+    /** @param  (Closure(JsonSchemaTypeFactory): array<string, Type>)|null  $schema */
+    private function makeAgent(string $instruction, ?Closure $schema, bool $conversational = false): SolarisAgent
+    {
+        $agent = SolarisAgent::withOptions($this->callOptions(), $conversational)->configure($instruction, [], $schema);
+
+        return $this->tools === null ? $agent : $agent->withTools($this->tools);
     }
 
     /** The options with the config's default for strict schemas, as the provider and timeout have theirs. */

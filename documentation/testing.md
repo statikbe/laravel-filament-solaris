@@ -21,7 +21,7 @@ The fakes sit on laravel/ai's own fakes (`Agent::fake()`, `Image::fake()`, `Tran
 
 A headless `AiGenerator` call (no action) is answered by `AiGenerator::fake()`, not by `AiGenerateAction::fake()`. A generator given an `->eventSource($name, $class)` whose class is a Solaris action counts as that action: its calls go to that action's fake. Any other `eventSource()` class is only an event label, and the calls stay with `AiGenerator::fake()`.
 
-**Don't mix with laravel/ai's fakes.** Don't call `SolarisAgent::fake()`, `ConversationalSolarisAgent::fake()`, `Image::fake()` or `Transcription::fake()` in a test that also uses a Solaris fake:
+**Don't mix with laravel/ai's fakes.** Don't call `SolarisAgent::fake()`, `ConversationalSolarisAgent::fake()` (or that of their `Strict…` versions, which [strict schemas](configuration.md#strict-schemas--strictschema) use), `Image::fake()` or `Transcription::fake()` in a test that also uses a Solaris fake:
 
 - Faked *before* a Solaris fake, activating the Solaris fake throws a `LogicException` (`SolarisAgent is already faked directly (SolarisAgent::fake()); don't mix that with Solaris fakes. …`).
 - Faked *after* a Solaris fake, those calls bypass the Solaris fake. Its failing assertions then say which fake was replaced.

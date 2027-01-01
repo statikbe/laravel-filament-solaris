@@ -32,7 +32,9 @@ field that isn't there.
 
 - So on `->updateRecords()` the AI can't empty a nullable column in strict mode: null means "no answer" and
   the column keeps its value. The docs say so.
-- A field you made `required()->nullable()` yourself keeps its null.
+- **A comment in the review can empty a field:** that turn returns a row with all its fields, so null means empty.
+  Only for a field the row has no value for does it still mean "no answer".
+- A field you made `required()->nullable()` yourself keeps its null, and so does one inside an `anyOf`.
 - Nested objects and lists the same, and a field in a metadata envelope: there an empty value counts as well.
 
 **Not on by default:** some models don't support it, and OpenAI refuses some schema keywords in it. Such a
@@ -45,7 +47,7 @@ refusal is an AI error like any other, in the failure log with its message.
 ```
 
 - **By provider**, so a failover never sends one provider's options to another. Keys are laravel/ai's
-  driver names; an unknown key throws.
+  driver names, or the connection's name for OpenAI-compatible ones; an unknown key throws.
 - On the same three classes; a closure on the actions. Plain values only, as they go to the queue.
 - Passed on as they are. laravel/ai merges them over its own request, so they can break it: the docs say so,
   and point to the setters that exist (`temperature()`, `maxTokens()`, …).

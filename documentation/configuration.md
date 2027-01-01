@@ -242,13 +242,15 @@ SummaryPreset::make()->strictSchema();                                       // 
 'ai' => ['default_strict_schema' => true],                                   // everywhere
 ```
 
-- It has effect with OpenAI, xAI, Mistral, Groq, OpenRouter and OpenAI-compatible providers. Others ignore it.
+- It has effect with OpenAI, Azure, xAI, Mistral, Groq, OpenRouter and OpenAI-compatible providers. Others don't
+  enforce it, but the two rules on null below apply to them too.
 - **It is off by default**, because not every model supports it. OpenAI also refuses some schema keywords in
   strict mode; the call then fails, with the reason in the [failure log](#failure-logging).
 - Strict mode has no optional fields, so the AI answers those with null when it has nothing for them, and Solaris
-  leaves them out. Your code sees what it sees without it.
+  leaves them out. Your code sees what it sees without it, except inside an `anyOf`: there a null stays.
 - **On `->updateRecords()` the AI can't empty a nullable column in strict mode:** null means "no answer", and the
-  column keeps its value.
+  column keeps its value. A comment in the [review](ai-generate-action.md#review-before-writing) can empty one that
+  has a proposed value.
 - It makes the structure right, not the content: a small model can still return an empty list.
 
 ### Provider options: `->providerOptions()`
@@ -260,9 +262,12 @@ For a setting of the provider's own API that Solaris has no method for:
 ```
 
 - By laravel/ai driver name, so a failover never sends one provider's options to another. Another key throws.
+  With several `openai-compatible` or `open-responses` connections, use the name of the connection.
 - On `AiFormAction`, `AiGenerateAction` (both also take a closure) and `AiGenerator`. Plain values only.
 - They are merged over what laravel/ai sends, unchecked, so they can break the request. Use the setters that exist
-  (`->temperature()`, `->maxTokens()`, …) where there is one.
+  (`->temperature()`, `->maxTokens()`, …) where there is one, and don't build them from user input: they can
+  replace the model or the tools.
+- They are readable in the payload of a queued job: no secrets. Those belong in the provider's config.
 
 ## Transcription Defaults
 

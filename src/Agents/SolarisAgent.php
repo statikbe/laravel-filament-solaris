@@ -132,10 +132,16 @@ class SolarisAgent implements Agent, HasProviderOptions, HasStructuredOutput, Ha
      * {@inheritDoc}
      *
      * Only the called provider's own: after a failover that is another one.
+     * laravel/ai asks by driver, except for the drivers that serve any number of
+     * APIs: those by the name of the connection.
      */
     public function providerOptions(Lab|string $provider): array
     {
-        return $this->providerOptions[$provider instanceof Lab ? $provider->value : $provider] ?? [];
+        $name = $provider instanceof Lab ? $provider->value : $provider;
+
+        return $this->providerOptions[$name]
+            ?? $this->providerOptions[config("ai.providers.{$name}.driver")]
+            ?? [];
     }
 
     /**

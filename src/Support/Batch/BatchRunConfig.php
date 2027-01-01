@@ -148,6 +148,13 @@ final readonly class BatchRunConfig
 
     public function generationOptions(): GenerationOptions
     {
-        return new GenerationOptions($this->temperature, $this->maxTokens, $this->maxSteps, $this->topP, $this->strictSchema, $this->providerOptions);
+        return new GenerationOptions(
+            temperature: $this->temperature,
+            maxTokens: $this->maxTokens,
+            maxSteps: $this->maxSteps,
+            topP: $this->topP,
+            strictSchema: $this->strictSchema,
+            providerOptions: $this->providerOptions,
+        );
     }
 }

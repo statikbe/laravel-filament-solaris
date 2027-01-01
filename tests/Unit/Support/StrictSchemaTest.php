@@ -65,3 +65,23 @@ it('leaves an answer that does not follow the schema alone', function () {
     expect(StrictSchema::clean(['size' => 'big', 'rows' => null], looseSchema()))->toBe(['size' => 'big', 'rows' => null])
         ->and(StrictSchema::clean([], looseSchema()))->toBe([]);
 });
+
+it('lets every nullable list of values be null, also nested', function () {
+    $s = new JsonSchemaTypeFactory;
+    $strict = (new ObjectType(StrictSchema::convert([
+        'a' => $s->string()->enum(['x'])->nullable()->required(),
+        'b' => $s->array()->items($s->string()->enum(['x'])->nullable())->required(),
+        'c' => $s->string()->enum(['x'])->required(),
+    ])))->toArray()['properties'];
+
+    expect($strict['a']['enum'])->toBe(['x', null])
+        ->and($strict['b']['items']['enum'])->toBe(['x', null])
+        ->and($strict['c']['enum'])->toBe(['x']);
+});
+
+it('keeps the nulls of properties it expects an answer for, not those inside them', function () {
+    $s = new JsonSchemaTypeFactory;
+    $expected = StrictSchema::expectAll(['note' => $s->string(), 'size' => $s->object(['h' => $s->integer()])]);
+
+    expect(StrictSchema::clean(['note' => null, 'size' => ['h' => null]], $expected))->toBe(['note' => null, 'size' => []]);
+});

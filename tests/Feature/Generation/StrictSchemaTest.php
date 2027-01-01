@@ -223,9 +223,40 @@ it('refuses provider options it cannot pass on', function (array $options, strin
     expect(fn () => AiGenerator::make()->providerOptions($options))->toThrow(InvalidArgumentException::class, $message);
 })->with([
     'not by provider' => [['reasoning' => ['effort' => 'low']], '`reasoning` is not a laravel/ai driver'],
-    'no list of options' => [['openai' => 'low'], '`openai` is not a laravel/ai driver with an array of options'],
+    'no list of options' => [['openai' => 'low'], '`openai` is not a laravel/ai driver (or'],
     'a closure' => [['openai' => ['x' => fn () => 1]], 'openai.x is a Closure'],
 ]);
+
+it('sends the options of an OpenAI-compatible connection, by its name or its driver', function (string $key, bool $sent) {
+    config()->set('ai.providers.together', ['driver' => 'openai-compatible', 'name' => 'together', 'key' => 'test', 'url' => 'https://together.test/v1']);
+    config()->set('ai.providers.other', ['driver' => 'openai-compatible', 'name' => 'other', 'key' => 'test', 'url' => 'https://other.test/v1']);
+    Http::fake(['*' => Http::response(['id' => 'x', 'model' => 'm', 'choices' => [['index' => 0, 'finish_reason' => 'stop', 'message' => ['role' => 'assistant', 'content' => '{"name":"A"}']]], 'usage' => ['prompt_tokens' => 1, 'completion_tokens' => 1]])]);
+
+    AiGenerator::make()->provider('together', 'm')->prompt('Go.')
+        ->schema(fn (JsonSchemaTypeFactory $s): array => ['name' => $s->string()->required()])
+        ->providerOptions([$key => ['top_k' => 5]])
+        ->runInline();
+
+    expect(array_key_exists('top_k', Http::recorded()->first()[0]->data()))->toBe($sent);
+})->with([['together', true], ['openai-compatible', true], ['other', false]]);
+
+it('lets a comment empty a field, but leaves one alone that had no value', function (bool $metadata, ?string $current, bool $emptied) {
+    $field = fn (?string $value): mixed => $metadata && $value !== null ? ['value' => $value, 'evidence' => 'derived'] : $value;
+    $response = fn (?string $description): array => ['id' => 'r', 'model' => 'm', 'status' => 'completed', 'usage' => ['input_tokens' => 1, 'output_tokens' => 1], 'output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => json_encode([
+        'records' => [['_index' => 0, '_row' => 1, 'name' => $field('A'), 'description' => $field($description)]], 'failed' => null, '_message' => null,
+    ])]]]]];
+    Http::fakeSequence('api.openai.com/*')->push($response($current))->whenEmpty(Http::response($response(null)));
+
+    $generator = strictGenerator()->inputRows(Rows::from([['a' => 1]]))->resultsTo(Create::records());
+    $metadata && $generator->fieldMetadata();
+    $run = $generator->stageInline();
+    $run->stagedRecords()->sole()->addDraftComment('Remove the description');
+    $generator->refine($run);
+
+    $proposed = $run->stagedRecords()->sole()->proposed;
+    expect(array_key_exists('description', $proposed))->toBe($emptied)
+        ->and($proposed['description'] ?? null)->toBeNull();
+})->with([false, true])->with(['it had a value' => ['Old text', true], 'it had none' => [null, false]]);
 
 it('accepts a driver of the app\'s own', function () {
     config()->set('ai.providers.house', ['driver' => 'house-llm']);

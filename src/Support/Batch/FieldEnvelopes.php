@@ -68,9 +68,13 @@ final readonly class FieldEnvelopes
             static fn (string $field): bool => ($unwrapped->values[$field] ?? null) === null,
         ));
 
-        $values = $this->strict
-            ? array_filter($unwrapped->values, fn (mixed $value, string $key): bool => $value !== null || ! in_array($key, $this->fields, true), ARRAY_FILTER_USE_BOTH)
-            : $unwrapped->values;
+        $values = $unwrapped->values;
+
+        foreach ($this->strict ? $this->fields : [] as $field) {
+            if (($values[$field] ?? null) === null) {
+                unset($values[$field]);
+            }
+        }
 
         return [
             $values,
