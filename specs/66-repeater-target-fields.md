@@ -1,6 +1,7 @@
 # 66 — Repeater as a target field (first step towards Builder)
 
-> **Status:** Proposal (2026-12-30), not implemented. Open decisions in §8.
+> **Status:** Approved by Sten, 2027-01-01. Not built yet.
+> Planned for 0.8, after [73](73-strict-schema-and-provider-options.md).
 > **Context:** found while planning Solaris in Manabi: a dictation word list is a relationship
 > `Repeater` of `text` + `answer`, and `AiFormAction` cannot fill it. Builder (content blocks) has
 > the same problem plus block types; §7 says what this spec must leave open for it.
@@ -25,7 +26,7 @@ AiFormAction::make('words')
 ## Non-goals
 
 - Builder blocks (§7).
-- Updating existing items in place, matched by key (§8.2).
+- Updating existing items in place. Its own spec, right after this one (§8.2); §3 and §4 leave room for it.
 - Queued form filling. Long runs belong to `AiGenerateAction` and its review page.
 - Generating files inside items.
 
@@ -44,16 +45,38 @@ AiFormAction::make('words')
 `responseSchema()` returns an array of objects. Each property comes from the child field's own
 factory, so a `Select` in an item stays limited to its options, as at the top level.
 
-- Walk the **template** with key-less `getChildSchema()` and `getComponents()`, through layout
-  components. Not `getFlatFields()`: on a template it caches empty nested items (spec 47).
+- Walk a **clean copy of the template**, through layout components: `getChildSchema()->getClone()` with its own
+  state path, an empty constant state and `getRelatedModel()`. The template itself is one shared object that
+  Filament changes while it builds the items: on it, `$get()` read an existing item and a relationship
+  `Select` threw (§9). Not `getFlatFields()`: on a template it caches empty nested items (spec 47).
 - Skip fields that are hidden, disabled or not dehydrated, and components without a factory. File
   fields are always skipped. A field named in `targetItemFields()` that is skipped throws instead.
 - `->simple()` repeaters: the schema is an array of the single field's type.
-- `minItems()` / `maxItems()` go in the description, and are enforced after the call: extra items are
-  dropped and reported. Provider support for array bounds in structured output varies.
-- Nested repeaters recurse through the same factory, with a depth limit (default 2).
-- Option closures that read sibling fields (`$get('type')`) have no item to read from on a template.
-  Document it; `targetScope()` is the way out.
+- `maxItems()` goes in the schema and is enforced after the call as well: items that don't fit are dropped and
+  the user is told how many. In `Append` mode the existing items count.
+- Nested repeaters recurse through the same factory, to any depth. How well that works depends on the model:
+  OpenAI left nested lists out without [`strictSchema()`](73-strict-schema-and-provider-options.md). A missing
+  list makes an empty one, never a dropped item. The docs say both.
+- Option closures that read sibling fields (`$get('type')`) see an empty item; `$get('../../title')` reads the
+  parent form. Document it; `targetScope()` is the way out.
+
+**A field without a factory: `targetSchema()`**
+
+```php
+->targetSchema(
+    'words.location',
+    fn ($schema) => $schema->object(['lat' => $schema->number()->required(), 'lng' => $schema->number()->required()])->required(),
+    fn (array $value): array => [...$value, 'zoom' => 12],   // optional: what the component expects
+)
+```
+
+- On any target field, by path: `location`, `words.location`, `words.examples.rating`, and a block's field later.
+  It wins over the component's own factory.
+- A field with one counts as supported, so it is filled by default.
+- The preview shows the value as text, lists and objects as readable JSON. For more, write a factory.
+- Per field, not for a whole item or block: then the labels, options, sanitizers and conversion of the other
+  fields would be lost, and a field added to the form later would be missing.
+- Inside, a ready-made factory with the two closures.
 
 ### 2. Values
 
@@ -79,9 +102,11 @@ So writing is explicit, through `Enums\RepeaterWrite`:
 
 - `Replace` on a relationship repeater with existing records needs `->withPreview()`, and the preview
   says how many items will be removed. Without a preview it throws at configuration time.
-- `Append` drops the untouched blank item that `defaultItems(1)` adds, never a `record-*` item.
-- New items follow Filament's own add action: a key from `generateUuid()`, `fill()` on the item's
-  child schema so field defaults apply, then the AI values on top.
+- `Append` drops an untouched blank item, as `defaultItems(1)` adds: one equal to a newly filled item. Never
+  a `record-*` item.
+- New items: first all keys (`generateUuid()`) in one state update, then per item `fill()` on its child schema,
+  so field defaults apply, then the AI's values as raw state. Not through `fillPartially()`: that runs
+  `formatStateUsing()` on values that are form state already.
 - `isAddable()` and `isDeletable()` are respected.
 - Merging happens at **write time**, against the form as it is then. Merging when the preview is
   stored would lose edits, and append twice after a refinement.
@@ -101,7 +126,10 @@ the interface split proposed in `missing-features.md` #10, so custom factories k
 
 ### 4. Preview
 
-- `toPreviewDisplay()` renders a table, one row per item, using the child fields' labels. Child
+- The preview shows **what will change**, not the whole repeater. `Append`: the new items, and how many existing
+  ones stay. `Replace`: the new items, and the existing ones that will go, saved records named as such.
+- `toPreviewDisplay()` renders a table, one row per item, using the child fields' labels; a nested
+  repeater is a list inside its row. Child
   displays are escaped, also when a child factory returns HTML.
 - Refinement works unchanged: the AI returns the full list again and the preview is replaced.
 - `selectableFields()` ticks the repeater as a whole. Ticking single items is a follow-up.
@@ -140,21 +168,24 @@ Builder items are `{type, data}`, and each block type has its own fields.
 - **Different use case:** translating content blocks must keep the structure and change only the
   text. That is an update in place, so it needs matching by key (§8.2) first.
 
-## 8. Decisions to take (Sten)
+## 8. Decisions (Sten, 2027-01-01)
 
-1. **Default write mode.** Proposed: `Append`, as it can't delete anything.
-2. **Update in place.** Proposed: a separate spec after this one. The AI would get short temporary
-   keys instead of record ids.
-3. **Default item fields.** Proposed: every supported field, narrowed with `targetItemFields()`. The
-   alternative is to always require the list, which is safer but wordier.
-4. **`Replace` without a preview on a relationship.** Proposed: throw. A confirmation modal is the
-   softer option.
-5. **Release.** Proposed: after Manabi has used 0.5.0, so its findings can still change this spec.
+1. **Default write mode:** `Append`.
+2. **Update in place:** a separate spec after this one. Nothing lasting is needed for it: keys are not saved
+   (only `record-{id}` comes back), but they stay the same while the form is open. The AI gets the items
+   numbered, and an item it doesn't return stays as it is.
+3. **Default item fields:** every supported field, narrowed with `targetItemFields()`.
+4. **`Replace` without a preview on a relationship:** throws.
+5. **Nested repeaters are in,** with a warning in the docs that they depend on the model. Builder blocks will
+   need them too.
+6. **Release:** 0.8.
 
-## 9. Spike first
+## 9. Spike (2027-01-01, Filament 5.12.5)
 
-1. Does writing through `rawState()` plus `getChildSchema($key)->fill()` render new items at once,
-   with the item-schema caching in current Filament 5?
-2. Do nested `Select` factories resolve relationship options on a template without a record?
-3. Does each main provider (OpenAI, Anthropic, Gemini) accept an array of objects next to scalar
-   fields, wrapped in metadata envelopes?
+1. **New items render at once,** get their defaults and save without touching `record-*` records; the order column
+   and nested relationship repeaters are right. 100 items took 29 ms in one update, 286 ms one by one. A plain
+   `$set()` deleted the existing records on save.
+2. **The template works as a clean copy only** (§1).
+3. **An array of objects works** beside scalar fields and in metadata envelopes, on Anthropic, OpenAI and Gemini
+   (through OpenRouter), on the cheapest model of each. Nested lists and `maxItems` too, on OpenAI only in
+   strict mode.
