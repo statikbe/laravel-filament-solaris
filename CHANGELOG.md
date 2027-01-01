@@ -2,6 +2,40 @@
 
 All notable changes to `laravel-filament-solaris` will be documented in this file.
 
+## v0.7.0 - 2027-01-01
+
+Imports can now belong to something: set a parent's key on every created record, pass private data to your handlers, and queue them without source rows. And when a run fails, the user reads why. **Upgrading from 0.6.x? Read [UPGRADING.md](https://github.com/statikbe/laravel-filament-solaris/blob/main/UPGRADING.md) first.** There is no new migration.
+
+### Before you upgrade
+
+- **Check closure `->queued()` calls on `forModel()` handlers without `->sourceRecords()`.** With a class handler, such a run is now really queued. Before, it silently ran inline.
+- **Check tests and published translations of error notifications.** Several titles and texts changed.
+- **Finish open reviews of actions that set an AI model** on a page with a record: the action no longer finds them.
+- **Subclasses of `AiFormAction`:** `configureAgent()`, `applyGenerationOptions()` and `resolveAiCallParams()` are gone. Override `buildPipelineGenerator()`.
+
+### Added
+
+- **`->fixedAttributes()`:** your own values on every created record, such as a foreign key. The AI isn't asked for them, and they are saved even when not fillable.
+- **`->runData()`:** private data for handlers, write hooks and completion handlers. It never reaches the AI.
+- **Queued class handlers without source rows** on `AiGenerateAction`, with and without a review.
+- **`->fieldLabels()`:** your own words for the fields in the review, instead of headings made from their names.
+- **Why a run failed**, below the title of the notification and in `BatchSummary::$failureReason`: a timeout, a rate limit, an incomplete answer, or the reason your app gave with `RowRejected`. In English, Dutch and French, never an exception message.
+- **`AiGenerator::continueConversation()`:** the next message in a conversation, without Filament.
+
+### Changed
+
+- Queued runs with failures write one entry to the failure log. Missing credits and a wrong API key are also reported to your error tracker, once per run.
+- AI errors Solaris has no text for are noted in the failure log with their class.
+- The chat of an `AiFormAction` preview runs through `AiGenerator`, like its first call.
+- `AiFormAction::fakeTimeout()` shows the text of a timeout.
+
+### Fixed
+
+- An action with an AI model set (`->provider('anthropic', 'claude-…')`) had no `$record` in its closures.
+- `forModel()` read the columns on the default database connection instead of the model's own.
+
+**Full Changelog**: https://github.com/statikbe/laravel-filament-solaris/compare/0.6.0...0.7.0
+
 ## v0.6.0 - 2026-12-31
 
 A review now shows the photo, PDF or audio the rows were read from, and deletes it when the review closes. **Upgrading from 0.5.x? Read [UPGRADING.md](https://github.com/statikbe/laravel-filament-solaris/blob/main/UPGRADING.md) first.** There is no new migration.
