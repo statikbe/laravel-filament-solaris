@@ -9,6 +9,7 @@ use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Inline;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Prompts\Presets\ClassificationPreset;
@@ -21,6 +22,11 @@ use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
 
 /* Spec 75: presets on AiGenerateAction and AiGenerator. */
+
+enum PresetLanguage: string
+{
+    case French = 'fr';
+}
 
 const PER_RECORD = 'Apply this to each record separately.';
 
@@ -163,6 +169,52 @@ it('evaluates a closure on a preset once per run, and stores its text for the re
     expect($times)->toBe(1)->and($text)->toContain('This content is from version 1.')->toContain(PER_RECORD);
 });
 
+it('goes on in a review with the text of the staging, whatever the preset says now', function () {
+    $stage = fn (string $context, array $input = []): AiGenerator => presetGenerator(Rows::from($input === [] ? [] : [['name' => 'Alpha'], ['name' => 'Beta']])->userInput($input))
+        ->preset(ClassificationPreset::make()->context($context));
+    $run = $stage('the first', ['a' => 'b'])->stageInline();
+    $run->stagedRecords()->first()->update(['draft_comment' => 'Shorter.']);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    $stage('the second')->refine($run->refresh(), 'Shorter.');
+
+    expect(test()->calls)->toHaveCount(2)
+        ->and((string) test()->calls[1]->agent->instructions())->toContain('from the first.')->not->toContain('the second');
+});
+
+it('takes the user input of the run when a review cannot read the text back', function () {
+    $generator = fn (array $input): AiGenerator => presetGenerator(Rows::from($input === [] ? [] : [['name' => 'Alpha'], ['name' => 'Beta']])->userInput($input))
+        ->preset(TranslationPreset::make()->language('nl'));
+    $run = $generator(['language' => 'fr'])->stageInline();
+    $run->update(['meta' => [...$run->meta, 'review' => [...$run->meta['review'], 'config' => null]]]);
+    $run->stagedRecords()->first()->update(['draft_comment' => 'Shorter.']);
+
+    AiGenerator::fake(['records' => [], 'failed' => []]);
+    $generator([])->refine($run->refresh(), 'Shorter.');
+
+    expect((string) test()->calls[1]->agent->instructions())->toContain('into French')->not->toContain('into Dutch');
+});
+
+it('renders the preset again for the next run of the same generator', function () {
+    AiGenerator::fake(['x' => 'ok']);
+    $context = 'one';
+    $generator = AiGenerator::make()->schema(fn ($s) => ['x' => $s->string()])->preset(ClassificationPreset::make()->context(function () use (&$context): string {
+        return $context;
+    }));
+    $generator->runInline();
+    $context = 'two';
+    $generator->runInline();
+
+    expect(test()->calls[0]->prompt)->toContain('from one.')->and(test()->calls[1]->prompt)->toContain('from two.');
+});
+
+it('leaves no run behind when the preset cannot be rendered', function (string $method, array $options) {
+    $generator = presetGenerator(presetRows())->preset(TranslationPreset::make());
+
+    expect(fn () => $generator->{$method}(...$options))->toThrow(RuntimeException::class, 'requires a target language')
+        ->and(SolarisBatchRun::query()->count())->toBe(0);
+})->with([['runInline', [Inline::make()->track()]], ['runQueued', []], ['stageInline', []], ['stageQueued', []]]);
+
 it('lets its own settings win over the preset, that over the config', function () {
     config()->set('filament-solaris.ai.default_provider', 'groq');
     config()->set('filament-solaris.ai.default_model', 'default');
@@ -201,6 +253,9 @@ it('translates into the language the user picked, and else into that of the pres
 
     expect($preset->build('', ['body' => 'x'], [], userInput: ['language' => 'fr']))->toContain('into French')->not->toContain('into Dutch')
         ->and($preset->build('', ['body' => 'x'], [], userInput: ['language' => '']))->toContain('into Dutch')
+        // A select with an enum.
+        ->and($preset->renderInstruction(['language' => PresetLanguage::French]))->toContain('into French')
+        ->and($preset->renderInstruction(['language' => ['fr']]))->toContain('into Dutch')
         // The choice of one run doesn't stay for the next.
         ->and($preset->renderInstruction(['language' => 'fr']))->toContain('into French')
         ->and($preset->renderInstruction())->toContain('into Dutch')

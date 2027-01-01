@@ -36,7 +36,8 @@ AiGenerator::make()->preset(ClassificationPreset::make()->context('tech blog'))-
 - Works for source rows, `->count()`, `->extract()`, one call per row, and a single call with `->outputSchema()`.
 - **More records in one call:** the engine adds "Apply this to each record separately." after the instruction.
   "At most 60 words" could be read as the total otherwise. Not for one call per row, nor for a single call.
-- Rendered once, when the run starts. Queued jobs and the review page get the text, as for a string prompt. So closures on a preset (`->context(fn () => …)`) are evaluated at the start and not stored.
+- Rendered once, when the run starts. Queued jobs and every turn of a review get that text, also when the preset
+  says something else by then. A preset that can't be rendered fails before a run exists. So closures on a preset (`->context(fn () => …)`) are evaluated at the start and not stored.
 - The last of `->prompt()` and `->preset()` wins, as on forms.
 - **No language line by default.** On forms a preset adds "Respond in Dutch" from the app's locale. Records would then
   depend on who clicks the button. Set it on the preset: `->language()` on `SummaryPreset` and `TranslationPreset`.

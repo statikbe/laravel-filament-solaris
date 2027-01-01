@@ -8,6 +8,8 @@ use RuntimeException;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
+use function Illuminate\Support\enum_value;
+
 class TranslationPreset extends Preset
 {
     protected string|Closure|null $language = null;
@@ -84,7 +86,8 @@ class TranslationPreset extends Preset
      */
     protected function withChoices(array $userInput): static
     {
-        $language = $userInput['language'] ?? null;
+        // A select with an enum gives the case.
+        $language = enum_value($userInput['language'] ?? null);
 
         return is_string($language) && $language !== '' ? (clone $this)->language($language) : $this;
     }

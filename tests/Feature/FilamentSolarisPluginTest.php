@@ -1,13 +1,16 @@
 <?php
 
 use Filament\Facades\Filament;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\FilamentSolarisConfig;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
+use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Prompts\Presets\ClassificationPreset;
 use Statikbe\FilamentSolaris\Prompts\Presets\SummaryPreset;
 use Statikbe\FilamentSolaris\RichEditor\DictationRichEditorPlugin;
+use Statikbe\FilamentSolaris\Testing\AiGeneratorFake;
 
 beforeEach(function () {
     // Activate the admin panel so FilamentSolarisPlugin::current() can resolve it.
@@ -217,6 +220,16 @@ it('overrides a preset via presetProvider() while leaving other preset entries f
     $classification = FilamentSolaris::config()->getPresetProvider(ClassificationPreset::class);
     expect($classification['provider'])->toBe('anthropic')
         ->and($classification['model'])->toBe('claude-haiku-4-5');
+});
+
+it('uses the plugin settings of a preset on the generate side too', function () {
+    registerSolarisPlugin()->presetProvider(SummaryPreset::class, provider: 'openai', model: 'of-the-panel');
+    AiGenerator::fake(['x' => 'ok']);
+
+    AiGenerator::make()->schema(fn ($s) => ['x' => $s->string()])->preset(SummaryPreset::make())->runInline();
+
+    AiGenerator::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->model === 'of-the-panel');
+    AiGeneratorFake::reset();
 });
 
 it('bulk presetProviders() merges with prior presetProvider() calls', function () {

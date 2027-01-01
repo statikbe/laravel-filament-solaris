@@ -338,9 +338,49 @@ class AiGenerator
             return $this->prompt;
         }
 
-        return $this->presetInstruction ??= $this->preset->renderInstruction($this->callUserInput ?? $this->resolveUserInput())
+        return $this->presetInstruction ?? $this->renderPreset($this->callUserInput ?? $this->resolveUserInput());
+    }
+
+    /**
+     * Render the preset for the run that starts: before the run exists, so one
+     * that fails, as a translation without a language, leaves no run behind.
+     *
+     * @param  array<string, mixed>|null  $userInput  default: that of this run
+     */
+    private function startPreset(?array $userInput = null): void
+    {
+        $this->presetInstruction = $this->preset === null
+            ? null
+            : $this->renderPreset($userInput ?? $this->callUserInput ?? $this->resolveUserInput());
+    }
+
+    /** @param  array<string, mixed>  $userInput */
+    private function renderPreset(array $userInput): string
+    {
+        return $this->preset->renderInstruction($userInput)
             // "At most 60 words" could be meant for all of them together.
             .($this->hasManyRowsPerCall() ? "\n\nApply this to each record separately." : '');
+    }
+
+    /**
+     * A review goes on with the text the run was staged with; only a run that
+     * couldn't store it renders it again.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    private function resumePreset(SolarisBatchRun $run, array $userInput): void
+    {
+        $this->presetInstruction = null;
+
+        if ($this->preset === null) {
+            return;
+        }
+
+        if (($run->meta['review']['config'] ?? null) !== null) {
+            $this->presetInstruction = self::decryptStagedConfig($run)->prompt;
+        }
+
+        $this->presetInstruction ??= $this->renderPreset($userInput);
     }
 
     private function hasManyRowsPerCall(): bool
@@ -955,6 +995,7 @@ class AiGenerator
     public function runInline(?Inline $options = null): GenerationResult|BatchSummary
     {
         $this->validateRun(queued: false, options: $options);
+        $this->startPreset();
 
         $this->runOptions = $options;
 
@@ -981,6 +1022,7 @@ class AiGenerator
     {
         $this->conversational = true;
         $this->validateRun(queued: false, options: null);
+        $this->startPreset();
 
         return $this->runSingleStructuredCall($message, $conversationId, self::toFiles($files));
     }
@@ -998,6 +1040,7 @@ class AiGenerator
     public function stageInline(?Inline $options = null): SolarisBatchRun
     {
         $this->validateRun(queued: false, options: $options);
+        $this->startPreset();
 
         if ($this->destination === null) {
             throw new InvalidArgumentException('AiGenerator: ->stageInline() needs ->resultsTo(Create::records() | Update::records() | Handle::…); a single call has no rows to review.');
@@ -1082,6 +1125,7 @@ class AiGenerator
         }
 
         $this->validateRun(queued: true, options: $options);
+        $this->startPreset();
 
         // The workers, the review page and the approve all rebuild this generator from the run.
         $this->ensureRebuildableFromRun($options);
@@ -1453,6 +1497,7 @@ class AiGenerator
         $columns = $this->schemaColumns($propertiesResolver);
         $required = $this->requiredColumns($propertiesResolver);
         $userInput = $this->resolveUserInput() ?: ($run->meta['userInput'] ?? []);
+        $this->resumePreset($run, $userInput);
         // The conversation participant: the refining user (the stager, or a colleague
         // the run's configurator lets review — their turns are attributed to them in
         // the run's one conversation); none when nobody acts as a user (stateless).
@@ -3097,6 +3142,7 @@ class AiGenerator
     public function runQueued(?Queued $options = null): SolarisBatchRun
     {
         $this->validateRun(queued: true, options: $options);
+        $this->startPreset();
 
         $this->runOptions = $options;
 
