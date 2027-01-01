@@ -55,8 +55,8 @@ factory, so a `Select` in an item stays limited to its options, as at the top le
 - `maxItems()` goes in the schema and is enforced after the call as well: items that don't fit are dropped and
   the user is told how many. In `Append` mode the existing items count.
 - Nested repeaters recurse through the same factory, to any depth. How well that works depends on the model:
-  OpenAI left nested lists out without [`strictSchema()`](73-strict-schema-and-provider-options.md). A missing
-  list makes an empty one, never a dropped item. The docs say both.
+  OpenAI left nested lists out without [`strictSchema()`](73-strict-schema-and-provider-options.md), and a small
+  model can leave them empty even with it. A missing list makes an empty one, never a dropped item. The docs say so.
 - Option closures that read sibling fields (`$get('type')`) see an empty item; `$get('../../title')` reads the
   parent form. Document it; `targetScope()` is the way out.
 
@@ -77,6 +77,18 @@ factory, so a `Select` in an item stays limited to its options, as at the top le
 - Per field, not for a whole item or block: then the labels, options, sanitizers and conversion of the other
   fields would be lost, and a field added to the form later would be missing.
 - Inside, a ready-made factory with the two closures.
+
+**A factory for one field: `targetFactory()`**
+
+```php
+->targetFactory('words.location', fn (Component $component) => new class($component) extends ComponentFactory { /* … */ })
+->targetFactory('words.location', LocationFactory::class)
+```
+
+- For one action, when a schema isn't enough: your own preview, prompt text or way of writing. By the same paths
+  as `targetSchema()`; setting both for one field throws.
+- The existing `ComponentFactory` contract, no new interface. For a component you use in more places,
+  `registerFactory()` stays the way.
 
 ### 2. Values
 
@@ -178,7 +190,8 @@ Builder items are `{type, data}`, and each block type has its own fields.
 4. **`Replace` without a preview on a relationship:** throws.
 5. **Nested repeaters are in,** with a warning in the docs that they depend on the model. Builder blocks will
    need them too.
-6. **Release:** 0.8.
+6. **Fields without a factory:** `targetSchema()` and `targetFactory()`, per field.
+7. **Release:** 0.8.
 
 ## 9. Spike (2027-01-01, Filament 5.12.5)
 
@@ -187,5 +200,6 @@ Builder items are `{type, data}`, and each block type has its own fields.
    `$set()` deleted the existing records on save.
 2. **The template works as a clean copy only** (§1).
 3. **An array of objects works** beside scalar fields and in metadata envelopes, on Anthropic, OpenAI and Gemini
-   (through OpenRouter), on the cheapest model of each. Nested lists and `maxItems` too, on OpenAI only in
-   strict mode.
+   (through OpenRouter), on the cheapest model of each. So do nested lists and `maxItems` on Anthropic and Gemini.
+   OpenAI needs strict mode for both, and then its default model fills the nested lists; its cheapest one
+   returns them empty.

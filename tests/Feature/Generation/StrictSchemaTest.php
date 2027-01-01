@@ -11,11 +11,13 @@ use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\Create;
+use Statikbe\FilamentSolaris\Generation\Handle;
 use Statikbe\FilamentSolaris\Generation\Queued;
 use Statikbe\FilamentSolaris\Generation\Rows;
 use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Prompts\Presets\SummaryPreset;
 use Statikbe\FilamentSolaris\Support\Batch\BatchRunConfig;
+use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Tests\Fixtures\ConversationalFormComponent;
 use Statikbe\FilamentSolaris\Tests\Fixtures\SeedCategory;
@@ -156,15 +158,28 @@ it('keeps a column on null in strict mode, and empties it without', function (bo
     expect($category->fresh())->name->toBe('New')->description->toBe($strict ? 'Keep me' : null);
 })->with([true, false])->with([true, false]);
 
-it('keeps a column on a null value with field metadata too', function (bool $queued, mixed $answer) {
+it('keeps a column on a null value with field metadata, strict or not', function (bool $strict, bool $queued, mixed $answer) {
     $category = SeedCategory::create(['name' => 'Old', 'description' => 'Keep me']);
     openAiAnswers(['records' => [['id' => $category->id, 'name' => ['value' => 'New', 'evidence' => 'verbatim'], 'description' => $answer]], 'failed' => []]);
 
-    $generator = strictGenerator()->fieldMetadata()->inputRows(Rows::from(SeedCategory::all()))->resultsTo(Update::records());
+    $generator = strictGenerator()->strictSchema($strict)->fieldMetadata()->inputRows(Rows::from(SeedCategory::all()))->resultsTo(Update::records());
     $queued ? $generator->runQueued() : $generator->runInline();
 
     expect($category->fresh())->name->toBe('New')->description->toBe('Keep me');
-})->with([true, false])->with(['no envelope' => [null], 'an empty one' => [['value' => null, 'evidence' => 'derived']]]);
+})->with([true, false])->with([true, false])->with(['no envelope' => [null], 'an empty one' => [['value' => null, 'evidence' => 'derived']]]);
+
+it('still writes a null with metadata on a created record and to a handler', function () {
+    openAiAnswers(['records' => [['_index' => 0, 'name' => ['value' => 'A', 'evidence' => 'verbatim'], 'description' => null]], 'failed' => []]);
+    $received = null;
+
+    strictGenerator()->strictSchema(false)->fieldMetadata()->inputRows(Rows::from([['a' => 1]]))
+        ->resultsTo(Handle::using(function (RowResult $row) use (&$received): void {
+            $received = $row->output;
+        }))
+        ->runInline();
+
+    expect($received)->toBe(['name' => 'A', 'description' => null]);
+});
 
 it('is off by default, and takes the default from the config', function () {
     openAiAnswers(['name' => 'A']);

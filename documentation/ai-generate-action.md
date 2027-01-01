@@ -347,6 +347,9 @@ AiGenerateAction::make('importUsers')
   [`->reviewUsing()` configurator](#configurators--reviewusing) can restore a closure metadata.
 - A single call with `->outputSchema()` (no rows) is not wrapped: the handler gets the raw response.
 
+On `->updateRecords()`, a nullable column the AI has nothing for keeps its value: with metadata it has to answer
+every field, so null means "no answer" there. A comment in the review can still empty a proposed value.
+
 ### Completion handlers
 
 When a run finishes — **inline or queued, identically** — it invokes one or more `BatchCompletionHandler`s. Each receives a `BatchSummary` (a serializable value object: `actionName`, `runId`, `succeeded`, `failed`, `discarded`, `status`, `queued`, `userInput`, `hookErrors`, `results`, `resultsTruncated`, `message`, [`runData`](#run-data--rundata), plus `total()` and `run()`).

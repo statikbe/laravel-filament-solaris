@@ -690,7 +690,7 @@ class ProcessChunkJob implements ShouldQueue
     {
         $metadata = $this->fieldMetadata();
 
-        return $metadata === null ? null : FieldEnvelopes::for($metadata, $this->perRowSchema(...), $this->config->strictSchema);
+        return $metadata === null ? null : FieldEnvelopes::for($metadata, $this->perRowSchema(...), $this->config->strictSchema || $this->config->writeTerminal === RecordWriter::UPDATE);
     }
 
     /**

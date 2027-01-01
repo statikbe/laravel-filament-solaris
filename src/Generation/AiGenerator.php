@@ -716,13 +716,24 @@ class AiGenerator
     /**
      * What opens each returned record; null without field metadata.
      *
-     * @param  bool|null  $strict  whether null is no answer; null = as the schema is sent
+     * @param  bool|null  $nullIsNoAnswer  default: {@see nullIsNoAnswer()}
      */
-    protected function fieldEnvelopes(?bool $strict = null): ?FieldEnvelopes
+    protected function fieldEnvelopes(?bool $nullIsNoAnswer = null): ?FieldEnvelopes
     {
         $properties = $this->resolveSingleCallSchemaResolver();
 
-        return $this->fieldMetadata === null || $properties === null ? null : FieldEnvelopes::for($this->fieldMetadata, $properties, $strict ?? $this->callOptions()->strictSchema === true);
+        return $this->fieldMetadata === null || $properties === null ? null : FieldEnvelopes::for($this->fieldMetadata, $properties, $nullIsNoAnswer ?? $this->nullIsNoAnswer());
+    }
+
+    /**
+     * Whether null for an optional field means that the AI had nothing for it:
+     * when it had to answer every field. Always so in a strict schema (spec 73).
+     * With metadata too, but there only an update minds: it would empty the column.
+     */
+    private function nullIsNoAnswer(): bool
+    {
+        return $this->callOptions()->strictSchema === true
+            || ($this->fieldMetadata !== null && $this->destination instanceof Update);
     }
 
     /**
@@ -1392,7 +1403,7 @@ class AiGenerator
             $strict ? StrictSchema::expectAll($rowProperties($schema)) : $rowProperties($schema),
             BatchPromptBuilder::ROW_KEY,
         );
-        $envelopes = $this->fieldEnvelopes(strict: false);
+        $envelopes = $this->fieldEnvelopes(nullIsNoAnswer: false);
 
         $columns = $this->schemaColumns($propertiesResolver);
         $required = $this->requiredColumns($propertiesResolver);
@@ -1448,7 +1459,7 @@ class AiGenerator
                 [$answer, $metadata] = $envelopes->openResponse($answer, BatchPromptBuilder::ROW_KEY);
             }
 
-            $failures = StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance, $strict);
+            $failures = StagedRowRefinement::apply($chunk->all(), $answer, $turn, $sanitizers, now()->toIso8601String(), $columns, $required, $metadata, $guidance, $this->nullIsNoAnswer());
 
             // Per chunk: a later call may throw. The next one saves this instance's meta, so it needs them too.
             if ($failures !== []) {

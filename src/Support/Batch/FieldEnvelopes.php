@@ -25,13 +25,13 @@ final readonly class FieldEnvelopes
     /**
      * @param  array<int, string>  $fields  the response schema's fields (unwrapped)
      * @param  array<int, string>  $required  the fields a record must have a value for
-     * @param  bool  $strict  the schema was strict (spec 73): the AI had to answer every field, so null is no answer for one that isn't required
+     * @param  bool  $nullIsNoAnswer  leave out a field that isn't required when it has no value: the AI had to answer it, as a strict schema (spec 73) and every envelope ask
      */
     public function __construct(
         public FieldMetadata $metadata,
         public array $fields,
         public array $required,
-        public bool $strict = false,
+        public bool $nullIsNoAnswer = false,
     ) {}
 
     /**
@@ -39,7 +39,7 @@ final readonly class FieldEnvelopes
      *
      * @param  Closure(JsonSchemaTypeFactory): array<string, Type>  $properties
      */
-    public static function for(FieldMetadata $metadata, Closure $properties, bool $strict = false): self
+    public static function for(FieldMetadata $metadata, Closure $properties, bool $nullIsNoAnswer = false): self
     {
         $schema = new JsonSchemaTypeFactory;
         $map = $properties($schema);
@@ -49,7 +49,7 @@ final readonly class FieldEnvelopes
             $metadata,
             array_map('strval', array_keys($map)),
             array_values(array_map('strval', is_array($required) ? $required : [])),
-            $strict,
+            $nullIsNoAnswer,
         );
     }
 
@@ -70,7 +70,7 @@ final readonly class FieldEnvelopes
 
         $values = $unwrapped->values;
 
-        foreach ($this->strict ? $this->fields : [] as $field) {
+        foreach ($this->nullIsNoAnswer ? $this->fields : [] as $field) {
             if (($values[$field] ?? null) === null) {
                 unset($values[$field]);
             }

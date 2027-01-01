@@ -10,6 +10,8 @@ use them.
    it there. Without it the default is off.
 2. **Tests that fake `SolarisAgent` themselves** (`SolarisAgent::fake()`) don't catch calls with a strict schema:
    those use `StrictSolarisAgent`. Solaris's own fakes catch both.
+3. **`->updateRecords()` with `->fieldMetadata()` no longer empties a nullable column the AI has nothing for:** it
+   keeps its value. So the AI can't empty one on purpose there; do that in your own code, or leave the metadata off.
 
 ## From 0.6.x to 0.7.0
 

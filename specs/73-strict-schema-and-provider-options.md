@@ -1,6 +1,6 @@
 # 73 — Strict schemas and provider options (0.8)
 
-> **Status:** Implemented, not merged. Approved by Sten, 2027-01-01.
+> **Status:** Merged, not released. Approved by Sten, 2027-01-01.
 > **Context:** found in the spike for [66](66-repeater-target-fields.md). Built first: nested repeaters need it.
 
 ---
@@ -22,8 +22,8 @@
 - Default from `ai.default_strict_schema` (`false`) and the plugin, as the other generation options; a
   preset can set it too.
 - Works for every path: single call, batches, queue, review turns, the preview chat.
-- Has effect with OpenAI, xAI, Mistral, Groq, OpenRouter and OpenAI-compatible providers. Others ignore it:
-  Anthropic and Gemini kept to the schema without it.
+- Has effect with OpenAI, Azure, xAI, Mistral, Groq, OpenRouter and OpenAI-compatible providers. Others don't
+  enforce it (Anthropic and Gemini kept to the schema without it), but the rules on null below apply there too.
 
 **Optional fields.** Strict mode accepts only required fields, and Solaris's own batch format and every
 nullable column of `->forModel()` are optional. So with strict on, Solaris sends an optional field as
@@ -35,6 +35,8 @@ field that isn't there.
 - **A comment in the review can empty a field:** that turn returns a row with all its fields, so null means empty.
   Only for a field the row has no value for does it still mean "no answer".
 - A field you made `required()->nullable()` yourself keeps its null, and so does one inside an `anyOf`.
+- **Updates with field metadata, also without strict mode:** there every field has to be answered as well, so null
+  emptied a column the AI had nothing for. It keeps its value now.
 - Nested objects and lists the same, and a field in a metadata envelope: there an empty value counts as well.
 
 **Not on by default:** some models don't support it, and OpenAI refuses some schema keywords in it. Such a
