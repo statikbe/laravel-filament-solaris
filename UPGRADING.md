@@ -4,8 +4,7 @@
 
 0.8.0 adds [strict schemas](documentation/configuration.md#strict-schemas--strictschema) and
 [provider options](documentation/configuration.md#provider-options--provideroptions), both off until you use them,
-and fills [repeaters](documentation/ai-form-action.md#repeaters).
-
+and fills [repeaters](documentation/ai-form-action.md#repeaters) or changes their items.
 
 1. **If you published the config**, add `'default_strict_schema' => false` to the `ai` block when you want to set
    it there. Without it the default is off. Add `Repeater::class => RepeaterFactory::class` to the `factories` as
@@ -22,6 +21,11 @@ and fills [repeaters](documentation/ai-form-action.md#repeaters).
    state, with item keys and every attribute of a record. Your own `->sourceScope()` still gets the raw state.
 6. **Rebuild your Filament theme:** the preview of a repeater uses new Tailwind classes. If you published the view
    `components/refinement-attachments`, publish it again: attaching a file in the preview chat didn't work.
+
+7. **If your custom factory has a method** called `configure`, `prepare`, `overwrites`, `changesNothing`, `mapValues`,
+   `writeState`, `startingPoint`, `toSourceContext`, `toAiValue` or `readsRawState`, rename it: the base
+   `ComponentFactory` has those now. Most are there for you to
+   [override](documentation/factories.md#custom-factories).
 
 ## From 0.6.x to 0.7.0
 

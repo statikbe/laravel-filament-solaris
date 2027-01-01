@@ -108,6 +108,20 @@ abstract class ComponentFactory implements ComponentFactoryContract
         return null;
     }
 
+    /**
+     * What the AI's answer is about, when it changes what the field has: a text
+     * for the prompt, and the state to read the answer with. In the preview chat
+     * it stays that of the first turn. Null when the answer stands by itself.
+     *
+     * @internal
+     *
+     * @return array{prompt: string, state: array<array-key, mixed>}|null
+     */
+    public function startingPoint(): ?array
+    {
+        return null;
+    }
+
     /** Whether writing replaces what the field has, so the user is asked first. */
     public function overwrites(): bool
     {

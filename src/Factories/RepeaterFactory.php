@@ -20,6 +20,7 @@ use InvalidArgumentException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\Concerns\FillsItems;
+use Statikbe\FilamentSolaris\Factories\Concerns\UpdatesItems;
 use Statikbe\FilamentSolaris\Support\TargetFactories;
 use Statikbe\FilamentSolaris\Support\WriteResult;
 use Throwable;
@@ -31,11 +32,13 @@ use UnexpectedValueException;
  * repeater in an item is this factory again.
  *
  * The form value is a plain list of items, by field path, without item keys:
- * those are given when it is written, to the form as it is then.
+ * those are given when it is written, to the form as it is then. When the AI
+ * changes the items that are there, it is as {@see UpdatesItems} says.
  */
 class RepeaterFactory extends ComponentFactory
 {
     use FillsItems;
+    use UpdatesItems;
 
     private const SUMMARY_FIELDS = 3;
 
@@ -44,6 +47,9 @@ class RepeaterFactory extends ComponentFactory
     private ?TargetFactories $targets = null;
 
     private string $path = '';
+
+    /** The repeater this one is an item field of. */
+    private ?self $parent = null;
 
     /** @var array<string, ComponentFactory>|null */
     private ?array $itemFactories = null;
@@ -54,12 +60,17 @@ class RepeaterFactory extends ComponentFactory
         $this->targets = $targets;
         $this->path = $path;
         $this->itemFactories = null;
+        $this->startingPoint = $targets->startingPoint($path);
 
         return $this;
     }
 
     public function responseSchema(JsonSchemaTypeFactory $schema): Type
     {
+        if ($this->write()->updates()) {
+            return $this->changesSchema($schema);
+        }
+
         $types = array_map(fn (ComponentFactory $factory): Type => $factory->responseSchema($schema), $this->itemFactories());
         $room = $this->room();
 
@@ -80,9 +91,17 @@ class RepeaterFactory extends ComponentFactory
      * A value that can't be converted is reported and left out, its item keeps
      * the others. An item without any is dropped.
      *
-     * @return list<array<string, mixed>>
+     * @return array<array-key, mixed>
      */
     public function toFormValue(mixed $aiValue): array
+    {
+        return $this->write()->updates()
+            ? $this->toChanges($aiValue, $this->startingPoint()['state'] ?? [])
+            : $this->toNewItems($aiValue);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function toNewItems(mixed $aiValue): array
     {
         if (! is_array($aiValue)) {
             throw new UnexpectedValueException('expected a list of items, got '.get_debug_type($aiValue));
@@ -100,23 +119,49 @@ class RepeaterFactory extends ComponentFactory
 
     public function mapValues(mixed $formValue, string $path, Closure $change): mixed
     {
+        $formValue = is_array($formValue) ? $formValue : [];
+
+        return $this->write()->updates()
+            ? $this->mapChanges($formValue, $path, $change)
+            : $this->mapItems($formValue, $path, $change);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $items  new ones
+     * @param  Closure(string $path, mixed $value): mixed  $change
+     * @return array<array-key, mixed>
+     */
+    private function mapItems(array $items, string $path, Closure $change): array
+    {
         $factories = $this->itemFactories();
 
         return array_map(function (mixed $item) use ($factories, $path, $change): mixed {
             foreach (is_array($item) ? $item : [] as $field => $value) {
-                if (isset($factories[$field])) {
-                    $item[$field] = $factories[$field]->mapValues($value, "{$path}.{$field}", $change);
+                $factory = $factories[$field] ?? null;
+
+                if ($factory !== null) {
+                    $item[$field] = $this->nested($factory)?->mapItems($value, "{$path}.{$field}", $change)
+                        ?? $factory->mapValues($value, "{$path}.{$field}", $change);
                 }
             }
 
             return $item;
-        }, is_array($formValue) ? $formValue : []);
+        }, $items);
     }
 
     public function writeState(mixed $formValue, Closure $set): WriteResult
     {
+        $formValue = is_array($formValue) ? $formValue : [];
+
+        return $this->write()->updates()
+            ? $this->writeChanges($formValue)
+            : $this->addNewItems(array_values($formValue));
+    }
+
+    /** @param  list<mixed>  $items */
+    private function addNewItems(array $items): WriteResult
+    {
         $repeater = $this->repeater();
-        $items = array_values(is_array($formValue) ? $formValue : []);
         $kept = $this->keptItems();
 
         // Nothing to add is no reason to empty the list. A list in a new item only loses its blank one.
@@ -138,13 +183,15 @@ class RepeaterFactory extends ComponentFactory
         $repeater->callAfterStateUpdated();
 
         // Nested lists not counted.
-        return new WriteResult(didNotFit: count($items) - count($fitting));
+        return new WriteResult(added: count($fitting), didNotFit: count($items) - count($fitting));
     }
 
     public function prepare(string $label, bool $hasPreview): ?string
     {
-        if (! $this->hasRoom()) {
-            return filament_solaris_trans('notifications.items_full', ['field' => "'{$label}'"]);
+        $problem = $this->problem();
+
+        if ($problem !== null) {
+            return filament_solaris_trans("notifications.{$problem}", ['field' => "'{$label}'"]);
         }
 
         $this->ensureFillable();
@@ -163,10 +210,23 @@ class RepeaterFactory extends ComponentFactory
             : filament_solaris_trans('notifications.items_locked', ['field' => "'{$label}'"]);
     }
 
-    /** The items that stay aren't overwritten. */
+    /** Items that stay as they are aren't overwritten. */
     public function overwrites(): bool
     {
-        return $this->replacesItems();
+        return $this->write() !== RepeaterWrite::Append;
+    }
+
+    /** Why there is nothing the AI can do now, as the key of a notification. */
+    private function problem(): ?string
+    {
+        $updates = $this->write()->updates();
+
+        return match (true) {
+            $updates && $this->repeater()->isDisabled() => 'items_disabled',
+            $updates && $this->keptItems() !== [] => null,
+            ! $this->write()->adds() => 'items_none',
+            default => $this->hasRoom() ? null : 'items_full',
+        };
     }
 
     /** Whether the AI can add anything: false when it is full, disabled or not addable. */
@@ -193,14 +253,42 @@ class RepeaterFactory extends ComponentFactory
             }
         }
 
+        // The preview doesn't list what goes from a list in an item that stays.
+        if ($this->parent?->write()->updates() && $this->replacesItems()) {
+            throw new InvalidArgumentException("targetItems('{$this->path}'): the items of a list can't be replaced in items that are updated.");
+        }
+
         foreach ($this->itemFactories() as $factory) {
-            $factory instanceof self ? $factory->ensureFillable() : $factory->responseSchema(new JsonSchemaTypeFactory);
+            $nested = $this->nested($factory);
+            $nested === null ? $factory->responseSchema(new JsonSchemaTypeFactory) : $nested->ensureFillable();
         }
     }
 
     private function replacesItems(): bool
     {
-        return $this->targets?->itemWrite($this->path) === RepeaterWrite::Replace;
+        return $this->write() === RepeaterWrite::Replace;
+    }
+
+    /** A list in an item that is updated is too, unless it has a setting of its own. In a new item there is nothing to update. */
+    private function write(): RepeaterWrite
+    {
+        $own = $this->targets?->itemWrite($this->path);
+
+        if ($this->parent === null) {
+            return $own ?? RepeaterWrite::Append;
+        }
+
+        if ($this->parent->write()->updates()) {
+            return $own ?? $this->parent->write();
+        }
+
+        return $own === null || $own->updates() ? RepeaterWrite::Append : $own;
+    }
+
+    /** The factory of a list in the items, null for any other: a list is shown, read and written item by item. */
+    private function nested(?ComponentFactory $factory): ?self
+    {
+        return $factory instanceof self ? $factory : null;
     }
 
     public function getComponent(): Repeater
@@ -242,22 +330,30 @@ class RepeaterFactory extends ComponentFactory
         $context = [];
 
         foreach ($this->fieldsOf($item) as $field => $component) {
-            $value = $state[$field] ?? data_get($state, $field);
+            $value = $this->isForThePrompt($component) ? $this->contextOfField($component, $field, $this->stateIn($state, $field)) : null;
 
-            if (blank($value) || ! $this->isForThePrompt($component)) {
-                continue;
+            if ($value !== null) {
+                $context[$this->labelOf($component, $field)] = $value;
             }
-
-            $factory = $this->factoryFor($component, $field);
-
-            if ($factory === null && ! $this->isFlat($component, $value)) {
-                continue;
-            }
-
-            $context[$this->labelOf($component, $field)] = $factory?->toPromptContext($value) ?? $value;
         }
 
         return $context;
+    }
+
+    /** Null for nothing to show. */
+    private function contextOfField(Field $component, string $field, mixed $value): mixed
+    {
+        if (blank($value)) {
+            return null;
+        }
+
+        $factory = $this->factoryFor($component, $field);
+
+        return match (true) {
+            $factory !== null => $factory->toPromptContext($value) ?? $value,
+            $this->isFlat($component, $value) => $value,
+            default => null,
+        };
     }
 
     /**
@@ -280,9 +376,10 @@ class RepeaterFactory extends ComponentFactory
             && ! $this->isHiddenInItem($field);
     }
 
-    /** What the write will change: the new items, and what happens to the ones that are there. */
+    /** What the write will change: the new and changed items, and what happens to the others. */
     public function toPreviewDisplay(mixed $formValue): array
     {
+        $preview = $this->previewOf($formValue);
         $kept = $this->keptItems();
         $gone = $this->replacesItems() ? $this->itemsWithoutBlanks($this->repeater()) : [];
 
@@ -291,13 +388,24 @@ class RepeaterFactory extends ComponentFactory
 
         return [
             'display' => view($viewName, [
-                ...$this->previewTable($formValue),
-                'kept' => count($kept),
+                ...$preview,
+                'kept' => count($kept) - count($preview['changes']),
+                'updates' => $this->write()->updates(),
                 'gone' => array_values(array_map($this->summaryOf(...), $gone)),
                 'deletesRecords' => $gone !== [] && $this->repeater()->hasRelationship(),
             ])->render(),
             'type' => 'html',
         ];
+    }
+
+    /**
+     * @return array{labels: array<string, string>, rows: list<list<mixed>>, changes: list<array<string, mixed>>}
+     */
+    private function previewOf(mixed $formValue): array
+    {
+        return $this->write()->updates()
+            ? [...$this->previewTable($formValue['added'] ?? []), 'changes' => $this->previewChanges($formValue['changed'] ?? [])]
+            : [...$this->previewTable($formValue), 'changes' => []];
     }
 
     /**
@@ -315,9 +423,8 @@ class RepeaterFactory extends ComponentFactory
         return [
             'labels' => $labels,
             'rows' => array_values(array_map(fn (mixed $item): array => array_map(
-                fn (ComponentFactory $factory, string $field): string|array => $factory instanceof self
-                    ? $factory->previewTable($item[$field] ?? [])
-                    : $this->textOf($factory, $item[$field] ?? null),
+                fn (ComponentFactory $factory, string $field): string|array => $this->nested($factory)?->previewTable($item[$field] ?? [])
+                    ?? $this->textOf($factory, $item[$field] ?? null),
                 $factories,
                 array_keys($factories),
             ), is_array($items) ? $items : [])),
@@ -344,7 +451,7 @@ class RepeaterFactory extends ComponentFactory
         $texts = [];
 
         foreach ($this->itemFactories() as $field => $factory) {
-            if (! $factory instanceof self && count($texts) < self::SUMMARY_FIELDS) {
+            if ($this->nested($factory) === null && count($texts) < self::SUMMARY_FIELDS) {
                 $texts[] = $this->textOf($factory, data_get($item, $field));
             }
         }
@@ -358,18 +465,20 @@ class RepeaterFactory extends ComponentFactory
         $factories = $this->itemFactories();
 
         if ($this->repeater()->isSimple()) {
-            $aiItem = [array_key_first($factories) => $aiItem];
+            // In a list with changes it is an object, next to its number.
+            $aiItem = [array_key_first($factories) => $this->write()->updates() ? data_get($aiItem, self::SIMPLE_VALUE) : $aiItem];
         }
 
         $item = [];
 
         foreach ($factories as $field => $factory) {
             $value = is_array($aiItem) ? $aiItem[$field] ?? null : null;
+            $nested = $this->nested($factory);
 
             // Left out by the AI: the field keeps its default, but a list is empty
             // then. Its default is a blank item, which would be saved as one.
             if ($value === null) {
-                if ($factory instanceof self) {
+                if ($nested !== null) {
                     $item[$field] = [];
                 }
 
@@ -377,7 +486,7 @@ class RepeaterFactory extends ComponentFactory
             }
 
             try {
-                $item[$field] = $factory->toFormValue($value);
+                $item[$field] = $nested === null ? $factory->toFormValue($value) : $nested->toNewItems($value);
             } catch (Throwable $e) {
                 report($e);
             }
@@ -403,7 +512,12 @@ class RepeaterFactory extends ComponentFactory
             }
 
             // Made again: this one is for the field of this item, not of the template.
-            $this->factoryFor($component, $field)?->writeState($values[$field], $this->setterOf($component));
+            $factory = $this->factoryFor($component, $field);
+            $nested = $this->nested($factory);
+
+            $nested === null
+                ? $factory?->writeState($values[$field], $this->setterOf($component))
+                : $nested->addNewItems(array_values($values[$field]));
         }
     }
 
@@ -479,7 +593,14 @@ class RepeaterFactory extends ComponentFactory
 
     private function factoryFor(Field $component, string $field): ?ComponentFactory
     {
-        return ($this->targets ?? new TargetFactories)->make($component, $this->pathTo($field));
+        $factory = ($this->targets ?? new TargetFactories)->make($component, $this->pathTo($field));
+        $nested = $this->nested($factory);
+
+        if ($nested !== null) {
+            $nested->parent = $this;
+        }
+
+        return $factory;
     }
 
     private function pathTo(string $field): string

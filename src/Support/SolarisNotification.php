@@ -95,6 +95,33 @@ class SolarisNotification
             ->send();
     }
 
+    /** What the AI changed in the items of a repeater (spec 74). */
+    public static function sendItemsChanged(string $fieldLabel, WriteResult $result): void
+    {
+        $lines = [];
+
+        foreach (['items_changed' => (int) $result->changed, 'items_added' => $result->added] as $key => $count) {
+            if ($count > 0) {
+                $lines[] = filament_solaris_trans_choice("notifications.{$key}", $count, ['count' => $count, 'field' => "'{$fieldLabel}'"]);
+            }
+        }
+
+        if ($lines !== []) {
+            Notification::make()
+                ->title($lines[0])
+                ->body($lines[1] ?? null)
+                ->success()
+                ->send();
+        }
+
+        if ($result->skipped > 0) {
+            Notification::make()
+                ->title(filament_solaris_trans_choice('notifications.items_skipped', $result->skipped, ['count' => $result->skipped, 'field' => "'{$fieldLabel}'"]))
+                ->warning()
+                ->send();
+        }
+    }
+
     /** Items the AI gave that a repeater had no room for (spec 66). */
     public static function sendItemsDidNotFit(string $fieldLabel, int $count): void
     {

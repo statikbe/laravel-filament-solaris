@@ -400,6 +400,15 @@ trait HasPromptPipeline
             ]));
         }
 
+        $this->startingPoints = array_filter(array_map(
+            fn (ComponentFactory $factory): ?array => $factory->startingPoint(),
+            $factories,
+        ));
+
+        foreach ($this->startingPoints as $startingPoint) {
+            $prompt .= "\n\n".$startingPoint['prompt'];
+        }
+
         return [$prompt, $factories];
     }
 
@@ -651,6 +660,14 @@ trait HasPromptPipeline
             $this->callAfterFieldsWritten($values, $metadata);
         }
 
+        // Of changed items the user hears how many, instead of that the field was filled.
+        foreach ($results as $fieldName => $result) {
+            if ($result->changed !== null) {
+                $filledLabels = array_values(array_diff($filledLabels, [$this->resolveFieldLabel($fieldName)]));
+                SolarisNotification::sendItemsChanged($this->resolveFieldLabel($fieldName), $result);
+            }
+        }
+
         // Neither when the AI had nothing for any field, which the user was told.
         if ($filledLabels !== [] || $failedLabels !== []) {
             $this->sendResultNotifications($filledLabels, $failedLabels);
@@ -807,6 +824,7 @@ trait HasPromptPipeline
             $data['conversationUser'] = auth()->id();
             $data['sourceData'] = $conversationalContext['sourceData'] ?? [];
             $data['userInput'] = $conversationalContext['userInput'] ?? [];
+            $data['startingPoints'] = $this->startingPoints;
             $data['messages'] = [
                 [
                     'role' => 'assistant',
@@ -859,6 +877,9 @@ trait HasPromptPipeline
     {
         $sourceData = $previewData['sourceData'] ?? [];
         $userInput = $previewData['userInput'] ?? [];
+
+        // The AI still goes by the numbers of the first turn, whatever the user did to the form since.
+        $this->startingPoints = $previewData['startingPoints'] ?? [];
 
         [$prompt, $factories] = $this->buildPrompt($sourceData, $userInput);
 

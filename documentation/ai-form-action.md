@@ -100,12 +100,36 @@ AiFormAction::make('words')
 On a repeater with `->relationship()`, this deletes the records of the old items when the form is saved, and whatever
 your database deletes with them. So it needs the preview, which lists the items that go; without it the action throws. A user who may not delete items (`->deletable()`) is told so, and the AI isn't called.
 
+**Changing the items**
+
+```php
+->targetItems('words', RepeaterWrite::Update)            // change items, never add any
+->targetItems('words', RepeaterWrite::UpdateAndAppend)   // change items, and add new ones
+->prompt('Correct the spelling, and add an example sentence where there is none.')
+```
+
+The AI gets the items with a number and returns the ones it changes. What it leaves out stays as it is, records keep
+their id, and no item is ever deleted or moved. The choice is yours and not the prompt's: with `Update` nothing is added,
+whatever the prompt asks.
+
+- **Fields the AI may not change** are sent as context: those you leave out of `->targetItemFields()` and disabled ones.
+  So it can write an example without being allowed to touch the word. Hidden fields, passwords and files are not sent.
+- **Emptying a field:** the AI can, unless the field is required.
+- **With [`->strictSchema()`](configuration.md#strict-schemas--strictschema)** the AI has to repeat the values it doesn't
+  change. That costs more output, and it can change one by mistake. Use `->withPreview()` with it.
+- **`->withPreview()`** is optional. It shows the old and the new value of each changed field. What the user does to the
+  form while it is open wins: a field they edited and an item they deleted are skipped, and they are told.
+- **A repeater in an item** is changed the same way, by numbers of its own. Give it another setting by path:
+  `->targetItems('words.examples', RepeaterWrite::Append)`. `Replace` isn't possible there.
+- **A field with `->targetSchema()` and a conversion:** the AI gets the form state to change, not the value from before
+  your conversion. When those differ, use a factory with `toAiValue()`.
+- **In `->afterFieldsWritten()`** the value is `['changed' => [item key => [field => ['from' => …, 'to' => …]]], 'added' => [item, …]]`.
+
 **Repeaters in repeaters** work, to any depth, by path too: `->targetItemFields('words.examples', ['sentence'])`. How
 well depends on the model. OpenAI needs [`->strictSchema()`](configuration.md#strict-schemas--strictschema) for it, and
 small models may return the inner lists empty.
 
-Not possible yet: changing the items that are there, and ticking items one by one in the preview. A `Builder` isn't
-supported either.
+Not possible yet: ticking items one by one in the preview. A `Builder` isn't supported either.
 
 ### Your own schema or factory for one field
 

@@ -11,6 +11,7 @@ use InvalidArgumentException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Enums\RepeaterWrite;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
+use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\TargetFactories;
 
 trait HasTargetFields
@@ -51,6 +52,9 @@ trait HasTargetFields
 
     /** @var array<string, RepeaterWrite> */
     protected array $targetItemWrites = [];
+
+    /** @var array<string, array{prompt: string, state: array<array-key, mixed>}> what the AI's changes are about, by field: {@see ComponentFactory::startingPoint()} */
+    private array $startingPoints = [];
 
     /**
      * Add a target field. Can be called multiple times.
@@ -177,8 +181,9 @@ trait HasTargetFields
     }
 
     /**
-     * What happens to the items a repeater already has (spec 66): they stay, or
-     * with {@see RepeaterWrite::Replace} they go. On a relationship repeater that
+     * What happens to the items a repeater already has (spec 66): they stay, the
+     * AI changes them with {@see RepeaterWrite::Update}, or they go with
+     * {@see RepeaterWrite::Replace}. On a relationship repeater the last one
      * deletes their records when the form is saved, so it needs a preview.
      */
     public function targetItems(string $field, RepeaterWrite $write): static
@@ -192,6 +197,8 @@ trait HasTargetFields
      * {@see HasFormPipeline::findFormComponent()}
      */
     abstract protected function findFormComponent(string $field): ?Component;
+
+    abstract protected function resolveGenerationOptions(): GenerationOptions;
 
     /**
      * Resolve target factories for all registered target fields.
@@ -226,6 +233,8 @@ trait HasTargetFields
             $this->targetFactoryOverrides,
             $this->targetItemFields,
             $this->targetItemWrites,
+            $this->startingPoints,
+            fn (): bool => $this->resolveGenerationOptions()->strictSchema === true,
         );
     }
 

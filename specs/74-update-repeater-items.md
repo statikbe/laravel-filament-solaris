@@ -1,6 +1,6 @@
 # 74 — Updating existing repeater items in place (0.8)
 
-> **Status:** In progress. Approved by Sten, 2027-01-01.
+> **Status:** Built, in review. Approved by Sten, 2027-01-01.
 > **Context:** decision 2 of [66](66-repeater-target-fields.md) §8. Builder needs it too: translating content
 > blocks keeps the structure and changes only the text.
 
@@ -56,7 +56,7 @@ Only the items it changes, each with its number and the changed fields.
 |---|---|
 | an item is missing | it stays as it is |
 | a field is left out | it keeps its value |
-| a field is `null` | it is emptied |
+| a field is `null` | it is emptied; a required field and a list keep what they have |
 | a number that doesn't exist, or comes twice | ignored; for a double one the first counts |
 | no number, `UpdateAndAppend` | a new item, by the rules of `Append` |
 | no number, `Update` | ignored |
@@ -65,7 +65,7 @@ Only the items it changes, each with its number and the changed fields.
   asked to repeat the values it doesn't change, and `null` still means empty.
 - A `->simple()` repeater has objects with a number and a value here, instead of plain values.
 - A nested repeater follows the same mode, matched by number, unless `targetItems('words.examples', …)` sets
-  another.
+  another. `Replace` is refused there: the preview wouldn't show which records go.
 
 ### 4. Writing
 

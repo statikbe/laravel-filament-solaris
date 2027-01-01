@@ -31,6 +31,8 @@ final readonly class TargetFactories
      * @param  array<string, class-string<ComponentFactory>|Closure>  $factories
      * @param  array<string, array<int, string>>  $itemFields
      * @param  array<string, RepeaterWrite>  $itemWrites
+     * @param  array<string, array{prompt: string, state: array<array-key, mixed>}>  $startingPoints  of an earlier turn of the chat
+     * @param  (Closure(): bool)|null  $isStrict
      */
     public function __construct(
         private array $scopes = [],
@@ -41,6 +43,8 @@ final readonly class TargetFactories
         private array $factories = [],
         private array $itemFields = [],
         private array $itemWrites = [],
+        private array $startingPoints = [],
+        private ?Closure $isStrict = null,
     ) {}
 
     /** Null when the component has no factory and the action gave none. */
@@ -100,9 +104,22 @@ final readonly class TargetFactories
         return $this->itemFields[$path] ?? null;
     }
 
-    public function itemWrite(string $path): RepeaterWrite
+    /** Null when the action didn't set it. */
+    public function itemWrite(string $path): ?RepeaterWrite
     {
-        return $this->itemWrites[$path] ?? RepeaterWrite::Append;
+        return $this->itemWrites[$path] ?? null;
+    }
+
+    /** @return array{prompt: string, state: array<array-key, mixed>}|null */
+    public function startingPoint(string $path): ?array
+    {
+        return $this->startingPoints[$path] ?? null;
+    }
+
+    /** Whether the AI has to answer every field (spec 73). */
+    public function isStrict(): bool
+    {
+        return $this->isStrict !== null && ($this->isStrict)();
     }
 
     private function create(Component $component, string $path): ?ComponentFactory

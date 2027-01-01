@@ -74,6 +74,21 @@ final class StrictSchema
         return $answer;
     }
 
+    /** The type, not required. {@see Type::required()} can't undo it on every Laravel. */
+    public static function optional(Type $type): Type
+    {
+        $type = clone $type;
+        self::set($type, 'required', null);
+
+        return $type;
+    }
+
+    /** The type, or null. */
+    public static function orNull(Type $type): Type
+    {
+        return self::allowNull((clone $type)->nullable());
+    }
+
     private static function convertType(Type $type): Type
     {
         $type = clone $type;
