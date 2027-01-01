@@ -137,7 +137,7 @@ it('keeps the conversation a refinement started when the first call had no user'
         ->and(DB::table('agent_conversations')->count())->toBe(1);
 });
 
-it('leaves the conversation alone when the user was signed out meanwhile', function () {
+it('leaves the conversation alone when its user is no longer signed in', function (bool $someoneElse) {
     ensureConversationTables();
     signInConversationUser();
     AiFormAction::fake(['summary' => 'Initial.'])->fakeRefinement(['summary' => 'Refined.']);
@@ -147,12 +147,13 @@ it('leaves the conversation alone when the user was signed out meanwhile', funct
         ->callAction('generateSummary');
     $conversationId = $component->get('solarisPreviewData.conversationId');
 
-    auth()->forgetUser();
+    $someoneElse ? test()->actingAs((new User)->forceFill(['id' => 2])) : auth()->forgetUser();
     $component->call('solarisRefinePreview', 'Make it shorter');
 
     expect($component->get('solarisPreviewData.values.summary'))->toBe('Refined.')
-        ->and(conversationMessageCount($conversationId))->toBe(2);
-});
+        ->and(conversationMessageCount($conversationId))->toBe(2)
+        ->and($component->get('solarisPreviewData.conversationId'))->not->toBe($conversationId);
+})->with(['signed out' => false, 'someone else' => true]);
 
 it('shows the real error notification under fakeError', function () {
     AiFormAction::fakeError('Nope');

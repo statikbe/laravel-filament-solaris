@@ -752,6 +752,7 @@ trait HasPromptPipeline
         if ($this->isConversational()) {
             $data['isConversational'] = true;
             $data['conversationId'] = $conversationalContext['conversationId'] ?? null;
+            $data['conversationUser'] = auth()->id();
             $data['sourceData'] = $conversationalContext['sourceData'] ?? [];
             $data['userInput'] = $conversationalContext['userInput'] ?? [];
             $data['messages'] = [
@@ -812,10 +813,13 @@ trait HasPromptPipeline
         $generator = $this->buildPipelineGenerator($prompt, $factories, $sourceData, $userInput)
             ->callDetails($userInput, $sourceData);
 
+        // Signed out meanwhile, or someone else signed in: not their conversation to read or add to.
+        $isOwner = auth()->id() !== null && auth()->id() === ($previewData['conversationUser'] ?? null);
+        $conversationId = $isOwner ? $previewData['conversationId'] ?? null : null;
+
         try {
             $answer = $generator->continueConversation(
-                // Signed out meanwhile: no longer this user's conversation to read or add to.
-                auth()->user() === null ? null : $previewData['conversationId'] ?? null,
+                $conversationId,
                 $message,
                 [...$generator->getAttachments(), ...$this->resolveTurnAttachments($turnAttachments)],
             );
@@ -830,7 +834,8 @@ trait HasPromptPipeline
         // had none), so the next turn continues it.
         $this->getLivewire()->solarisPreviewData = [
             ...$this->getLivewire()->solarisPreviewData,
-            'conversationId' => $answer->conversationId ?? $previewData['conversationId'] ?? null,
+            'conversationId' => $answer->conversationId ?? $conversationId,
+            'conversationUser' => auth()->id(),
         ];
 
         $result = $this->transformResponse($answer->data, $factories);
