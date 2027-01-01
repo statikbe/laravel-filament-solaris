@@ -37,6 +37,7 @@ use Statikbe\FilamentSolaris\Jobs\FinalizeRun;
 use Statikbe\FilamentSolaris\Jobs\ProcessChunkJob;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
 use Statikbe\FilamentSolaris\Models\SolarisStagedRecord;
+use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
@@ -72,6 +73,7 @@ use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\Metadata\Presets\EvidenceMetadata;
 use Statikbe\FilamentSolaris\Support\ModelSchemaResolver;
 use Statikbe\FilamentSolaris\Support\PlainValues;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\Retry\RetryPolicy;
 use Statikbe\FilamentSolaris\Support\SolarisPromptLogger;
 use Statikbe\FilamentSolaris\Support\StrictSchema;
@@ -113,6 +115,12 @@ class AiGenerator
     public const COMMIT_ROWS_PER_JOB = 100;
 
     protected string|View|Closure $prompt = '';
+
+    /** Set by {@see Preset()}; then {@see $prompt} is empty. */
+    protected ?Preset $preset = null;
+
+    /** The preset's text, rendered once per run: {@see instruction()}. */
+    private ?string $presetInstruction = null;
 
     /** @var ?Closure(JsonSchemaTypeFactory): array<string, Type> */
     protected ?Closure $schemaResolver = null;
@@ -304,8 +312,45 @@ class AiGenerator
     public function prompt(string|View|Closure $prompt): static
     {
         $this->prompt = $prompt;
+        $this->preset = null;
 
         return $this;
+    }
+
+    /**
+     * Use a preset for the instruction (spec 75), instead of {@see prompt()}: the
+     * last one set wins. Its provider, model and options count where this
+     * generator has none of its own.
+     */
+    public function preset(Preset $preset): static
+    {
+        $this->preset = $preset;
+        $this->presetInstruction = null;
+        $this->prompt = '';
+
+        return $this;
+    }
+
+    /** The prompt, or the preset's: as text, so a run stores it like a string prompt. */
+    protected function instruction(): string|View|Closure
+    {
+        if ($this->preset === null) {
+            return $this->prompt;
+        }
+
+        return $this->presetInstruction ??= $this->preset->renderInstruction($this->callUserInput ?? $this->resolveUserInput())
+            // "At most 60 words" could be meant for all of them together.
+            .($this->hasManyRowsPerCall() ? "\n\nApply this to each record separately." : '');
+    }
+
+    private function hasManyRowsPerCall(): bool
+    {
+        return $this->inputRows !== null && ! $this->inputRows instanceof PerRowSource;
+    }
+
+    private function presetSettings(): PromptCallSettings
+    {
+        return $this->preset?->callSettings() ?? new PromptCallSettings;
     }
 
     /**
@@ -843,8 +888,8 @@ class AiGenerator
     protected function promptWithoutSourceRows(array $userInput): string
     {
         return $this->withMetadataPrompt($this->inputRows instanceof ExtractedRows
-            ? BatchPromptBuilder::fromExtraction($this->prompt, $userInput)
-            : BatchPromptBuilder::fromScratch($this->prompt, $this->recordCount(), $userInput));
+            ? BatchPromptBuilder::fromExtraction($this->instruction(), $userInput)
+            : BatchPromptBuilder::fromScratch($this->instruction(), $this->recordCount(), $userInput));
     }
 
     /**
@@ -1145,7 +1190,7 @@ class AiGenerator
             $prepared = [];
             foreach ($rows as $row) {
                 $skip = $promptBuilder->missingContextReason($row);
-                $prompt = $skip === null ? $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)) : '';
+                $prompt = $skip === null ? $this->withMetadataPrompt($promptBuilder->buildSingle($this->instruction(), $row, $userInput)) : '';
                 $prepared[] = [$row, $prompt, $this->stagingDescriptors([$row])[0], $skip];
             }
 
@@ -1170,7 +1215,7 @@ class AiGenerator
             run: $run,
             config: $this->stagingRunConfig($run, count($chunks)),
             chunks: $chunks,
-            renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->prompt, $chunk, $userInput)),
+            renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->instruction(), $chunk, $userInput)),
             buildDescriptors: fn (array $chunk): array => $this->stagingDescriptors($chunk),
             attachments: $this->serializeAttachments($this->attachments),
             precheck: $this->contextGuard(),
@@ -1425,7 +1470,7 @@ class AiGenerator
                 ? null
                 : $chunk->map(fn (SolarisStagedRecord $row): array => $context->contextForRow($row->source ?? []))->values()->all();
 
-            $instruction = $this->withMetadataPrompt(BatchPromptBuilder::refineInstruction($this->prompt, $contextRows, $userInput));
+            $instruction = $this->withMetadataPrompt(BatchPromptBuilder::refineInstruction($this->instruction(), $contextRows, $userInput));
             $prompt = BatchPromptBuilder::refineTurn($message, $records);
 
             // Decided outside the retried step: a retry carries the files its failed attempt carried.
@@ -2029,7 +2074,7 @@ class AiGenerator
             $rows,
             fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
             $this->withAiRetries($this->buildRowCaller()),
-            renderPrompt: fn (array|Model $row): string => $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)),
+            renderPrompt: fn (array|Model $row): string => $this->withMetadataPrompt($promptBuilder->buildSingle($this->instruction(), $row, $userInput)),
         );
     }
 
@@ -2258,7 +2303,7 @@ class AiGenerator
                 StagedRunConfig::PART_AFTER_CHUNK_WRITTEN => [$write?->getAfterChunkWritten() !== null, 'the afterChunkWritten hook'],
                 StagedRunConfig::PART_TOOLS => [self::hasTools($this->tools), 'tools'],
                 StagedRunConfig::PART_FIELD_METADATA => [$this->fieldMetadata !== null, 'the fieldMetadata'],
-                StagedRunConfig::PART_PROMPT => [$this->prompt !== '', 'the prompt'],
+                StagedRunConfig::PART_PROMPT => [$this->prompt !== '' || $this->preset !== null, 'the prompt'],
                 StagedRunConfig::PART_ATTACHMENTS => [$this->attachments !== [], 'the attachments'],
                 default => [false, $part],
             };
@@ -2773,7 +2818,7 @@ class AiGenerator
      */
     protected function storablePrompt(): ?string
     {
-        $prompt = $this->prompt;
+        $prompt = $this->instruction();
 
         if ($prompt instanceof Closure) {
             if ($this->sourceRows() !== null) {
@@ -3140,7 +3185,7 @@ class AiGenerator
             run: $run,
             config: $config,
             chunks: $chunks,
-            renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->prompt, $chunk, $userInput)),
+            renderPrompt: fn (array $chunk): string => $this->withMetadataPrompt($promptBuilder->build($this->instruction(), $chunk, $userInput)),
             buildDescriptors: fn (array $chunk): array => $this->buildChunkDescriptors($chunk),
             attachments: $attachments,
             precheck: $this->contextGuard(),
@@ -3168,7 +3213,7 @@ class AiGenerator
         foreach ($rows as $row) {
             // The context-column guard (spec 62): such a row gets no prompt and no job.
             $skip = $promptBuilder->missingContextReason($row);
-            $prompt = $skip === null ? $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)) : '';
+            $prompt = $skip === null ? $this->withMetadataPrompt($promptBuilder->buildSingle($this->instruction(), $row, $userInput)) : '';
             $prepared[] = [$row, $prompt, $this->buildChunkDescriptors([$row])[0], $skip];
         }
 
@@ -3263,10 +3308,10 @@ class AiGenerator
             model: $this->resolveModel(),
             timeout: $this->resolveTimeout(),
             runId: $run->id,
-            temperature: $this->options->temperature,
-            maxTokens: $this->options->maxTokens,
-            maxSteps: $this->options->maxSteps,
-            topP: $this->options->topP,
+            temperature: $this->callOptions()->temperature,
+            maxTokens: $this->callOptions()->maxTokens,
+            maxSteps: $this->callOptions()->maxSteps,
+            topP: $this->callOptions()->topP,
             sanitizers: $sanitizers,
             afterWritten: $afterWritten,
             afterChunkWritten: $afterChunkWritten,
@@ -3296,7 +3341,7 @@ class AiGenerator
             runData: $this->runData,
             fixedAttributes: $this->fixedAttributes(),
             strictSchema: $this->callOptions()->strictSchema === true,
-            providerOptions: $this->options->providerOptions,
+            providerOptions: $this->callOptions()->providerOptions,
         );
     }
 
@@ -3424,7 +3469,7 @@ class AiGenerator
             actionName: $this->sourceName,
             rows: $rows,
             identifierKey: $this->resolveIdentifierKey(),
-            renderPrompt: fn (array|Model $row): string => $this->withMetadataPrompt($promptBuilder->buildSingle($this->prompt, $row, $userInput)),
+            renderPrompt: fn (array|Model $row): string => $this->withMetadataPrompt($promptBuilder->buildSingle($this->instruction(), $row, $userInput)),
             resolveAttachments: fn (array|Model $row): array => $resolver === null ? [] : $this->normalizeRowFiles($resolver($row)),
             callOne: $this->withAiRetries($this->buildRowCaller()),
             terminal: $this->buildTerminal($run),
@@ -3622,7 +3667,7 @@ class AiGenerator
         $userInput = $this->resolveUserInput();
 
         return function (array $batch) use ($promptBuilder, $schemaResolver, $userInput): BatchResponse {
-            [$instruction, $rows] = $promptBuilder->buildWithRows($this->prompt, $batch, $userInput);
+            [$instruction, $rows] = $promptBuilder->buildWithRows($this->instruction(), $batch, $userInput);
             $instruction = $this->withMetadataPrompt($instruction);
 
             $agent = $this->makeAgent($instruction, $schemaResolver);
@@ -3841,7 +3886,8 @@ class AiGenerator
      */
     protected function runSingleStructuredCall(?string $message = null, ?string $conversationId = null, array $files = []): GenerationResult
     {
-        $prompt = (string) ($this->prompt instanceof View ? $this->prompt->render() : $this->prompt);
+        $instruction = $this->instruction();
+        $prompt = (string) ($instruction instanceof View ? $instruction->render() : $instruction);
 
         $schemaResolver = $this->resolveSingleCallSchemaResolver();
 
@@ -3881,10 +3927,12 @@ class AiGenerator
     /** The options with the config's default for strict schemas, as the provider and timeout have theirs. */
     private function callOptions(): GenerationOptions
     {
-        return $this->options->with(
-            $this->options->strictSchema ?? FilamentSolaris::config()->getDefaultStrictSchema(),
-            $this->options->providerOptions,
-        );
+        return $this->ownOptions()->orElse(new GenerationOptions(strictSchema: FilamentSolaris::config()->getDefaultStrictSchema()));
+    }
+
+    private function ownOptions(): GenerationOptions
+    {
+        return $this->options->orElse($this->presetSettings()->options);
     }
 
     /** Continue the conversation, or start one for the user; without either the call stands alone. */
@@ -3931,10 +3979,10 @@ class AiGenerator
                 rows: $rows,
                 sourceData: $this->callSourceData,
                 prompt: $prompt,
-                provider: $this->provider,
-                model: $this->model,
-                timeout: $this->timeout,
-                options: $this->options,
+                provider: $this->provider ?? $this->presetSettings()->provider,
+                model: $this->provider === null ? $this->presetSettings()->model ?? $this->model : $this->model,
+                timeout: $this->timeout ?? $this->presetSettings()->timeout,
+                options: $this->ownOptions(),
                 refinement: $refinement,
             ),
         );
@@ -3949,7 +3997,7 @@ class AiGenerator
      */
     protected function resolveProvider(): Lab|array|string|null
     {
-        return $this->provider ?? FilamentSolaris::config()->getDefaultProvider();
+        return $this->provider ?? $this->presetSettings()->provider ?? FilamentSolaris::config()->getDefaultProvider();
     }
 
     /**
@@ -3962,11 +4010,15 @@ class AiGenerator
             return $this->model;
         }
 
-        return $this->model ?? FilamentSolaris::config()->getDefaultModel();
+        $preset = $this->presetSettings();
+
+        return $preset->provider !== null
+            ? $preset->model
+            : $this->model ?? FilamentSolaris::config()->getDefaultModel();
     }
 
     protected function resolveTimeout(): ?int
     {
-        return $this->timeout ?? FilamentSolaris::config()->getDefaultTimeout();
+        return $this->timeout ?? $this->presetSettings()->timeout ?? FilamentSolaris::config()->getDefaultTimeout();
     }
 }

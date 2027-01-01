@@ -4,7 +4,7 @@
 
 0.8.0 adds [strict schemas](documentation/configuration.md#strict-schemas--strictschema) and
 [provider options](documentation/configuration.md#provider-options--provideroptions), both off until you use them,
-and fills [repeaters](documentation/ai-form-action.md#repeaters) or changes their items.
+and fills [repeaters](documentation/ai-form-action.md#repeaters) or changes their items. [Presets](documentation/presets.md) work on `AiGenerateAction` and `AiGenerator` too.
 
 1. **If you published the config**, add `'default_strict_schema' => false` to the `ai` block when you want to set
    it there. Without it the default is off. Add `Repeater::class => RepeaterFactory::class` to the `factories` as
@@ -26,6 +26,11 @@ and fills [repeaters](documentation/ai-form-action.md#repeaters) or changes thei
    `writeState`, `startingPoint`, `toSourceContext`, `toAiValue` or `readsRawState`, rename it: the base
    `ComponentFactory` has those now. Most are there for you to
    [override](documentation/factories.md#custom-factories).
+
+8. **A prompt builder that implements `PromptBuilder` directly** needs a new method, `callSettings()`. Return
+   `new PromptCallSettings`, or extend `AbstractPromptBuilder`, which has it.
+9. **`TranslationPreset` with a `language` field in the user input** translates into the language the user picked, not
+   into that of `->language()`.
 
 ## From 0.6.x to 0.7.0
 

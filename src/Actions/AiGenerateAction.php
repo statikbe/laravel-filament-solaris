@@ -22,6 +22,7 @@ use Laravel\Ai\Files\File;
 use Laravel\Ai\Prompts\AgentPrompt;
 use LogicException;
 use RuntimeException;
+use Statikbe\FilamentSolaris\Concerns\HasDefaultUserInput;
 use Statikbe\FilamentSolaris\Concerns\HasFieldMetadata;
 use Statikbe\FilamentSolaris\Concerns\HasGenerationOptions;
 use Statikbe\FilamentSolaris\Concerns\HasQueuedExecution;
@@ -50,6 +51,7 @@ use Statikbe\FilamentSolaris\Generation\SourceRows;
 use Statikbe\FilamentSolaris\Generation\Update;
 use Statikbe\FilamentSolaris\Livewire\ReviewStagedRun;
 use Statikbe\FilamentSolaris\Models\SolarisBatchRun;
+use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Support\Batch\BatchGenerationException;
 use Statikbe\FilamentSolaris\Support\Batch\BatchPromptBuilder;
@@ -59,6 +61,7 @@ use Statikbe\FilamentSolaris\Support\Batch\RecordWriter;
 use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 use Statikbe\FilamentSolaris\Support\Batch\StagedRunReviewUrl;
 use Statikbe\FilamentSolaris\Support\HandlerInvocations;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Throwable;
@@ -73,12 +76,17 @@ use Throwable;
  */
 class AiGenerateAction extends SolarisAction
 {
+    use HasDefaultUserInput, HasUserInput {
+        HasDefaultUserInput::getDefaultUserInputFromBuilder insteadof HasUserInput;
+    }
     use HasFieldMetadata;
     use HasGenerationOptions;
     use HasQueuedExecution;
-    use HasUserInput;
 
     protected string|View|Closure|null $instruction = null;
+
+    /** Set by {@see Preset()}; then there is no {@see $instruction}. */
+    protected ?Preset $promptBuilder = null;
 
     protected ?Closure $schemaResolver = null;
 
@@ -245,8 +253,26 @@ class AiGenerateAction extends SolarisAction
     public function prompt(string|View|Closure $instruction): static
     {
         $this->instruction = $instruction;
+        $this->promptBuilder = null;
 
         return $this;
+    }
+
+    /**
+     * Use a preset for the instruction (spec 75), instead of {@see prompt()}: the
+     * last one set wins. The records and the user input are added to it.
+     */
+    public function preset(Preset $preset): static
+    {
+        $this->promptBuilder = $preset;
+        $this->instruction = null;
+
+        return $this;
+    }
+
+    protected function promptCallSettings(): PromptCallSettings
+    {
+        return $this->promptBuilder?->callSettings() ?? new PromptCallSettings;
     }
 
     /**
@@ -947,8 +973,9 @@ class AiGenerateAction extends SolarisAction
 
         $generator = $this->baseGenerator($provider, $model, $attachments)
             ->inputRows($rows->userInput($userInput))
-            ->resultsTo($destination)
-            ->prompt($this->wrapInstruction(withRows: false));
+            ->resultsTo($destination);
+
+        $this->applyInstructionTo($generator, withRows: false);
 
         $this->applySanitizersTo($generator);
         $this->applyFieldMetadataTo($generator, $userInput);
@@ -1050,6 +1077,13 @@ class AiGenerateAction extends SolarisAction
         return $generator;
     }
 
+    private function applyInstructionTo(AiGenerator $generator, bool $withRows): void
+    {
+        $this->promptBuilder === null
+            ? $generator->prompt($this->wrapInstruction($withRows))
+            : $generator->preset($this->promptBuilder);
+    }
+
     /**
      * Pre-wrap a Filament-DI instruction closure into the plain shape
      * {@see BatchPromptBuilder} expects — `fn($rows, $userInput)` for the records
@@ -1124,14 +1158,14 @@ class AiGenerateAction extends SolarisAction
     }
 
     /**
-     * The single-call prompt: the instruction (closure/View resolved) plus the
+     * The single-call prompt: the instruction (preset/closure/View resolved) plus the
      * `## User context` block.
      *
      * @param  array<string, mixed>  $userInput
      */
     protected function renderSingleCallPrompt(array $userInput): string
     {
-        $instruction = $this->wrapInstruction(withRows: false);
+        $instruction = $this->promptBuilder?->renderInstruction($userInput) ?? $this->wrapInstruction(withRows: false);
 
         if ($instruction instanceof Closure) {
             $instruction = $instruction($userInput);
@@ -2100,8 +2134,9 @@ class AiGenerateAction extends SolarisAction
 
         $generator = $this->baseGenerator($provider, $model, $attachments)
             ->inputRows($this->makeSourceRows($userInput, $onePerCall, $forStagedRun ? [] : null))
-            ->resultsTo($destination)
-            ->prompt($this->wrapInstruction(withRows: true));
+            ->resultsTo($destination);
+
+        $this->applyInstructionTo($generator, withRows: true);
 
         $this->applySanitizersTo($generator);
         $this->applyFieldMetadataTo($generator, $userInput);

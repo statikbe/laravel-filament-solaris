@@ -15,6 +15,7 @@ use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\FilamentSolarisPlugin;
 use Statikbe\FilamentSolaris\Support\AiCallDescriptor;
 use Statikbe\FilamentSolaris\Support\AiCaller;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 use Statikbe\FilamentSolaris\Support\UploadPathGuard;
 
@@ -227,9 +228,15 @@ abstract class SolarisAction extends Action
         return $this->evaluate($this->timeout);
     }
 
+    /** What the action's prompt wants for the call. None here; an action with presets overrides this. */
+    protected function promptCallSettings(): PromptCallSettings
+    {
+        return new PromptCallSettings;
+    }
+
     /**
-     * Resolve provider+model: action-level override falls back to config defaults.
-     * Subclasses with richer chains (e.g. preset-aware) override this.
+     * Resolve provider+model: the action's own, its prompt's
+     * ({@see PromptCallSettings()}), then the config default.
      *
      * @return array{provider: Lab|array<int|string, string>|string|null, model: ?string}
      */
@@ -241,18 +248,25 @@ abstract class SolarisAction extends Action
             return $action;
         }
 
+        $prompt = $this->promptCallSettings();
+
+        if ($prompt->provider !== null) {
+            return ['provider' => $prompt->provider, 'model' => $prompt->model];
+        }
+
         $config = FilamentSolaris::config();
 
         return ['provider' => $config->getDefaultProvider(), 'model' => $config->getDefaultModel()];
     }
 
     /**
-     * Resolve timeout: action-level override falls back to config default.
-     * Subclasses with richer chains (e.g. preset-aware) override this.
+     * Resolve timeout, in the same order as {@see resolveProviderAndModel()}.
      */
     protected function resolveTimeout(): ?int
     {
-        return $this->resolveActionTimeout() ?? FilamentSolaris::config()->getDefaultTimeout();
+        return $this->resolveActionTimeout()
+            ?? $this->promptCallSettings()->timeout
+            ?? FilamentSolaris::config()->getDefaultTimeout();
     }
 
     /**

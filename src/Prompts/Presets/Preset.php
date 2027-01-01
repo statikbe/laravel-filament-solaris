@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 use Laravel\Ai\Enums\Lab;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Prompts\AbstractPromptBuilder;
+use Statikbe\FilamentSolaris\Support\GenerationOptions;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 abstract class Preset extends AbstractPromptBuilder
@@ -131,6 +133,51 @@ abstract class Preset extends AbstractPromptBuilder
     }
 
     /**
+     * This preset's own settings, then those for its class in the config's
+     * `preset_providers`. A model only goes with the provider it was set with.
+     */
+    public function callSettings(): PromptCallSettings
+    {
+        $config = FilamentSolaris::config()->getPresetProvider(static::class);
+        $provider = $this->getProvider();
+
+        return new PromptCallSettings(
+            provider: $provider ?? $config['provider'],
+            model: $provider === null ? $config['model'] : $this->getModel(),
+            timeout: $config['timeout'],
+            options: new GenerationOptions(
+                temperature: $this->getTemperature() ?? $config['temperature'],
+                maxTokens: $this->getMaxTokens() ?? $config['max_tokens'],
+                maxSteps: $this->getMaxSteps() ?? $config['max_steps'],
+                topP: $this->getTopP() ?? $config['top_p'],
+                strictSchema: $this->getStrictSchema() ?? $config['strict_schema'],
+            ),
+        );
+    }
+
+    /**
+     * The instruction by itself, for the generate side (spec 75): the engine adds
+     * the records and the user input there.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    public function renderInstruction(array $userInput = []): string
+    {
+        return trim($this->withChoices($userInput)->build('', [], []));
+    }
+
+    /**
+     * This preset with what the user chose in its {@see defaultUserInput()}.
+     * Return a copy: the same preset can be used for another run.
+     *
+     * @param  array<string, mixed>  $userInput
+     */
+    protected function withChoices(array $userInput): static
+    {
+        return $this;
+    }
+
+    /**
      * The Blade view path for this preset's prompt template.
      */
     abstract protected function promptView(): string;
@@ -184,9 +231,11 @@ abstract class Preset extends AbstractPromptBuilder
         // Remove instruction — presets use their own promptView()
         unset($data['instruction']);
 
-        return view($this->promptView(), [
+        $preset = $this->withChoices($userInput);
+
+        return view($preset->promptView(), [
             ...$data,
-            ...$this->viewData(),
+            ...$preset->viewData(),
         ])->render();
     }
 }

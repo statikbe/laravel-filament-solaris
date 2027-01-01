@@ -17,7 +17,8 @@ class TranslationPreset extends Preset
     protected string|Closure|null $glossary = null;
 
     /**
-     * Set the target language for translation.
+     * Set the target language. With the language select of {@see defaultUserInput()}
+     * it is the default: what the user picks wins.
      */
     public function language(string|Closure $language): static
     {
@@ -76,6 +77,16 @@ class TranslationPreset extends Preset
                     ->options($this->availableLanguages())
                     ->required(),
             ]);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    protected function withChoices(array $userInput): static
+    {
+        $language = $userInput['language'] ?? null;
+
+        return is_string($language) && $language !== '' ? (clone $this)->language($language) : $this;
     }
 
     /**

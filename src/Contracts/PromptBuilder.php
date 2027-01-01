@@ -4,6 +4,7 @@ namespace Statikbe\FilamentSolaris\Contracts;
 
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 interface PromptBuilder
@@ -32,4 +33,9 @@ interface PromptBuilder
      * Suggest default UserInput fields for this prompt builder.
      */
     public function defaultUserInput(): ?UserInput;
+
+    /**
+     * What this prompt wants for its AI call; null for what it leaves open.
+     */
+    public function callSettings(): PromptCallSettings;
 }

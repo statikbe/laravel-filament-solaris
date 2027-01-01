@@ -37,6 +37,7 @@ Implement `PromptBuilder` directly for full control:
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Model;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\UserInput;
 
 class MyPromptBuilder implements PromptBuilder
@@ -57,8 +58,16 @@ class MyPromptBuilder implements PromptBuilder
     {
         return null;
     }
+
+    // What this prompt wants for its AI call: provider, model, timeout, options
+    public function callSettings(): PromptCallSettings
+    {
+        return new PromptCallSettings;
+    }
 }
 ```
+
+Or extend `AbstractPromptBuilder`, and you only need `build()`.
 
 Use it on an action:
 

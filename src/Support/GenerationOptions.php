@@ -42,6 +42,19 @@ final readonly class GenerationOptions
         }
     }
 
+    /** These options, and the other ones for what they leave open. */
+    public function orElse(self $other): self
+    {
+        return new self(
+            $this->temperature ?? $other->temperature,
+            $this->maxTokens ?? $other->maxTokens,
+            $this->maxSteps ?? $other->maxSteps,
+            $this->topP ?? $other->topP,
+            $this->strictSchema ?? $other->strictSchema,
+            $this->providerOptions ?: $other->providerOptions,
+        );
+    }
+
     /** A copy with these two settings. */
     public function with(?bool $strictSchema, array $providerOptions): self
     {

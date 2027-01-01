@@ -4,8 +4,11 @@ namespace Statikbe\FilamentSolaris\Concerns;
 
 use Closure;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
+use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Prompts\Presets\Preset;
 use Statikbe\FilamentSolaris\Support\GenerationOptions;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 
 /**
  * Shared text-generation option setters + resolution + application.
@@ -89,29 +92,36 @@ trait HasGenerationOptions
     /**
      * Resolve text-generation options for the AI call.
      *
-     * Default chain per option (highest to lowest):
+     * Chain per option (highest to lowest):
      * 1. Action setter
-     * 2. Config default_{temperature|max_tokens|max_steps|top_p|strict_schema}
-     * 3. null (laravel/ai falls back to its own attribute defaults)
-     *
-     * Consumers with richer chains (e.g. preset-aware) override this.
+     * 2. The prompt's own: {@see Preset::callSettings()}
+     * 3. Config default_{temperature|max_tokens|max_steps|top_p|strict_schema}
+     * 4. null (laravel/ai falls back to its own attribute defaults)
      */
     protected function resolveGenerationOptions(): GenerationOptions
     {
         $config = FilamentSolaris::config();
+        $temperature = $this->evaluate($this->temperature);
+        $topP = $this->evaluate($this->topP);
 
-        $temperature = $this->evaluate($this->temperature) ?? $config->getDefaultTemperature();
-        $maxTokens = $this->evaluate($this->maxTokens) ?? $config->getDefaultMaxTokens();
-        $maxSteps = $this->evaluate($this->maxSteps) ?? $config->getDefaultMaxSteps();
-        $topP = $this->evaluate($this->topP) ?? $config->getDefaultTopP();
-
-        return new GenerationOptions(
+        $own = new GenerationOptions(
             temperature: $temperature !== null ? (float) $temperature : null,
-            maxTokens: $maxTokens,
-            maxSteps: $maxSteps,
+            maxTokens: $this->evaluate($this->maxTokens),
+            maxSteps: $this->evaluate($this->maxSteps),
             topP: $topP !== null ? (float) $topP : null,
-            strictSchema: $this->evaluate($this->strictSchema) ?? $config->getDefaultStrictSchema(),
+            strictSchema: $this->evaluate($this->strictSchema),
             providerOptions: $this->evaluate($this->providerOptions) ?? [],
         );
+
+        return $own->orElse($this->promptCallSettings()->options)->orElse(new GenerationOptions(
+            temperature: $config->getDefaultTemperature(),
+            maxTokens: $config->getDefaultMaxTokens(),
+            maxSteps: $config->getDefaultMaxSteps(),
+            topP: $config->getDefaultTopP(),
+            strictSchema: $config->getDefaultStrictSchema(),
+        ));
     }
+
+    /** {@see SolarisAction::promptCallSettings()} */
+    abstract protected function promptCallSettings(): PromptCallSettings;
 }

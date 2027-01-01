@@ -1,6 +1,6 @@
 # 75 — Presets on the generate side (0.8)
 
-> **Status:** In progress. Approved by Sten, 2027-01-01.
+> **Status:** Built, in review. Approved by Sten, 2027-01-01.
 > **Context:** parity port 2 of spec [35](35-aigenerateaction-parity-and-plausibility-review.md), and the last part of
 > [39](39-conversational-preview-exploration.md) that is planned. Reopening an earlier chat moves to "Later".
 
@@ -36,8 +36,7 @@ AiGenerator::make()->preset(ClassificationPreset::make()->context('tech blog'))-
 - Works for source rows, `->count()`, `->extract()`, one call per row, and a single call with `->outputSchema()`.
 - **More records in one call:** the engine adds "Apply this to each record separately." after the instruction.
   "At most 60 words" could be read as the total otherwise. Not for one call per row, nor for a single call.
-- Rendered once, when the run starts. Queued jobs, the review page and a refine turn get the text, as for a string
-  prompt. So closures on a preset (`->context(fn () => …)`) are evaluated at the start and not stored.
+- Rendered once, when the run starts. Queued jobs and the review page get the text, as for a string prompt. So closures on a preset (`->context(fn () => …)`) are evaluated at the start and not stored.
 - The last of `->prompt()` and `->preset()` wins, as on forms.
 - **No language line by default.** On forms a preset adds "Respond in Dutch" from the app's locale. Records would then
   depend on who clicks the button. Set it on the preset: `->language()` on `SummaryPreset` and `TranslationPreset`.

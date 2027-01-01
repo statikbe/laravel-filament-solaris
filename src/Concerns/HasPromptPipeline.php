@@ -9,14 +9,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Ai\Contracts\Tool;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Providers\Tools\ProviderTool;
 use LogicException;
 use RuntimeException;
 use Statikbe\FilamentSolaris\Actions\SolarisAction;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
-use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
 use Statikbe\FilamentSolaris\Factories\ComponentFactory;
 use Statikbe\FilamentSolaris\Generation\AiGenerator;
 use Statikbe\FilamentSolaris\Generation\GenerationResult;
@@ -26,9 +24,9 @@ use Statikbe\FilamentSolaris\Prompts\ViewPromptBuilder;
 use Statikbe\FilamentSolaris\Sanitizers\Sanitizer;
 use Statikbe\FilamentSolaris\Sanitizers\SanitizerExecutor;
 use Statikbe\FilamentSolaris\Support\FactorySchema;
-use Statikbe\FilamentSolaris\Support\GenerationOptions;
 use Statikbe\FilamentSolaris\Support\Metadata\FieldMetadata;
 use Statikbe\FilamentSolaris\Support\PreviewSelection;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\SolarisNotification;
 
 /**
@@ -203,128 +201,9 @@ trait HasPromptPipeline
         return $this;
     }
 
-    /**
-     * Resolve the timeout for this pipeline call.
-     *
-     * Resolution chain (highest to lowest priority):
-     * 1. Action ->timeout()
-     * 2. Config preset_providers[class].timeout
-     * 3. Config default_timeout
-     * 4. null (laravel/ai default)
-     */
-    protected function resolveTimeout(): ?int
+    protected function promptCallSettings(): PromptCallSettings
     {
-        $timeout = $this->resolveActionTimeout();
-
-        if ($timeout !== null) {
-            return $timeout;
-        }
-
-        $config = FilamentSolaris::config();
-
-        if ($this->promptBuilder instanceof Preset) {
-            $presetConfig = $config->getPresetProvider(get_class($this->promptBuilder));
-            if ($presetConfig['timeout'] !== null) {
-                return $presetConfig['timeout'];
-            }
-        }
-
-        return $config->getDefaultTimeout();
-    }
-
-    /**
-     * Resolve text-generation options for this pipeline call.
-     *
-     * Resolution chain per option (highest to lowest priority):
-     * 1. Action ->temperature() / ->maxTokens() / ->maxSteps() / ->topP() / ->strictSchema()
-     * 2. Preset ->temperature() / ... method
-     * 3. Config preset_providers[class].{temperature|max_tokens|max_steps|top_p|strict_schema}
-     * 4. Config default_{temperature|max_tokens|max_steps|top_p|strict_schema}
-     * 5. null (laravel/ai falls back to its own attribute defaults)
-     */
-    protected function resolveGenerationOptions(): GenerationOptions
-    {
-        $config = FilamentSolaris::config();
-        $preset = $this->promptBuilder instanceof Preset ? $this->promptBuilder : null;
-        $presetConfig = $preset !== null ? $config->getPresetProvider(get_class($preset)) : [];
-
-        $temperature = $this->evaluate($this->temperature)
-            ?? $preset?->getTemperature()
-            ?? $presetConfig['temperature']
-            ?? $config->getDefaultTemperature();
-
-        $maxTokens = $this->evaluate($this->maxTokens)
-            ?? $preset?->getMaxTokens()
-            ?? $presetConfig['max_tokens']
-            ?? $config->getDefaultMaxTokens();
-
-        $maxSteps = $this->evaluate($this->maxSteps)
-            ?? $preset?->getMaxSteps()
-            ?? $presetConfig['max_steps']
-            ?? $config->getDefaultMaxSteps();
-
-        $topP = $this->evaluate($this->topP)
-            ?? $preset?->getTopP()
-            ?? $presetConfig['top_p']
-            ?? $config->getDefaultTopP();
-
-        return new GenerationOptions(
-            temperature: $temperature !== null ? (float) $temperature : null,
-            maxTokens: $maxTokens,
-            maxSteps: $maxSteps,
-            topP: $topP !== null ? (float) $topP : null,
-            strictSchema: $this->evaluate($this->strictSchema)
-                ?? $preset?->getStrictSchema()
-                ?? $presetConfig['strict_schema']
-                ?? $config->getDefaultStrictSchema(),
-            providerOptions: $this->evaluate($this->providerOptions) ?? [],
-        );
-    }
-
-    /**
-     * Resolve the provider and model for this pipeline call.
-     *
-     * Resolution chain (highest to lowest priority):
-     * 1. Action ->provider()
-     * 2. Preset ->provider()
-     * 3. Config preset_providers[class]
-     * 4. Config default_provider / default_model
-     * 5. null (laravel/ai uses its own defaults)
-     *
-     * @return array{provider: Lab|array|string|null, model: ?string}
-     */
-    protected function resolveProviderAndModel(): array
-    {
-        // 1. Action-level override
-        $action = $this->resolveActionProvider();
-        if ($action !== null) {
-            return $action;
-        }
-
-        $config = FilamentSolaris::config();
-
-        // 2. Preset-level override
-        if ($this->promptBuilder instanceof Preset) {
-            $presetProvider = $this->promptBuilder->getProvider();
-            if ($presetProvider !== null) {
-                return [
-                    'provider' => $presetProvider,
-                    'model' => $this->promptBuilder->getModel(),
-                ];
-            }
-
-            // 3. Config preset_providers
-            $presetConfig = $config->getPresetProvider(get_class($this->promptBuilder));
-            if ($presetConfig['provider'] !== null) {
-                return $presetConfig;
-            }
-        }
-
-        // 4. Config default_provider / default_model
-        return [
-            'provider' => $config->getDefaultProvider(),
-            'model' => $config->getDefaultModel(),
-        ];
+        return $this->promptBuilder?->callSettings() ?? new PromptCallSettings;
     }
 
     /**

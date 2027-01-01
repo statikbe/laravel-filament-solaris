@@ -85,6 +85,23 @@ Every call dispatches `SolarisResponseReceived` / `SolarisResponseFailed`, as fr
 [Usage tracking](usage-tracking.md)). To chain calls, feed one result's `data` into the next
 generator's prompt.
 
+## Presets
+
+`->preset()` uses a [preset](presets.md) for the instruction, instead of `->prompt()`, for single calls and batch runs:
+
+```php
+AiGenerator::make()
+    ->preset(ClassificationPreset::make()->context('a tech blog'))
+    ->forModel(Article::class)->only(['category'])
+    ->inputRows(Rows::from($articles))
+    ->resultsTo(Update::records())
+    ->runQueued();
+```
+
+Its provider, model, timeout and options count where the generator has none of its own. The same rules apply as
+[on the action](ai-generate-action.md#presets). A single call has no records: pass the content in an attachment, or use
+`->prompt()`.
+
 ## Conversational calls
 
 `conversational()` makes the call conversational: the model also returns a `_message` (a short

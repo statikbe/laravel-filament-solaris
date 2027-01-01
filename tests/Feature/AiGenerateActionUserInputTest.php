@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 use Statikbe\FilamentSolaris\Actions\AiGenerateAction;
 use Statikbe\FilamentSolaris\Agents\SolarisAgent;
+use Statikbe\FilamentSolaris\Prompts\Presets\GenerationPreset;
 use Statikbe\FilamentSolaris\Support\UserInput;
 use Statikbe\FilamentSolaris\Testing\AiGenerateActionFake;
 use Statikbe\FilamentSolaris\Tests\Fixtures\GenerateFormComponent;
@@ -153,11 +154,12 @@ it('omits ## User context when $userInput is empty or all-null', function () {
     SolarisAgent::assertNotPrompted(fn ($prompt) => $prompt->contains('## User context'));
 });
 
-it('throws BadMethodCallException when ->withDefaultUserInput() is called on AiGenerateAction', function () {
-    $action = AiGenerateAction::make('test')
-        ->outputSchema(fn ($s) => ['x' => $s->string()]);
+it('asks the default questions of its preset', function () {
+    $action = AiGenerateAction::make('test')->withDefaultUserInput()->outputSchema(fn ($s) => ['x' => $s->string()]);
 
-    expect(fn () => $action->withDefaultUserInput())->toThrow(BadMethodCallException::class);
+    expect($action->hasUserInput())->toBeFalse()
+        ->and($action->preset(GenerationPreset::make())->getUserInputFormSchema()[0]->getName())->toBe('user_instructions')
+        ->and($action->prompt('Write.')->hasUserInput())->toBeFalse();
 });
 
 it('injects $userInput into a ->count() closure', function () {

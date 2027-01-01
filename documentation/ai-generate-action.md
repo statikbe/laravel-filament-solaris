@@ -679,6 +679,25 @@ use Statikbe\FilamentSolaris\Support\Batch\RowResult;
 ->prompt(view('prompts.taxonomy-generation'))
 ```
 
+### Presets
+
+A [preset](presets.md) gives the instruction instead of `->prompt()`; the last one set wins:
+
+```php
+AiGenerateAction::make('summarize')
+    ->forModel(Article::class)->only(['summary'])
+    ->sourceRecords(fn () => Article::whereNull('summary')->get())
+    ->preset(SummaryPreset::make()->maxWords(60)->language('nl'))
+    ->updateRecords();
+```
+
+- Solaris adds the records, the user input and the answer rules, and says that the instruction is for each record
+  separately: "at most 60 words" is not the total.
+- The preset becomes text once per run, when it starts. A closure on it (`->context(fn () => …)`) runs then.
+- Unlike on a form, a preset doesn't ask for an answer in the app's language: your data would depend on who clicks. Set
+  `->language()` on the preset.
+- Its provider and generation options apply as well, see [Provider, Model & Timeout](#provider-model--timeout).
+
 ## Validation
 
 The action validates its configuration when it runs, before any AI call, and throws a `RuntimeException` if:
@@ -707,7 +726,7 @@ These come from the [`AiGenerator`](ai-generator.md#mistakes-that-throw) the act
 
 ## Provider, Model & Timeout
 
-The provider and model resolve as on `AiFormAction`, minus the preset step (this action has no presets): action → config `ai.default_provider` / `ai.default_model` → `laravel/ai` default. The timeout: action → config `ai.default_timeout`.
+The provider and model resolve as on `AiFormAction`, preset included: action → preset → config `preset_providers` → config `ai.default_provider` / `ai.default_model` → `laravel/ai` default. The timeout: action → config `ai.default_timeout`.
 
 ```php
 AiGenerateAction::make('seed-categories')
@@ -1127,7 +1146,7 @@ AiGenerateAction::make('enrich-from-spreadsheet')
 ### Notes
 
 - For sending uploaded files to the AI as Image/Audio/Document attachments instead of just exposing their paths in `$userInput`, see [Attachments](#attachments) below.
-- `->withDefaultUserInput()` (pulling a preset's default modal config) is not available on `AiGenerateAction` — presets aren't yet a concept on this action. Calling it throws `BadMethodCallException`.
+- `->withDefaultUserInput()` shows the default questions of the action's [preset](#presets).
 
 ## Attachments
 

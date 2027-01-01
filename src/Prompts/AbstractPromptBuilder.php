@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Statikbe\FilamentSolaris\Contracts\ComponentFactory;
 use Statikbe\FilamentSolaris\Contracts\PromptBuilder;
 use Statikbe\FilamentSolaris\Facades\FilamentSolaris;
+use Statikbe\FilamentSolaris\Support\PromptCallSettings;
 use Statikbe\FilamentSolaris\Support\UserInput;
 use Statikbe\FilamentSolaris\Support\UserInputUploads;
 
@@ -18,6 +19,14 @@ abstract class AbstractPromptBuilder implements PromptBuilder
     public function defaultUserInput(): ?UserInput
     {
         return null;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function callSettings(): PromptCallSettings
+    {
+        return new PromptCallSettings;
     }
 
     /**

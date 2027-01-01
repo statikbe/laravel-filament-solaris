@@ -4,6 +4,9 @@
 
 Presets are reusable prompt builders for common AI tasks. Each preset renders its own Blade template with configurable parameters, and plugs into an action via `->preset(...)`.
 
+They work on `AiFormAction`, `DictationFieldAction`, [`AiGenerateAction`](ai-generate-action.md#presets) and
+[`AiGenerator`](ai-generator.md#presets).
+
 ## SummaryPreset
 
 Generates a summary of the source content.
@@ -31,12 +34,12 @@ Translates source content into a target language.
 
 ```php
 TranslationPreset::make()
-    ->language('fr')                // required — target language; a code ('fr') resolves to its name ('French')
+    ->language('fr')                // target language, required unless the user picks one; a code ('fr') resolves to its name ('French')
     ->preserveFormatting()          // default: true — preserve HTML/Markdown structure
     ->glossary('API = API (never translate), Laravel = Laravel')
 ```
 
-The `TranslationPreset` defines a `defaultUserInput()` that renders a language selector populated from the supported locales (`locale.supported`, falling back to `app.supported_locales`; see [Configuration › Locale](configuration.md#locale)). Use `->withDefaultUserInput()` on the action to enable it.
+The `TranslationPreset` defines a `defaultUserInput()` that renders a language selector populated from the supported locales (`locale.supported`, falling back to `app.supported_locales`; see [Configuration › Locale](configuration.md#locale)). Use `->withDefaultUserInput()` on the action to enable it. What the user picks wins over `->language()`. A `language` field in your own `->userInput()` does the same.
 
 ## GenerationPreset
 
@@ -107,3 +110,8 @@ class SeoPreset extends Preset
 ```
 
 The Blade view receives all standard prompt variables (`$sourceData`, `$factories`, `$responseSchema`, `$record`, `$locale`, `$localeName`, `$userInput`) plus the preset's `viewData()`.
+
+On the [generate side](ai-generate-action.md#presets), `$sourceData`, `$factories`, `$record`, `$locale` and `$userInput`
+are empty: the records and the user input are added to the prompt by Solaris. So a view for both prints them only when
+they are there, as the built-in ones do. To use a choice from your `defaultUserInput()` in the instruction itself,
+override `withChoices(array $userInput)` and return a copy of the preset with it.
