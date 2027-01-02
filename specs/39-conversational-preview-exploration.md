@@ -1,10 +1,18 @@
 # 39 — Conversational + preview generation: architecture exploration
 
-> **Status:** EXPLORATION — not a decided design. Comparing approaches before
-> committing to a spec. Part of the AiGenerator arc (umbrella `36`); supersedes the
-> naive "route AiFormAction through the service" framing once we account for
-> conversational + preview as *shared* capabilities (form actions **and** generate
-> actions).
+> **Status:** Completed, 2027-01-02. This is the original exploration; the specs below say what was built.
+>
+> | Part | Built in |
+> |---|---|
+> | Review before anything is written | [59](59-review-generated-rows.md), [60](60-review-page-and-queued-staging.md) |
+> | Refine, edit by hand, guidance for all rows | [59](59-review-generated-rows.md), [63](63-edit-staged-rows.md), [64](64-apply-guidance-to-all-rows.md) |
+> | The form's chat through `AiGenerator`, files included | [72](72-continue-conversation.md) |
+> | Sanitizers and presets on the generate side | [40](40-sanitizers.md), [75](75-presets-on-the-generate-side.md) |
+>
+> **Not built, on purpose:** mentioning a row with @ (rows have comments instead) and one shared trait for both
+> previews. **Later:** reopening an earlier chat. **Open idea:** reviewing one row at a time.
+>
+> **Context:** part of the AiGenerator arc (umbrella `36`), for form actions and generate actions.
 > **Date:** 2026-06-29.
 
 ---

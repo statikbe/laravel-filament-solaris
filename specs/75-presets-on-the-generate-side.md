@@ -1,6 +1,6 @@
 # 75 — Presets on the generate side (0.8)
 
-> **Status:** Built, in review. Approved by Sten, 2027-01-01.
+> **Status:** Merged, not released. Approved by Sten, 2027-01-01.
 > **Context:** parity port 2 of spec [35](35-aigenerateaction-parity-and-plausibility-review.md), and the last part of
 > [39](39-conversational-preview-exploration.md) that is planned. Reopening an earlier chat moves to "Later".
 
